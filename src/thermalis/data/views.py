@@ -149,8 +149,18 @@ def catalog_items(data_root: Path) -> list[dict[str, Any]]:
     return items
 
 
-def dataset_metadata(data_root: Path, layer_id: str, version: str | None = None) -> dict[str, Any] | None:
-    """Bir mantıksal veri setinin tam metadata'sı (gerçek kayıtlardan)."""
+def dataset_metadata(data_root: Path, layer_id: str, version: str | None = None, *, authorized: bool = True) -> dict[str, Any] | None:
+    """Bir mantıksal veri setinin tam metadata'sı (gerçek kayıtlardan).
+
+    ``authorized=False``: genel olmayan veri setlerinde yerel köken/aktarım yolları verilmez (erişim sözleşmesiyle aynı kural).
+    """
+    out = _dataset_metadata(data_root, layer_id, version)
+    if out is not None and not authorized and (out.get("access") or {}).get("classification") != "PUBLIC":
+        out["source"] = {**out["source"], "origin_path": None, "ingested_from": None, "paths_hidden": True}
+    return out
+
+
+def _dataset_metadata(data_root: Path, layer_id: str, version: str | None = None) -> dict[str, Any] | None:
     from .contract import NotFound, _layer
 
     try:

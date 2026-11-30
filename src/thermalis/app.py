@@ -355,10 +355,11 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
         return {"datasets": catalog_items(effective_data_root(load_settings()))}
 
     @app.get("/api/data/dataset")
-    def data_dataset(id: str, version: str | None = None) -> dict:
+    def data_dataset(request: Request, id: str, version: str | None = None) -> dict:
         from .data.views import dataset_metadata
 
-        found = dataset_metadata(effective_data_root(load_settings()), id, version)
+        # Yerel köken/aktarım yolları yalnız yetkili yerel kanala (bileşen belirteci veya yerel UI oturumu) verilir.
+        found = dataset_metadata(effective_data_root(load_settings()), id, version, authorized=verification_channel(request) is not None)
         if found is None:
             raise _error(404, "dataset_not_found")
         return found
@@ -468,6 +469,35 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
 
     def _root() -> Path:
         return effective_data_root(load_settings())
+
+    # ---- Koleksiyon öncelikli bilimsel katalog (yalnız metadata; yol/anahtar/önek içermez) -----------------
+    @app.get("/api/data/v1/catalog/overview")
+    def v1_catalog_overview() -> dict:
+        from .data import collections
+
+        return collections.overview(_root())
+
+    @app.get("/api/data/v1/catalog/collections")
+    def v1_catalog_collections() -> dict:
+        from .data import collections
+
+        return collections.build_catalog(_root())
+
+    @app.get("/api/data/v1/catalog/collection")
+    def v1_catalog_collection(id: str) -> dict:
+        from .data import collections
+
+        try:
+            return collections.collection_detail(_root(), id)
+        except collections.NotFound as exc:
+            raise _error(404, "collection_not_found") from exc
+
+    @app.get("/api/data/v1/catalog/variables")
+    def v1_catalog_variables(q: str = "", id: str | None = None, limit: int = 200, offset: int = 0,
+                             status: str | None = None, category: str | None = None) -> dict:
+        from .data import collections
+
+        return collections.variables(_root(), q, id, limit, offset, status, category)
 
     @app.get("/api/data/v1/datasets")
     def v1_datasets() -> list[dict]:

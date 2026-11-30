@@ -570,3 +570,82 @@ th.num .sort-button { justify-content: flex-end; width: 100%; }
 .quality-matrix td:first-child .mono { overflow-wrap: anywhere; }
 .quality-matrix .status-chip, .quality-matrix .quality-pill, .quality-matrix .badge { white-space: normal; text-align: center; line-height: 1.25; }
 .expand-row td, .limitation-list li { white-space: normal; overflow-wrap: anywhere; }
+
+/* ---------- okunabilirlik iyileştirmeleri (kontrast + boyut; görsel kimlik aynı) ---------- */
+:root { --text-3: #8ea2b8; }
+.cell-muted { font-size: 0.86rem; }
+.small-cell { font-size: 0.88rem; color: #b6c6d8; }
+.small-text { font-size: 0.86rem; line-height: 1.5; }
+.kv { font-size: 0.92rem; }
+.kv dt { font-size: 0.78rem; color: #9fb2c7; }
+.kpi-label { font-size: 0.74rem; color: #9fb2c7; }
+.kpi-sub { font-size: 0.82rem; color: #b6c6d8; line-height: 1.4; }
+.metric-label { font-size: 0.72rem; color: #9fb2c7; }
+.group-title { font-size: 0.76rem; color: #9fb2c7; }
+.data-table { font-size: 0.94rem; }
+.data-table th { font-size: 0.78rem; color: #9fb2c7; }
+.cc-facts dt { font-size: 0.72rem; color: #9fb2c7; }
+.cc-facts dd { font-size: 0.9rem; }
+.cc-summary { font-size: 0.93rem; color: #c3d1e0; }
+.limitation-list { font-size: 0.95rem; color: #d3deea; gap: 8px; }
+.concept { font-size: 0.92rem; }
+.status-chip { font-size: 0.78rem; }
+.panel-lead { color: #b6c6d8; font-size: 0.94rem; line-height: 1.55; max-width: 110ch; margin: 2px 0 14px; }
+.section-note { color: #b6c6d8; font-size: 0.88rem; line-height: 1.5; margin-top: 8px; }
+
+/* tema kartları: yatay alan daha verimli kullanılır, satırlar meta bilgisiyle */
+.theme-grid { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); }
+.theme-card h3 { font-size: 1.05rem; }
+.theme-list { gap: 8px; }
+.theme-list li { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.theme-list li:last-child { border-bottom: 0; }
+.theme-list a { font-weight: 500; }
+.theme-item-meta { font-size: 0.84rem; color: #a9bbd1; }
+
+/* kullanılabilirlik katmanları */
+.usability-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.usability-layer { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: rgba(3, 12, 26, 0.55); }
+.usability-layer h3 { font-size: 0.92rem; font-weight: 600; color: var(--text); }
+.usability-layer p { font-size: 0.86rem; color: #b6c6d8; line-height: 1.5; margin-top: auto; }
+.dist-row { font-size: 0.92rem; }
+.dist-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.chip-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+
+/* kanıt (teknik kaynak) bölümü */
+.evidence { margin-top: 10px; font-size: 0.86rem; }
+.evidence summary { cursor: pointer; color: var(--brand-cyan); width: fit-content; }
+.evidence-list { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 16px; margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: rgba(3, 12, 26, 0.55); }
+.evidence-list > div { display: contents; }
+.evidence-list dt { color: #b6c6d8; }
+.evidence-list dd { margin: 0; color: #9fb2c7; overflow-wrap: anywhere; }
+
+/* anlamsal sözlük */
+.legend-text { font-size: 0.86rem; color: #b6c6d8; line-height: 1.45; }
+.sem-badge.sem-technical { color: #9fb2c7; border-style: dashed; }
+.facet-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.facet-label { font-size: 0.76rem; letter-spacing: 0.06em; text-transform: uppercase; color: #9fb2c7; margin-right: 4px; min-width: 120px; }
+.facet { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-strong); background: transparent; color: var(--text-2); cursor: pointer; font-size: 0.86rem; }
+.facet.active { color: var(--text); border-color: color-mix(in srgb, var(--c-data) 60%, transparent); background: color-mix(in srgb, var(--c-data) 14%, transparent); }
+.facet:focus-visible { outline: 2px solid var(--brand-cyan); outline-offset: 2px; }
+.facet-n { font-variant-numeric: tabular-nums; color: #9fb2c7; font-size: 0.8rem; }
+.pager.top { padding: 12px 0 0; }
+.dict-table td { font-size: 0.92rem; }
+.group-row td { background: rgba(56, 214, 245, 0.06); border-bottom: 1px solid var(--line-strong); padding-top: 10px; font-size: 0.9rem; }
+.group-collection { font-weight: 600; color: var(--text); }
+.group-id { color: #8ea2b8; font-size: 0.8rem; }
+.var-scroll { max-height: none; }
+
+@media (max-width: 1400px) { .usability-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .usability-grid, .dist-grid, .evidence-list { grid-template-columns: 1fr; } .theme-grid { grid-template-columns: 1fr; } }
+.pager, .pager-buttons { flex-wrap: wrap; }
+.passport-title, .passport-status { min-width: 0; }
+.passport-title h1 { overflow-wrap: anywhere; }
+.passport-id { max-width: 100%; }
+@media (max-width: 1100px) { .passport-head { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1100px) { .passport-grid { grid-template-columns: minmax(0, 1fr); } }
+.passport-section { min-width: 0; }
+.status-line { flex-wrap: wrap; }
+.passport-status .status-chip, .passport-status .quality-pill { white-space: normal; text-align: right; }
+@media (max-width: 720px) { .kv { grid-template-columns: minmax(0, 1fr); } }
+.gate { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.plain-list .mono, .plain-list li { overflow-wrap: anywhere; }

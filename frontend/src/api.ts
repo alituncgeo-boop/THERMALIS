@@ -325,7 +325,10 @@ export interface CatalogCollection {
     start: string | null; end: string | null; continuity: string[]; acquisition_months: number[]; known: boolean;
   };
   spatial: { crs: string[]; resolutions: Resolution[]; geometry_types: string[] };
-  status: CollectionStatus;
+  status: CollectionStatus & {
+    accessibility: { state: "VERIFIED_RETRIEVABLE" | "LOCAL_VERIFIED" | "NOT_VERIFIED" };
+    format_support: { state: "STRUCTURED" | "PARTIAL" | "FILE_ARCHIVE" | "NONE"; readable: number; published: number };
+  };
   storage: { backend: string | null; bytes: number | null; objects: number | null };
   record_issue_count: number;
   revision_count: number;
@@ -343,13 +346,18 @@ export interface CatalogOverview {
   temporal: { start: string | null; end: string | null; without_known_dates: number };
   quality: Record<string, number>;
   readiness: Record<string, number>;
+  accessibility: Record<string, number>;
+  format_support: Record<string, number>;
   access: Record<string, number>;
   publication: { committed: number; integrity_pass: number; verified_releases: number; cloud_bytes: number; cloud_objects: number };
   semantics: { verified: number; declared: number; inferred: number; unknown: number; total: number };
 }
 
 export interface CollectionDetail extends CatalogCollection {
-  variables: { code: string; stac_key: string | null; source_title: string | null; role: string | null; unit: string | null; occurrences: number; title: LocalizedText }[];
+  variables: { code: string; stac_key: string | null; source_title: string | null; role: string | null; unit: string | null; occurrences: number;
+    title: LocalizedText; native_gsd_m: number | null }[];
+  /** Dağıtılan ürün ızgarası (sahne özellikleri) ve bant başına özgün algılayıcı örnekleme aralığı (STAC eo:bands.gsd). */
+  resolution_detail: { product_grid_m: Record<string, number>; native_gsd_m: [string, number][] };
   scene_groups: { platform: string | null; sensor: string | null; n: number; first: string | null; last: string | null; cloud: number | null }[];
   domains: { name: string; domain_kind: string | null; origin: string | null; semantic_status: string | null; assessment: string | null; undefined_codes: Record<string, number> | null }[];
   quality_detail: { status: string | null; fitness_for_use: string | null; steward_disposition: string | null;
@@ -367,6 +375,12 @@ export interface CollectionDetail extends CatalogCollection {
 export interface VariableHit {
   dataset_id: string; layer_dataset_id: string; layer_name: string; field: string; alias: string | null; meaning: string | null;
   unit: string | null; status: string; domain_name: string | null; null_meaning: string | null;
+  field_role: string | null; category: "technical" | "attribute";
+}
+
+export interface VariablePage {
+  total: number; offset: number; limit: number; fields: VariableHit[]; truncated: boolean;
+  facets: { status: Record<string, number>; category: Record<string, number> };
 }
 
 export interface SessionStatus {
@@ -484,9 +498,11 @@ export const api = {
   catalogOverview: () => request<CatalogOverview>("/data/v1/catalog/overview"),
   catalogCollections: () => request<CatalogCollections>("/data/v1/catalog/collections"),
   catalogCollection: (id: string) => request<CollectionDetail>(`/data/v1/catalog/collection?${new URLSearchParams({ id })}`),
-  catalogVariables: (q: string, id?: string, limit = 200) =>
-    request<{ total: number; fields: VariableHit[]; truncated: boolean }>(
-      `/data/v1/catalog/variables?${new URLSearchParams({ q, limit: String(limit), ...(id ? { id } : {}) })}`),
+  catalogVariables: (p: { q: string; id?: string; limit?: number; offset?: number; status?: string; category?: string }) =>
+    request<VariablePage>(`/data/v1/catalog/variables?${new URLSearchParams({
+      q: p.q, limit: String(p.limit ?? 100), offset: String(p.offset ?? 0),
+      ...(p.id ? { id: p.id } : {}), ...(p.status ? { status: p.status } : {}), ...(p.category ? { category: p.category } : {}),
+    })}`),
   dataset: (id: string, version?: string) =>
     request<DatasetMetadata>(`/data/dataset?${new URLSearchParams(version ? { id, version } : { id })}`),
   intake: () => request<IntakeStatus>("/data/intake"),

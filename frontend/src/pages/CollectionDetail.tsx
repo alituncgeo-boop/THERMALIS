@@ -7,7 +7,9 @@ import { RequireProject } from "../components/projects";
 import { collectionTitle, componentTitle, pick, shortTime } from "./catalogModel";
 import { IdLine, QualityPill, useDataFormat } from "./DataCatalog";
 import { pageOf } from "./dataModel";
-import { AccessChip, componentSize, IntegrityChip, kindLabel, LimitationList, PublicationChip, ReadinessChip, SemanticsMeter } from "./DataWorkspace";
+import {
+  AccessChip, AccessibilityChip, componentSize, Evidence, FormatChip, IntegrityChip, kindLabel, LimitationList, PublicationChip, ReadinessChip, SemanticsMeter,
+} from "./DataWorkspace";
 
 const PAGE = 15;
 
@@ -61,6 +63,11 @@ export function CollectionPage() {
   const availability = c.components.filter((x) => x.data_availability);
   const showRaster = kinds.has("raster") || kinds.has("raster_collection");
   const showVector = kinds.has("vector");
+  // Bant gruplarına göre özgün örnekleme aralığı (ör. termal B10: 100 m · yansıtıcı B1–B7: 30 m); kaynak STAC eo:bands.gsd.
+  const gsdGroups = new Map<number, string[]>();
+  for (const [code, gsd] of c.resolution_detail.native_gsd_m) gsdGroups.set(gsd, [...(gsdGroups.get(gsd) ?? []), code]);
+  const gsdText = [...gsdGroups.entries()].sort((a, b) => b[0] - a[0])
+    .map(([gsd, codes]) => t("data.ws.passport.gsd_group", { value: f.number(gsd), bands: codes.join(", ") })).join(" · ");
   const months = c.temporal.acquisition_months.map((m) => new Date(2000, m - 1, 1).toLocaleString(f.locale, { month: "long" })).join(", ");
 
   async function reverify() {
@@ -102,6 +109,8 @@ export function CollectionPage() {
           <div className="status-line"><span>{t("data.ws.col.integrity")}</span><IntegrityChip status={c.status.integrity.status} method={c.status.integrity.method} /></div>
           <div className="status-line"><span>{t("data.ws.col.quality")}</span><QualityPill status={c.status.quality.status} /></div>
           <div className="status-line"><span>{t("data.ws.col.access")}</span><AccessChip access={c.status.access.classification} /></div>
+          <div className="status-line"><span>{t("data.ws.col.accessibility")}</span><AccessibilityChip state={c.status.accessibility.state} /></div>
+          <div className="status-line"><span>{t("data.ws.col.format_support")}</span><FormatChip s={c.status.format_support} /></div>
           <div className="status-line"><span>{t("data.ws.col.readiness")}</span><ReadinessChip state={c.status.readiness.state} /></div>
           <div className="status-line"><span>{t("data.ws.col.semantics")}</span><SemanticsMeter s={c.status.semantics} /></div>
         </div>
@@ -132,10 +141,14 @@ export function CollectionPage() {
           <KV rows={[
             [t("data.ws.passport.crs"), c.spatial.crs.length ? <span className="mono">{c.spatial.crs.join(" · ")}</span> : f.unknown],
             [t("data.ws.col.resolution"), showRaster ? (c.spatial.resolutions.length ? c.spatial.resolutions.map((r) => t(`data.ws.resolution.${r.unit}`, { value: f.number(r.value, 3) })).join(" · ") : f.unknown) : null],
+            [t("data.ws.passport.product_grid"), Object.keys(c.resolution_detail.product_grid_m).length
+              ? Object.entries(c.resolution_detail.product_grid_m).map(([k, v]) => t(`data.ws.passport.grid_kind.${k}`, { value: f.number(v), defaultValue: `${k}: ${v} m` })).join(" · ") : null],
+            [t("data.ws.passport.native_gsd"), gsdText || null],
             [t("data.ws.passport.geometry"), showVector ? (c.spatial.geometry_types.join(", ") || f.unknown) : null],
             [t("data.ws.passport.features"), showVector || kinds.has("table") || kinds.has("time_series") ? f.number(c.counts.features) : null],
             [t("data.ws.passport.scenes"), kinds.has("raster_collection") ? f.number(c.counts.items) : null],
           ]} />
+          {gsdText && <p className="section-note">{t("data.ws.passport.gsd_note")}</p>}
           {vr && (
             <>
               <h3 className="sub-title">{t("data.science.vertical")}</h3>
@@ -219,13 +232,14 @@ export function CollectionPage() {
               <div className="table-scroll">
                 <table className="data-table compact">
                   <thead><tr><th>{t("data.ws.col.variable")}</th><th>{t("data.ws.passport.source_title")}</th><th>{t("data.ws.col.role")}</th>
-                    <th className="num">{t("data.ws.passport.occurrences")}</th></tr></thead>
+                    <th className="num">{t("data.ws.passport.native_gsd_col")}</th><th className="num">{t("data.ws.passport.occurrences")}</th></tr></thead>
                   <tbody>
                     {vars.rows.map((v) => (
                       <tr key={v.code}>
                         <td><span className="cell-strong">{pick(v.title, f.lang, v.source_title ?? v.code)}</span><div className="mono cell-muted small-cell">{v.code}</div></td>
                         <td className="small-cell">{v.source_title ?? "—"}</td>
                         <td className="small-cell">{t(`data.ws.band_role.${v.role}`, { defaultValue: v.role ?? "" })}</td>
+                        <td className="num small-cell">{v.native_gsd_m ? `${f.number(v.native_gsd_m)} m` : "—"}</td>
                         <td className="num small-cell">{f.number(v.occurrences)}</td>
                       </tr>
                     ))}
@@ -250,8 +264,12 @@ export function CollectionPage() {
             [t("data.ws.col.quality"), <QualityPill status={c.quality_detail.status} />],
             [t("data.meta.fitness"), c.quality_detail.fitness_for_use ?? null],
             [t("data.meta.steward"), c.quality_detail.steward_disposition ?? null],
-            [t("data.ws.col.readiness"), <><ReadinessChip state={c.status.readiness.state} />{c.status.readiness.source && <span className="cell-muted small-cell mono"> · {c.status.readiness.source}</span>}</>],
+            [t("data.ws.col.accessibility"), <AccessibilityChip state={c.status.accessibility.state} />],
+            [t("data.ws.col.format_support"), <><FormatChip s={c.status.format_support} /> <span className="cell-muted">{t("data.ws.format_support_detail", { readable: c.status.format_support.readable, published: c.status.format_support.published })}</span></>],
+            [t("data.ws.col.readiness"), <ReadinessChip state={c.status.readiness.state} />],
+            [t("data.ws.col.suitability"), <span className="cell-muted">{t("data.ws.usability.suitability_value")}</span>],
           ]} />
+          {c.status.readiness.source && <Evidence rows={[[t("data.ws.col.readiness"), c.status.readiness.source]]} />}
           <h3 className="sub-title">{t("data.ws.passport.limitations")}</h3>
           <LimitationList items={c.limitations} />
           {availability.map((x) => (

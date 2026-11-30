@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link, useSearchParams } from "react-router-dom";
 import {
   api, errorKey, type CatalogCollection, type CatalogCollections, type CatalogItem, type CatalogOverview, type CollectionComponent,
-  type IntakeStatus, type Limitation, type StorageStatus, type VariableHit,
+  type IntakeStatus, type Limitation, type StorageStatus, type VariablePage,
 } from "../api";
 import { EmptyState } from "../components/common";
 import { PageHeader } from "../components/Layout";
@@ -52,6 +52,18 @@ export function IntegrityChip({ status, method }: { status: string | null; metho
       {status ? f.t(`data.ws.integrity.${status}`, { defaultValue: status }) : f.unknown}
     </span>
   );
+}
+
+export function AccessibilityChip({ state }: { state: string }) {
+  const f = useDataFormat();
+  return <span className={`status-chip sc-${state === "NOT_VERIFIED" ? "muted" : "ok"}`} title={f.t("data.ws.usability.access_body")}>
+    {f.t(`data.ws.accessibility.${state}`, { defaultValue: state })}</span>;
+}
+
+export function FormatChip({ s }: { s: { state: string; readable: number; published: number } }) {
+  const f = useDataFormat();
+  return <span className={`status-chip sc-${s.state === "STRUCTURED" ? "ok" : "muted"}`} title={f.t("data.ws.format_support_detail", { readable: s.readable, published: s.published })}>
+    {f.t(`data.ws.format_support.${s.state}`, { defaultValue: s.state })}</span>;
 }
 
 export function PublicationChip({ state }: { state: string }) {
@@ -146,9 +158,10 @@ function OverviewView({ overview, catalog, intake, storage, go }: {
           sub={t("data.ws.kpi.components_sub", { auxiliary: o.counts.auxiliary_components })} />
         <Kpi label={t("data.ws.kpi.assets")} value={f.number(o.counts.files)} sub={t("data.ws.kpi.assets_sub", { scenes: o.counts.scenes, bands: f.number(o.counts.scene_assets) })} />
         <Kpi label={t("data.ws.kpi.temporal")} value={o.temporal.start && o.temporal.end ? `${shortTime(o.temporal.start)?.slice(0, 4)}–${shortTime(o.temporal.end)?.slice(0, 4)}` : f.unknown}
-          sub={t("data.ws.kpi.temporal_sub", { count: o.temporal.without_known_dates })} />
+          sub={`${t("data.ws.kpi.temporal_note")} · ${t("data.ws.kpi.temporal_sub", { count: o.temporal.without_known_dates })}`} />
         <Kpi label={t("data.ws.kpi.verified")} value={`${f.number(o.publication.verified_releases)} / ${f.number(o.counts.collections)}`} sub={t("data.ws.kpi.verified_sub")} />
-        <Kpi label={t("data.ws.kpi.cloud")} value={f.bytes(o.publication.cloud_bytes)} sub={t("data.ws.kpi.cloud_sub", { objects: f.number(o.publication.cloud_objects) })} />
+        <Kpi label={t("data.ws.kpi.cloud")} value={f.bytes(o.publication.cloud_bytes)}
+          sub={t("data.ws.kpi.cloud_sub", { objects: f.number(o.publication.cloud_objects), iec: f.bytesIec(o.publication.cloud_bytes) })} />
       </section>
 
       <section className="panel" aria-labelledby="themes-title">
@@ -168,13 +181,47 @@ function OverviewView({ overview, catalog, intake, storage, go }: {
                 {byTheme(th.id).map((c) => (
                   <li key={c.id}>
                     <Link to={`/data/collection?${new URLSearchParams({ id: c.id })}`}>{collectionTitle(c, f.lang)}</Link>
-                    <span className="cell-muted small-cell"> · {c.data_types.map((k) => kindLabel(t, k)).join(", ")}</span>
+                    <span className="theme-item-meta">
+                      {c.data_types.map((k) => kindLabel(t, k)).join(", ")} · {t("data.ws.n_components", { count: c.counts.published })}
+                      {yearSpan(c.temporal.start, c.temporal.end) ? ` · ${yearSpan(c.temporal.start, c.temporal.end)}` : ""}
+                    </span>
                   </li>
                 ))}
               </ul>
               <button type="button" className="link-button small-text" onClick={() => go("catalog", th.id)}>{t("data.ws.overview.filter_theme")}</button>
             </article>
           ))}
+        </div>
+      </section>
+
+      <section className="panel" aria-labelledby="usability-title">
+        <div className="panel-head">
+          <h2 id="usability-title" className="panel-title">{t("data.ws.usability.title")}</h2>
+          <button type="button" className="link-button" onClick={() => go("quality")}>{t("data.ws.overview.open_quality")} <ChevronRight size={14} aria-hidden /></button>
+        </div>
+        <p className="panel-lead">{t("data.ws.usability.intro")}</p>
+        <div className="usability-grid">
+          <div className="usability-layer">
+            <h3>{t("data.ws.usability.access_title")}</h3>
+            {dist(o.accessibility, "data.ws.accessibility", (k) => (k === "NOT_VERIFIED" ? "muted" : "ok"))}
+            <p>{t("data.ws.usability.access_body")}</p>
+          </div>
+          <div className="usability-layer">
+            <h3>{t("data.ws.usability.format_title")}</h3>
+            {dist(o.format_support, "data.ws.format_support", (k) => (k === "STRUCTURED" ? "ok" : "muted"))}
+            <p>{t("data.ws.usability.format_body")}</p>
+          </div>
+          <div className="usability-layer">
+            <h3>{t("data.ws.usability.declaration_title")}</h3>
+            {dist(o.readiness, "data.ws.readiness", (k) => (k === "NOT_DECLARED" ? "muted" : /^(READY|ANALYSIS_READY)$/i.test(k) ? "ok" : "warn"))}
+            <p>{t("data.ws.usability.declaration_body")}</p>
+          </div>
+          <div className="usability-layer">
+            <h3>{t("data.ws.usability.suitability_title")}</h3>
+            <div className="dist"><div className="dist-row"><span className="dist-dot sc-muted" aria-hidden />
+              <span className="dist-label">{t("data.ws.usability.suitability_value")}</span><span className="dist-n" /></div></div>
+            <p>{t("data.ws.usability.suitability_body")}</p>
+          </div>
         </div>
       </section>
 
@@ -187,7 +234,6 @@ function OverviewView({ overview, catalog, intake, storage, go }: {
           <p className="cell-muted small-text">{t("data.ws.overview.status_note")}</p>
           <div className="dist-grid">
             <div><h3 className="group-title">{t("data.ws.col.quality")}</h3>{dist(o.quality, "data.quality", (k) => (k === "QA_PASS" ? "ok" : k === "QA_FAIL" ? "bad" : "warn"))}</div>
-            <div><h3 className="group-title">{t("data.ws.col.readiness")}</h3>{dist(o.readiness, "data.ws.readiness", (k) => (k === "NOT_DECLARED" ? "muted" : "warn"))}</div>
             <div><h3 className="group-title">{t("data.ws.col.access")}</h3>{dist(o.access, "data.access", (k) => (k === "PUBLIC" ? "ok" : k === "RESTRICTED" ? "warn" : "muted"))}</div>
             <div>
               <h3 className="group-title">{t("data.ws.col.semantics")}</h3>
@@ -207,7 +253,7 @@ function OverviewView({ overview, catalog, intake, storage, go }: {
             <div className="kv-row"><dt>{t("data.ws.overview.last_sync")}</dt><dd>{storage?.catalog.last_sync_success_at ? f.date(storage.catalog.last_sync_success_at) : f.unknown}</dd></div>
             <div className="kv-row"><dt>{t("data.ws.overview.intake")}</dt>
               <dd>{intake ? (pending.length ? t("data.ws.overview.intake_pending", { count: pending.length }) : t("data.ws.overview.intake_idle")) : f.unknown}</dd></div>
-            <div className="kv-row"><dt>{t("data.storage.local_cache")}</dt><dd>{storage ? `${f.bytes(storage.cache.usage_bytes)} / ${f.bytes(storage.cache.max_bytes)}` : f.unknown}</dd></div>
+            <div className="kv-row"><dt>{t("data.storage.local_cache")}</dt><dd>{storage ? `${f.bytes(storage.cache.usage_bytes)} / ${f.bytes(storage.cache.max_bytes)} (${f.bytesIec(storage.cache.max_bytes)})` : f.unknown}</dd></div>
           </dl>
         </section>
       </div>
@@ -346,7 +392,7 @@ function CatalogView({ catalog, initialTheme }: { catalog: CatalogCollections; i
     const q = filters.query.trim();
     if (q.length < 2) { setFieldHits(new Map()); return; }
     const handle = window.setTimeout(() => {
-      api.catalogVariables(q, undefined, 1000).then((r) => {
+      api.catalogVariables({ q, limit: 1000 }).then((r) => {
         const m = new Map<string, string[]>();
         for (const hit of r.fields) m.set(hit.layer_dataset_id, [...(m.get(hit.layer_dataset_id) ?? []), hit.field]);
         setFieldHits(m);
@@ -439,91 +485,147 @@ function CatalogView({ catalog, initialTheme }: { catalog: CatalogCollections; i
   );
 }
 
-/* ---------- Bilimsel metadata (değişken/alan sözlüğü) ---------- */
+/* ---------- Bilimsel metadata (değişken/alan sözlüğü; sunucu tarafı sayfalama, koleksiyon → bileşen gruplaması) ---------- */
+const DICT_PAGE = 100;
+const STATUSES = ["USER_VERIFIED", "SOURCE_DECLARED", "INFERRED_UNVERIFIED", "UNKNOWN"];
+
 function MetadataView({ catalog }: { catalog: CatalogCollections }) {
   const f = useDataFormat();
   const { t } = f;
   const [q, setQ] = useState("");
   const [collection, setCollection] = useState("");
   const [status, setStatus] = useState("");
-  const [result, setResult] = useState<{ total: number; fields: VariableHit[]; truncated: boolean } | null>(null);
+  const [category, setCategory] = useState("");
+  const [page, setPage] = useState(0);
+  const [result, setResult] = useState<VariablePage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const timer = useRef<number>();
+  useEffect(() => setPage(0), [q, collection, status, category]);
   useEffect(() => {
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => {
-      api.catalogVariables(q, collection || undefined, 500).then((r) => { setResult(r); setError(null); }).catch((err) => setError(errorKey(err)));
-    }, 200);
+      api.catalogVariables({ q, id: collection || undefined, limit: DICT_PAGE, offset: page * DICT_PAGE, status: status || undefined, category: category || undefined })
+        .then((r) => { setResult(r); setError(null); }).catch((err) => setError(errorKey(err)));
+    }, 180);
     return () => window.clearTimeout(timer.current);
-  }, [q, collection]);
+  }, [q, collection, status, category, page]);
   const comps = useMemo(() => new Map(catalog.collections.flatMap((c) => c.components.map((x) => [x.id, { c, x }] as const))), [catalog]);
-  const rows = (result?.fields ?? []).filter((r) => !status || r.status === status);
+  const pages = result ? Math.max(1, Math.ceil(result.total / DICT_PAGE)) : 1;
+  const rows = result?.fields ?? [];
+  const facet = (counts: Record<string, number> | undefined, key: string) => f.number(counts?.[key] ?? 0);
   return (
     <div className="ws-stack">
       <section className="panel">
         <h2 className="panel-title">{t("data.ws.metadata.title")}</h2>
-        <p className="cell-muted small-text">{t("data.ws.metadata.intro")}</p>
+        <p className="panel-lead">{t("data.ws.metadata.intro")}</p>
         <div className="legend-grid">
-          {["USER_VERIFIED", "SOURCE_DECLARED", "INFERRED_UNVERIFIED", "UNKNOWN"].map((s) => (
+          <div className="legend-item">
+            <span className="sem-badge sem-technical">{t("data.ws.metadata.technical")}</span>
+            <span className="legend-text">{t("data.ws.metadata.legend.TECHNICAL")}</span>
+          </div>
+          {STATUSES.map((s) => (
             <div key={s} className="legend-item">
-              <span className={`sem-badge sem-${s.toLowerCase()}`}>{t(`data.semantic.status.${s}`, { defaultValue: s })}</span>
-              <span className="cell-muted small-text">{t(`data.ws.metadata.legend.${s}`)}</span>
+              <span className={`sem-badge sem-${s.toLowerCase()}`}>{t(`data.ws.metadata.status.${s}`)}</span>
+              <span className="legend-text">{t(`data.ws.metadata.legend.${s}`)}</span>
             </div>
           ))}
           <div className="legend-item">
             <span className="sem-badge sem-unknown">{t("data.ws.metadata.undefined_codes")}</span>
-            <span className="cell-muted small-text">{t("data.ws.metadata.legend.UNDEFINED_CODES")}</span>
+            <span className="legend-text">{t("data.ws.metadata.legend.UNDEFINED_CODES")}</span>
           </div>
         </div>
         <div className="toolbar-row">
           <label className="search-box wide">
             <Search size={16} aria-hidden />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("data.ws.metadata.search_placeholder")} aria-label={t("data.ws.metadata.search_placeholder")} />
+            {q && <button type="button" className="icon-button tiny" onClick={() => setQ("")} aria-label={t("data.clear_search")}><X size={13} /></button>}
           </label>
           <select className="select-box" value={collection} onChange={(e) => setCollection(e.target.value)} aria-label={t("data.ws.filter.collection")}>
             <option value="">{t("data.ws.filter.all_collections")}</option>
             {catalog.collections.map((c) => <option key={c.id} value={c.id}>{collectionTitle(c, f.lang)}</option>)}
           </select>
-          <select className="select-box" value={status} onChange={(e) => setStatus(e.target.value)} aria-label={t("data.ws.filter.semantic_status")}>
-            <option value="">{t("data.ws.filter.all_statuses")}</option>
-            {["USER_VERIFIED", "SOURCE_DECLARED", "INFERRED_UNVERIFIED", "UNKNOWN"].map((s) => <option key={s} value={s}>{t(`data.semantic.status.${s}`, { defaultValue: s })}</option>)}
-          </select>
+        </div>
+        <div className="facet-row" role="group" aria-label={t("data.ws.filter.field_kind")}>
+          <span className="facet-label">{t("data.ws.filter.field_kind")}</span>
+          {["", "attribute", "technical"].map((k) => (
+            <button key={k || "all"} type="button" className={`facet ${category === k ? "active" : ""}`} aria-pressed={category === k} onClick={() => setCategory(k)}>
+              {k ? t(`data.ws.metadata.category.${k}`) : t("data.ws.filter.all")}
+              {k && <span className="facet-n">{facet(result?.facets.category, k)}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="facet-row" role="group" aria-label={t("data.ws.filter.semantic_status")}>
+          <span className="facet-label">{t("data.ws.filter.semantic_status")}</span>
+          {["", ...STATUSES].map((s) => (
+            <button key={s || "all"} type="button" className={`facet ${status === s ? "active" : ""}`} aria-pressed={status === s} onClick={() => setStatus(s)}>
+              {s ? t(`data.ws.metadata.status.${s}`) : t("data.ws.filter.all")}
+              {s && <span className="facet-n">{facet(result?.facets.status, s)}</span>}
+            </button>
+          ))}
         </div>
         {error && <p className="form-error">{t(error)}</p>}
-        <p className="cell-muted small-text" role="status">{result ? t("data.ws.metadata.result_line", { shown: rows.length, total: result.total }) : t("data.meta.loading")}</p>
+        <div className="pager top" role="status">
+          <span className="cell-muted">{result ? t("data.ws.metadata.range", { from: f.number(result.total ? result.offset + 1 : 0), to: f.number(result.offset + rows.length), total: f.number(result.total) }) : t("data.meta.loading")}</span>
+          <DictPager page={page} pages={pages} setPage={setPage} />
+        </div>
         <div className="table-scroll var-scroll">
-          <table className="data-table compact">
+          <table className="data-table compact dict-table">
             <thead>
               <tr>
                 <th>{t("data.ws.col.field")}</th>
                 <th>{t("data.ws.col.meaning")}</th>
                 <th>{t("data.ws.col.unit")}</th>
                 <th>{t("data.ws.col.status")}</th>
-                <th>{t("data.ws.col.component")}</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => {
+              {rows.map((r, i) => {
                 const ref = comps.get(r.layer_dataset_id);
-                return (
+                const newGroup = i === 0 || rows[i - 1].layer_dataset_id !== r.layer_dataset_id;
+                return [
+                  newGroup && (
+                    <tr key={`g-${r.layer_dataset_id}-${i}`} className="group-row">
+                      <td colSpan={4}>
+                        <span className="group-collection">{ref ? collectionTitle(ref.c, f.lang) : r.dataset_id}</span>
+                        <span aria-hidden> › </span>
+                        <Link to={`/data/dataset?${new URLSearchParams({ id: r.layer_dataset_id })}`}>{ref ? componentTitle(ref.x, f.lang) : r.layer_name}</Link>
+                        <span className="mono group-id"> {r.layer_name}</span>
+                      </td>
+                    </tr>
+                  ),
                   <tr key={`${r.layer_dataset_id}:${r.field}`}>
-                    <td className="mono small-cell">{r.field}{r.alias && r.alias !== r.field && <div className="cell-muted">{r.alias}</div>}</td>
-                    <td className="small-cell">{r.meaning ?? <span className="cell-muted">{t("data.ws.metadata.no_meaning")}</span>}
+                    <td className="mono">{r.field}{r.alias && r.alias !== r.field && <div className="cell-muted">{r.alias}</div>}</td>
+                    <td>{r.meaning ?? <span className="cell-muted">{t(r.category === "technical" ? "data.ws.metadata.technical_no_meaning" : "data.ws.metadata.no_meaning")}</span>}
                       {r.domain_name && <div className="cell-muted mono">{t("data.ws.metadata.domain", { name: r.domain_name })}</div>}</td>
-                    <td className="small-cell">{r.unit ?? "—"}</td>
-                    <td><span className={`sem-badge sem-${r.status.toLowerCase()}`}>{t(`data.semantic.status.${r.status}`, { defaultValue: r.status })}</span></td>
-                    <td className="small-cell">
-                      <Link to={`/data/dataset?${new URLSearchParams({ id: r.layer_dataset_id })}`}>{ref ? componentTitle(ref.x, f.lang) : r.layer_name}</Link>
-                      <div className="cell-muted">{ref ? collectionTitle(ref.c, f.lang) : r.dataset_id}</div>
+                    <td>{r.unit ?? "—"}</td>
+                    <td>
+                      {r.category === "technical"
+                        ? <span className="sem-badge sem-technical" title={t("data.ws.metadata.legend.TECHNICAL")}>{t("data.ws.metadata.technical")}</span>
+                        : <span className={`sem-badge sem-${r.status.toLowerCase()}`}>{t(`data.ws.metadata.status.${r.status}`)}</span>}
                     </td>
-                  </tr>
-                );
+                  </tr>,
+                ];
               })}
             </tbody>
           </table>
         </div>
-        {result?.truncated && <p className="cell-muted small-text">{t("data.ws.metadata.truncated")}</p>}
+        {pages > 1 && <div className="pager"><span /><DictPager page={page} pages={pages} setPage={setPage} /></div>}
       </section>
+    </div>
+  );
+}
+
+function DictPager({ page, pages, setPage }: { page: number; pages: number; setPage: (p: number) => void }) {
+  const f = useDataFormat();
+  const { t } = f;
+  if (pages <= 1) return null;
+  return (
+    <div className="pager-buttons">
+      <button type="button" className="ghost-button small-button" disabled={page === 0} onClick={() => setPage(0)} aria-label={t("data.ws.pager.first")}>«</button>
+      <button type="button" className="ghost-button small-button" disabled={page === 0} onClick={() => setPage(page - 1)}>{t("data.pager.prev")}</button>
+      <span className="small-cell">{t("data.pager.page", { page: f.number(page + 1), pages: f.number(pages) })}</span>
+      <button type="button" className="ghost-button small-button" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>{t("data.pager.next")}</button>
+      <button type="button" className="ghost-button small-button" disabled={page >= pages - 1} onClick={() => setPage(pages - 1)} aria-label={t("data.ws.pager.last")}>»</button>
     </div>
   );
 }
@@ -539,7 +641,7 @@ function QualityView({ catalog }: { catalog: CatalogCollections }) {
         <h2 className="panel-title">{t("data.ws.quality.title")}</h2>
         <p className="cell-muted small-text">{t("data.ws.quality.intro")}</p>
         <div className="concept-grid">
-          {["publication", "integrity", "quality", "semantics", "access", "readiness"].map((k) => (
+          {["publication", "integrity", "quality", "semantics", "access", "accessibility", "format_support", "readiness", "suitability"].map((k) => (
             <div key={k} className="concept"><strong>{t(`data.ws.col.${k}`)}</strong><span className="cell-muted small-text">{t(`data.ws.quality.concept.${k}`)}</span></div>
           ))}
         </div>
@@ -555,7 +657,7 @@ function QualityView({ catalog }: { catalog: CatalogCollections }) {
                 <th>{t("data.ws.col.quality")}</th>
                 <th>{t("data.ws.col.semantics")}</th>
                 <th>{t("data.ws.col.access")}</th>
-                <th>{t("data.ws.col.readiness")}</th>
+                <th>{t("data.ws.col.usability")}</th>
                 <th>{t("data.ws.col.limitations")}</th>
               </tr>
             </thead>
@@ -571,7 +673,13 @@ function QualityView({ catalog }: { catalog: CatalogCollections }) {
                     <td><QualityPill status={c.status.quality.status} /></td>
                     <td><SemanticsMeter s={c.status.semantics} /></td>
                     <td><AccessChip access={c.status.access.classification} /></td>
-                    <td><ReadinessChip state={c.status.readiness.state} /></td>
+                    <td>
+                      <div className="chip-stack">
+                        <AccessibilityChip state={c.status.accessibility.state} />
+                        <FormatChip s={c.status.format_support} />
+                        <ReadinessChip state={c.status.readiness.state} />
+                      </div>
+                    </td>
                     <td>
                       <button type="button" className="ghost-button small-button" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : c.id)}>
                         {isOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />} {f.number(c.limitations.length)}
@@ -596,15 +704,29 @@ function QualityView({ catalog }: { catalog: CatalogCollections }) {
 export function LimitationList({ items }: { items: Limitation[] }) {
   const f = useDataFormat();
   if (!items.length) return <p className="cell-muted small-text">{f.t("data.ws.no_limitations")}</p>;
+  const sources = items.filter((l) => l.source);
   return (
-    <ul className="limitation-list">
-      {items.map((l, i) => (
-        <li key={`${l.code}-${i}`}>
-          <span>{limitationText(l, f)}</span>
-          {l.source && <span className="cell-muted small-cell mono"> · {l.source}</span>}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="limitation-list">
+        {items.map((l, i) => <li key={`${l.code}-${i}`}>{limitationText(l, f)}</li>)}
+      </ul>
+      {sources.length > 0 && <Evidence rows={sources.map((l) => [limitationText(l, f), l.source as string])} />}
+    </>
+  );
+}
+
+/** Teknik kanıt (kayıt dosyaları, kaynak referansları): bilimsel açıklamanın altında, açılır bölümde. */
+export function Evidence({ rows }: { rows: [string, string][] }) {
+  const f = useDataFormat();
+  return (
+    <details className="evidence">
+      <summary>{f.t("data.ws.evidence", { count: rows.length })}</summary>
+      <dl className="evidence-list">
+        {rows.map(([what, ref], i) => (
+          <div key={i}><dt>{what}</dt><dd className="mono">{ref}</dd></div>
+        ))}
+      </dl>
+    </details>
   );
 }
 

@@ -493,10 +493,11 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
             raise _error(404, "collection_not_found") from exc
 
     @app.get("/api/data/v1/catalog/variables")
-    def v1_catalog_variables(q: str = "", id: str | None = None, limit: int = 200) -> dict:
+    def v1_catalog_variables(q: str = "", id: str | None = None, limit: int = 200, offset: int = 0,
+                             status: str | None = None, category: str | None = None) -> dict:
         from .data import collections
 
-        return collections.variables(_root(), q, id, limit)
+        return collections.variables(_root(), q, id, limit, offset, status, category)
 
     @app.get("/api/data/v1/datasets")
     def v1_datasets() -> list[dict]:

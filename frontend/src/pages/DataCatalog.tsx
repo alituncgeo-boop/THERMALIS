@@ -52,8 +52,9 @@ export function useDataFormat() {
     };
     const extent = (e: CatalogItem["spatial_extent"]) =>
       e ? t("data.extent", { minx: number(e.minx), maxx: number(e.maxx), miny: number(e.miny), maxy: number(e.maxy), crs: e.crs ?? unknown }) : unknown;
-    const bytes = (n: number | null | undefined) => formatBytes(n, locale) ?? unknown;
-    return { t, lang, locale, unknown, notProvided, number, date, shortDate, text, title, category, temporal, temporalEntry, extent, bytes };
+    const bytes = (n: number | null | undefined) => formatBytes(n, locale) ?? unknown;  // ondalık (GB = 10⁹ B)
+    const bytesIec = (n: number | null | undefined) => formatBytes(n, locale, "iec") ?? unknown;  // ikili (GiB = 2³⁰ B)
+    return { t, lang, locale, unknown, notProvided, number, date, shortDate, text, title, category, temporal, temporalEntry, extent, bytes, bytesIec };
   }, [t, locale, lang]);
 }
 
@@ -145,9 +146,10 @@ export function StorageStrip({ status, onSync, syncing }: { status: StorageStatu
         </div>
         <div className="metrics">
           <Metric label={t("data.storage.cloud_datasets")} value={f.number(status.catalog.cloud_release_count)} tone={status.catalog.cloud_release_count ? undefined : "muted"} />
-          <Metric label={t("data.storage.published_volume")} value={<>{f.bytes(status.catalog.committed_bytes)}*</>} hint={t("data.storage.catalog_derived_note")} />
+          <Metric label={t("data.storage.published_volume")} value={<>{f.bytes(status.catalog.committed_bytes)}*</>}
+            hint={`${t("data.storage.catalog_derived_note")} = ${f.bytesIec(status.catalog.committed_bytes)}`} />
           <Metric label={t("data.storage.local_cache")} value={<>{f.bytes(status.cache.usage_bytes)} / {f.bytes(status.cache.max_bytes)}</>}
-            hint={cacheShare === null ? undefined : `${cacheShare}%`} />
+            hint={t("data.storage.cache_hint", { limit: f.bytesIec(status.cache.max_bytes), share: cacheShare ?? "—" })} />
         </div>
         <div className="intake-actions">
           <button type="button" className="ghost-button small-button" onClick={onSync} disabled={!c.configured || !c.intake_enabled || syncing}

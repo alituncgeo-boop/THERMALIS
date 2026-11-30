@@ -207,10 +207,10 @@
         "storage": "Storage & intake"
       },
       "readiness": {
-        "hint": "Analysis readiness is the package's own declaration; it is independent of publication and integrity.",
-        "NOT_READY": "Not analysis-ready",
-        "NOT_DECLARED": "Readiness not declared",
-        "READY": "Analysis-ready"
+        "hint": "The package's own analysis-readiness declaration (shown as recorded, never upgraded). It does not indicate whether the data is accessible or suitable for a specific analysis.",
+        "NOT_READY": "Package: not ready",
+        "NOT_DECLARED": "Package: not declared",
+        "READY": "Package: ready"
       },
       "integrity": {
         "PASS": "Verified",
@@ -240,8 +240,8 @@
         "other": "Other"
       },
       "limitation": {
-        "READINESS_DECLARED": "Package declaration: {{state}}.",
-        "READINESS_NOT_DECLARED": "The package does not declare analysis readiness; readiness is not assumed.",
+        "READINESS_DECLARED": "The package declares its own analysis readiness as \"{{state}}\". This does not mean the data is unusable; suitability must be assessed by the relevant analysis method.",
+        "READINESS_NOT_DECLARED": "The package does not declare analysis readiness; readiness is not assumed and suitability is assessed by the relevant analysis method.",
         "QUALITY_STATUS": "Scientific quality: {{status}} — use within the documented conditions.",
         "SELECTED_ACQUISITIONS": "Not a continuous time series: {{items}} selected acquisitions ({{months}}).",
         "NO_TEMPORAL_METADATA": "No temporal metadata in the records; no date is assumed.",
@@ -285,13 +285,14 @@
         "components_sub": "layers, tables and products · +{{auxiliary}} auxiliary",
         "assets": "Registered files",
         "assets_sub": "+ {{scenes}} satellite scenes ({{bands}} scene assets)",
-        "temporal": "Temporal coverage",
+        "temporal": "Documented date range",
         "verified": "Verified releases",
         "verified_sub": "published to cloud and SHA-256 verified",
         "cloud": "Permanent cloud data",
-        "cloud_sub": "{{objects}} objects · catalog-derived",
+        "cloud_sub": "{{objects}} objects · {{iec}} · catalog-derived",
         "temporal_sub_one": "dates unknown for {{count}} collection",
-        "temporal_sub_other": "dates unknown for {{count}} collections"
+        "temporal_sub_other": "dates unknown for {{count}} collections",
+        "temporal_note": "earliest and latest documented dates; not continuous coverage"
       },
       "theme_unclassified": "Unclassified",
       "col": {
@@ -302,11 +303,11 @@
         "source": "Source",
         "type": "Data type",
         "temporal": "Temporal coverage",
-        "resolution": "Spatial resolution",
+        "resolution": "Pixel spacing",
         "components": "Components",
         "version": "Version",
         "quality": "Scientific quality",
-        "readiness": "Analysis readiness",
+        "readiness": "Package readiness declaration",
         "access": "Access class",
         "semantics": "Semantic verification",
         "publication": "Cloud publication",
@@ -320,7 +321,11 @@
         "theme": "Theme",
         "variable": "Variable",
         "role": "Role",
-        "domain": "Coded domain"
+        "domain": "Coded domain",
+        "accessibility": "Verified access",
+        "format_support": "Format support",
+        "suitability": "Analysis-specific suitability",
+        "usability": "Usability layers"
       },
       "auxiliary": "auxiliary",
       "aux_short": "{{n}} auxiliary",
@@ -351,7 +356,8 @@
         "collection": "Collection",
         "all_collections": "All collections",
         "semantic_status": "Verification status",
-        "all_statuses": "All statuses"
+        "all_statuses": "All statuses",
+        "field_kind": "Field kind"
       },
       "catalog": {
         "search_region": "Catalog search and filters",
@@ -365,31 +371,46 @@
       },
       "metadata": {
         "title": "Scientific metadata and semantic dictionary",
-        "intro": "Fields and variables across all collections. Only metadata is shown, never record values. Open a component to see details and verify meanings.",
+        "intro": "Fields across all collections, grouped by collection and component and paginated. Only metadata is shown, never record values. Open a component to see details and verify meanings.",
         "legend": {
           "USER_VERIFIED": "Scientific interpretation verified by an authorized user.",
           "SOURCE_DECLARED": "The source's own definition (passport or data dictionary).",
-          "INFERRED_UNVERIFIED": "Technical definition extracted from naming conventions; not verified.",
-          "UNKNOWN": "Meaning absent from the source or unverified; never guessed.",
-          "UNDEFINED_CODES": "Values outside the coded domain are counted; no meaning is assigned."
+          "INFERRED_UNVERIFIED": "Definition inferred from a naming convention; not declared by the source.",
+          "UNKNOWN": "No meaning in the source; never guessed. Only variables used in an analysis need verification.",
+          "UNDEFINED_CODES": "Values outside the coded domain are counted; no meaning is assigned.",
+          "TECHNICAL": "Structural field produced by the database or software (object ID, geometry, geometry measure, edit tracking). Not a scientific variable; no verification required."
         },
         "undefined_codes": "Undefined code",
         "search_placeholder": "Search field name, meaning or unit (e.g. population, HEIGHT_M)…",
-        "result_line": "Showing {{shown}} fields ({{total}} matching)",
         "no_meaning": "Meaning unknown",
         "domain": "Coded domain: {{name}}",
-        "truncated": "Results truncated; narrow the search."
+        "technical": "Technical field",
+        "technical_no_meaning": "Technical field; no scientific meaning required",
+        "status": {
+          "USER_VERIFIED": "User-verified",
+          "SOURCE_DECLARED": "Source-declared",
+          "INFERRED_UNVERIFIED": "Inferred (unverified)",
+          "UNKNOWN": "Meaning unknown"
+        },
+        "category": {
+          "attribute": "Attribute fields",
+          "technical": "Technical fields"
+        },
+        "range": "{{from}}–{{to}} of {{total}} fields"
       },
       "quality": {
         "title": "Quality, integrity and readiness",
-        "intro": "Six independent concepts are shown separately. None substitutes for another; quality classes and limitations are exactly as recorded.",
+        "intro": "Independent concepts are shown separately; none substitutes for another. Quality classes, declarations and limitations are exactly as recorded.",
         "concept": {
           "publication": "Is the release in permanent cloud storage behind a verified commit marker?",
           "integrity": "Do the files' SHA-256 checksums match the record?",
           "quality": "The package's scientific QA class (e.g. conditional).",
           "semantics": "How many field meanings are source-defined or verified.",
           "access": "Licence and access class; whether physical data access needs authorization.",
-          "readiness": "The package's own analysis-readiness declaration; THERMALIS never upgrades it."
+          "readiness": "The package's own analysis-readiness declaration; THERMALIS never changes or upgrades it.",
+          "accessibility": "Published, integrity-verified data that can be retrieved.",
+          "format_support": "Whether components have a structured reader.",
+          "suitability": "Suitability for a specific analysis; assessed in the relevant analysis method."
         }
       },
       "passport": {
@@ -441,7 +462,16 @@
         "content_ids": "Content IDs",
         "reverified": "Re-verification result: {{status}}",
         "reverify_confirm": "Full re-verification re-reads all {{objects}} objects ({{size}}) and may take a long time.",
-        "reverify_go": "Re-verify"
+        "reverify_go": "Re-verify",
+        "product_grid": "Distributed product grid",
+        "grid_kind": {
+          "reflective": "reflective bands {{value}} m",
+          "thermal": "thermal bands {{value}} m"
+        },
+        "native_gsd": "Native sensor sampling",
+        "native_gsd_col": "Native GSD",
+        "gsd_group": "{{value}} m: {{bands}}",
+        "gsd_note": "The product grid is the distributed pixel spacing; the native sampling (GSD) is the sensor's per-band ground resolution (STAC eo:bands). The thermal band is distributed on the 30 m grid but its native sampling is coarser."
       },
       "band_role": {
         "data": "Science data",
@@ -481,7 +511,38 @@
       "matched_components_other": "{{count}} matching components",
       "show_components_one": "{{count}} component",
       "show_components_other": "{{count}} components",
-      "paths_hidden": "Shown only to the authorized local component"
+      "paths_hidden": "Shown only to the authorized local component",
+      "accessibility": {
+        "VERIFIED_RETRIEVABLE": "Verified, retrievable",
+        "LOCAL_VERIFIED": "Verified locally",
+        "NOT_VERIFIED": "Not verified"
+      },
+      "format_support": {
+        "STRUCTURED": "Structured reader",
+        "PARTIAL": "Partial reader support",
+        "FILE_ARCHIVE": "File archive only",
+        "NONE": "No components"
+      },
+      "format_support_detail": "Structured reader for {{readable}} of {{published}} published components",
+      "usability": {
+        "title": "Data usability",
+        "intro": "Four separate layers: whether data can be retrieved reliably, whether its format can be read, the package's own readiness declaration, and scientific suitability for a specific analysis. None substitutes for another; no collection is automatically classified as analysis-ready.",
+        "access_title": "1 · Verified access",
+        "access_body": "Published to cloud with every object's SHA-256 verified; authorized components can retrieve verified copies.",
+        "format_title": "2 · Format support",
+        "format_body": "Whether components are in formats THERMALIS reads in structured form (vector, raster, table, scenes). File archives are preserved and retrievable.",
+        "declaration_title": "3 · Package readiness declaration",
+        "declaration_body": "The data package authors' own declaration, shown as recorded. \"Not ready\" does not mean the data cannot be used; it signals that further evaluation is needed before analysis.",
+        "suitability_title": "4 · Analysis-specific scientific suitability",
+        "suitability_value": "Assessed per analysis method",
+        "suitability_body": "Whether data suits a specific analysis is decided in the relevant ANALYSIS LAB method against its requirements, not in the catalog."
+      },
+      "evidence_one": "Evidence and record source ({{count}})",
+      "evidence_other": "Evidence and record sources ({{count}})",
+      "pager": {
+        "first": "First page",
+        "last": "Last page"
+      }
     },
     "science": {
       "title": "Scientific context",
@@ -625,7 +686,8 @@
         "local_body": "The data root on this computer holds the catalog index, the record mirror and local registrations. Default write backend: {{backend}}. The authoritative source is decided per release.",
         "cache_title": "Local cache",
         "cache_body": "Only data that is opened is downloaded as a verified copy; old copies are evicted at the limit. A small cache is normal and does not affect cloud data."
-      }
+      },
+      "cache_hint": "Configured limit {{limit}} · {{share}}% used"
     },
     "intake": {
       "title": "Data intake",

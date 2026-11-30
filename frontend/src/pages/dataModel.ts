@@ -95,14 +95,18 @@ export function latestRegistered(items: CatalogItem[]): CatalogItem | null {
   return items.reduce<CatalogItem | null>((best, i) => (i.registered_at && (!best || (best.registered_at ?? "") < i.registered_at) ? i : best), null);
 }
 
-/** İkili birimlerle bayt (yerel sayı biçimi yalnız görüntüde). Bilinmeyen değer null döner (uydurulmaz). */
-export function formatBytes(value: number | null | undefined, locale = "tr-TR"): string | null {
+/**
+ * Bayt biçimi. Varsayılan ``si``: ondalık birimler (1 kB = 1000 B, 1 GB = 10⁹ B) — bulut sağlayıcısı ve CLI ile aynı.
+ * ``iec``: ikili birimler (1 KiB = 1024 B, 1 GiB = 2³⁰ B). Etiket her zaman tabanla tutarlıdır. Bilinmeyen değer null.
+ */
+export function formatBytes(value: number | null | undefined, locale = "tr-TR", system: "si" | "iec" = "si"): string | null {
   if (isMissing(value) || !Number.isFinite(value as number) || (value as number) < 0) return null;
-  const units = ["B", "KB", "MB", "GB", "TB"];
+  const units = system === "si" ? ["B", "kB", "MB", "GB", "TB"] : ["B", "KiB", "MiB", "GiB", "TiB"];
+  const base = system === "si" ? 1000 : 1024;
   let n = value as number;
   let unit = 0;
-  while (n >= 1024 && unit < units.length - 1) {
-    n /= 1024;
+  while (n >= base && unit < units.length - 1) {
+    n /= base;
     unit += 1;
   }
   return `${n.toLocaleString(locale, { maximumFractionDigits: unit === 0 ? 0 : 1 })} ${units[unit]}`;

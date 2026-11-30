@@ -207,10 +207,10 @@
         "storage": "Depolama ve kabul"
       },
       "readiness": {
-        "hint": "Analiz hazırlığı paketin kendi beyanıdır; yayın ve bütünlükten bağımsızdır.",
-        "NOT_READY": "Analize hazır değil",
-        "NOT_DECLARED": "Hazırlık beyan edilmemiş",
-        "READY": "Analize hazır"
+        "hint": "Paketin kendi analiz hazırlığı beyanı (aynen gösterilir, yükseltilmez). Verinin erişilebilir olup olmadığını veya belirli bir analize uygunluğunu göstermez.",
+        "NOT_READY": "Paket beyanı: hazır değil",
+        "NOT_DECLARED": "Paket beyanı yok",
+        "READY": "Paket beyanı: hazır"
       },
       "integrity": {
         "PASS": "Doğrulandı",
@@ -240,8 +240,8 @@
         "other": "Diğer"
       },
       "limitation": {
-        "READINESS_DECLARED": "Paket beyanı: {{state}}.",
-        "READINESS_NOT_DECLARED": "Paket analiz hazırlığını beyan etmiyor; hazır olduğu varsayılmaz.",
+        "READINESS_DECLARED": "Paket kendi analiz hazırlığını \"{{state}}\" olarak beyan ediyor. Bu verinin kullanılamayacağı anlamına gelmez; analize özgü uygunluk ilgili yöntemde değerlendirilmelidir.",
+        "READINESS_NOT_DECLARED": "Paket analiz hazırlığını beyan etmiyor; hazır olduğu varsayılmaz, analize özgü uygunluk ilgili yöntemde değerlendirilir.",
         "QUALITY_STATUS": "Bilimsel kalite: {{status}} — belgelenmiş koşullarla kullanılmalı.",
         "SELECTED_ACQUISITIONS": "Sürekli bir zaman serisi değil: {{items}} seçili edinim ({{months}}).",
         "NO_TEMPORAL_METADATA": "Kayıtlarda zaman bilgisi yok; tarih varsayılmaz.",
@@ -285,13 +285,14 @@
         "components_sub": "katman, tablo ve ürün · +{{auxiliary}} yardımcı",
         "assets": "Kayıtlı dosya",
         "assets_sub": "+ {{scenes}} uydu sahnesi ({{bands}} sahne varlığı)",
-        "temporal": "Zaman kapsamı",
+        "temporal": "Belgelenmiş tarih aralığı",
         "verified": "Doğrulanmış yayın",
         "verified_sub": "bulutta yayımlandı ve SHA-256 ile doğrulandı",
         "cloud": "Kalıcı bulut verisi",
-        "cloud_sub": "{{objects}} nesne · katalogdan türetilmiş",
+        "cloud_sub": "{{objects}} nesne · {{iec}} · katalogdan türetilmiş",
         "temporal_sub_one": "{{count}} koleksiyonda tarih bilinmiyor",
-        "temporal_sub_other": "{{count}} koleksiyonda tarih bilinmiyor"
+        "temporal_sub_other": "{{count}} koleksiyonda tarih bilinmiyor",
+        "temporal_note": "en erken ve en geç belgelenmiş tarih; sürekli kapsam değildir"
       },
       "theme_unclassified": "Sınıflandırılmamış",
       "col": {
@@ -302,11 +303,11 @@
         "source": "Kaynak",
         "type": "Veri türü",
         "temporal": "Zaman kapsamı",
-        "resolution": "Mekânsal çözünürlük",
+        "resolution": "Piksel aralığı",
         "components": "Bileşenler",
         "version": "Sürüm",
         "quality": "Bilimsel kalite",
-        "readiness": "Analiz hazırlığı",
+        "readiness": "Paket hazırlık beyanı",
         "access": "Erişim sınıfı",
         "semantics": "Anlamsal doğrulama",
         "publication": "Bulut yayını",
@@ -320,7 +321,11 @@
         "theme": "Tema",
         "variable": "Değişken",
         "role": "Rol",
-        "domain": "Kod tanım kümesi"
+        "domain": "Kod tanım kümesi",
+        "accessibility": "Doğrulanmış erişim",
+        "format_support": "Biçim desteği",
+        "suitability": "Analize özgü uygunluk",
+        "usability": "Kullanılabilirlik katmanları"
       },
       "auxiliary": "yardımcı",
       "aux_short": "{{n}} yardımcı",
@@ -351,7 +356,8 @@
         "collection": "Koleksiyon",
         "all_collections": "Tüm koleksiyonlar",
         "semantic_status": "Doğrulama durumu",
-        "all_statuses": "Tüm durumlar"
+        "all_statuses": "Tüm durumlar",
+        "field_kind": "Alan türü"
       },
       "catalog": {
         "search_region": "Katalog araması ve filtreler",
@@ -365,31 +371,46 @@
       },
       "metadata": {
         "title": "Bilimsel metadata ve anlamsal sözlük",
-        "intro": "Tüm koleksiyonlardaki alanlar ve değişkenler. Yalnız metadata gösterilir; kayıt değerleri gösterilmez. Ayrıntı ve doğrulama için bileşen sayfasını açın.",
+        "intro": "Tüm koleksiyonlardaki alanlar, koleksiyon ve bileşene göre gruplanmış ve sayfalanmış olarak. Yalnız metadata gösterilir, kayıt değerleri gösterilmez. Bir bileşeni açarak ayrıntıları görebilir ve anlamları doğrulayabilirsiniz.",
         "legend": {
           "USER_VERIFIED": "Yetkili kullanıcı tarafından doğrulanmış bilimsel yorum.",
           "SOURCE_DECLARED": "Kaynağın kendi tanımı (pasaport veya veri sözlüğü).",
-          "INFERRED_UNVERIFIED": "Adlandırma kuralından çıkarılmış teknik tanım; doğrulanmadı.",
-          "UNKNOWN": "Anlam kaynakta yok veya doğrulanmadı; tahmin edilmez.",
-          "UNDEFINED_CODES": "Kod tanım kümesinde olmayan değerler sayılır, anlam verilmez."
+          "INFERRED_UNVERIFIED": "Adlandırma kuralından çıkarılmış tanım; kaynak tarafından beyan edilmedi.",
+          "UNKNOWN": "Kaynakta anlam yok; tahmin edilmez. Yalnız analizde kullanılacak değişkenlerin doğrulanması gerekir.",
+          "UNDEFINED_CODES": "Kod tanım kümesinde olmayan değerler sayılır, anlam verilmez.",
+          "TECHNICAL": "Veritabanı veya yazılımın ürettiği yapısal alan (nesne kimliği, geometri, geometri ölçüsü, düzenleme izi). Bilimsel değişken değildir; doğrulama gerektirmez."
         },
         "undefined_codes": "Tanımsız kod",
         "search_placeholder": "Alan adı, anlam veya birim ara (ör. nüfus, HEIGHT_M)…",
-        "result_line": "{{shown}} alan gösteriliyor (eşleşen {{total}})",
         "no_meaning": "Anlam bilinmiyor",
         "domain": "Kod tanım kümesi: {{name}}",
-        "truncated": "Sonuçlar kısaltıldı; aramayı daraltın."
+        "technical": "Teknik alan",
+        "technical_no_meaning": "Teknik alan; bilimsel anlam gerekmez",
+        "status": {
+          "USER_VERIFIED": "Kullanıcı doğruladı",
+          "SOURCE_DECLARED": "Kaynak tanımı",
+          "INFERRED_UNVERIFIED": "Çıkarım (doğrulanmadı)",
+          "UNKNOWN": "Anlam bilinmiyor"
+        },
+        "category": {
+          "attribute": "Öznitelik alanları",
+          "technical": "Teknik alanlar"
+        },
+        "range": "{{from}}–{{to}} / {{total}} alan"
       },
       "quality": {
         "title": "Kalite, bütünlük ve hazırlık",
-        "intro": "Altı bağımsız kavram ayrı gösterilir. Biri diğerinin yerine geçmez; kalite sınıfları ve sınırlamalar kayıtlarda olduğu gibidir.",
+        "intro": "Bağımsız kavramlar ayrı gösterilir; biri diğerinin yerine geçmez. Kalite sınıfları, beyanlar ve sınırlamalar kayıtlarda olduğu gibidir.",
         "concept": {
           "publication": "Sürüm, doğrulanmış commit işaretiyle kalıcı bulut deposunda mı?",
           "integrity": "Dosyaların SHA-256 özetleri kayıtla eşleşiyor mu?",
           "quality": "Paketin bilimsel QA sınıfı (ör. koşullu).",
           "semantics": "Alan anlamlarının ne kadarı kaynakta tanımlı veya doğrulanmış.",
           "access": "Lisans ve erişim sınıfı; fiziksel veri erişimi için yetki gerekip gerekmediği.",
-          "readiness": "Paketin kendi analiz hazırlığı beyanı; THERMALIS bunu yükseltmez."
+          "readiness": "Paketin kendi analiz hazırlığı beyanı; THERMALIS bunu değiştirmez veya yükseltmez.",
+          "accessibility": "Yayımlanmış ve bütünlüğü doğrulanmış verinin alınabilir olması.",
+          "format_support": "Bileşenlerin yapılandırılmış okuyucusu olup olmadığı.",
+          "suitability": "Belirli bir analize uygunluk; ilgili analiz yönteminde değerlendirilir."
         }
       },
       "passport": {
@@ -441,7 +462,16 @@
         "content_ids": "İçerik kimlikleri",
         "reverified": "Yeniden doğrulama sonucu: {{status}}",
         "reverify_confirm": "Tam yeniden doğrulama {{objects}} nesnenin tamamını ({{size}}) yeniden okur ve uzun sürebilir.",
-        "reverify_go": "Yeniden doğrula"
+        "reverify_go": "Yeniden doğrula",
+        "product_grid": "Dağıtılan ürün ızgarası",
+        "grid_kind": {
+          "reflective": "yansıtıcı bantlar {{value}} m",
+          "thermal": "termal bantlar {{value}} m"
+        },
+        "native_gsd": "Özgün algılayıcı örnekleme aralığı",
+        "native_gsd_col": "Özgün GSD",
+        "gsd_group": "{{value}} m: {{bands}}",
+        "gsd_note": "Ürün ızgarası dağıtılan piksel aralığıdır; özgün örnekleme aralığı (GSD) algılayıcının bant başına yer çözünürlüğüdür (STAC eo:bands). Termal bant 30 m ızgarada dağıtılsa da özgün örneklemesi daha kabadır."
       },
       "band_role": {
         "data": "Bilimsel veri",
@@ -481,7 +511,38 @@
       "matched_components_other": "{{count}} eşleşen bileşen",
       "show_components_one": "{{count}} bileşen",
       "show_components_other": "{{count}} bileşen",
-      "paths_hidden": "Yalnız yetkili yerel bileşene gösterilir"
+      "paths_hidden": "Yalnız yetkili yerel bileşene gösterilir",
+      "accessibility": {
+        "VERIFIED_RETRIEVABLE": "Doğrulanmış, alınabilir",
+        "LOCAL_VERIFIED": "Yerelde doğrulanmış",
+        "NOT_VERIFIED": "Doğrulanmadı"
+      },
+      "format_support": {
+        "STRUCTURED": "Yapılandırılmış okuyucu",
+        "PARTIAL": "Kısmi okuyucu desteği",
+        "FILE_ARCHIVE": "Yalnız dosya arşivi",
+        "NONE": "Bileşen yok"
+      },
+      "format_support_detail": "{{published}} yayımlanmış bileşenin {{readable}} tanesi için yapılandırılmış okuyucu var",
+      "usability": {
+        "title": "Veri kullanılabilirliği",
+        "intro": "Dört ayrı katman: verinin güvenle alınabilmesi, biçiminin okunabilmesi, paketin kendi hazırlık beyanı ve belirli bir analize bilimsel uygunluk. Biri diğerinin yerine geçmez; hiçbir koleksiyon otomatik olarak analize hazır sınıflandırılmaz.",
+        "access_title": "1 · Doğrulanmış erişim",
+        "access_body": "Bulutta yayımlandı ve her nesnenin SHA-256 özeti doğrulandı; yetkili bileşenler veriyi doğrulanmış kopya olarak alabilir.",
+        "format_title": "2 · Biçim desteği",
+        "format_body": "Bileşenlerin THERMALIS tarafından yapılandırılmış olarak okunabilen biçimde (vektör, raster, tablo, sahne) olup olmadığı. Dosya arşivi korunur ve alınabilir.",
+        "declaration_title": "3 · Paket hazırlık beyanı",
+        "declaration_body": "Veri paketini hazırlayanların kendi beyanı, aynen gösterilir. \"Hazır değil\" verinin kullanılamayacağı anlamına gelmez; analiz öncesi ek değerlendirme gerektiğini belirtir.",
+        "suitability_title": "4 · Analize özgü bilimsel uygunluk",
+        "suitability_value": "Analiz yöntemine göre değerlendirilir",
+        "suitability_body": "Bir verinin belirli bir analize uygunluğu katalogda değil, ANALYSIS LAB'deki ilgili yöntemde ve onun gereksinimlerine göre belirlenir."
+      },
+      "evidence_one": "Kanıt ve kayıt kaynağı ({{count}})",
+      "evidence_other": "Kanıt ve kayıt kaynakları ({{count}})",
+      "pager": {
+        "first": "İlk sayfa",
+        "last": "Son sayfa"
+      }
     },
     "science": {
       "title": "Bilimsel bağlam",
@@ -625,7 +686,8 @@
         "local_body": "Bu bilgisayardaki veri kökü katalog dizinini, kayıt yansısını ve yerel kayıtları tutar. Varsayılan yazma arka ucu: {{backend}}. Yetkili kaynak sürüm başına belirlenir.",
         "cache_title": "Yerel önbellek",
         "cache_body": "Yalnız açılan veriler doğrulanmış kopya olarak indirilir; sınıra ulaşınca eski kopyalar silinir. Önbelleğin küçük olması normaldir ve buluttaki veriyi etkilemez."
-      }
+      },
+      "cache_hint": "Yapılandırılmış sınır {{limit}} · doluluk %{{share}}"
     },
     "intake": {
       "title": "Veri kabul",

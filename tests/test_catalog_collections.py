@@ -69,7 +69,11 @@ def test_status_dimensions_are_independent_and_readiness_is_never_invented(popul
     cat = C.build_catalog(root)
     for c in cat["collections"]:
         s = c["status"]
-        assert set(s) == {"publication", "integrity", "quality", "semantics", "access", "readiness"}
+        assert set(s) == {"publication", "integrity", "quality", "semantics", "access", "readiness", "accessibility", "format_support"}
+        # Erişilebilirlik ve biçim desteği hazırlık beyanını DEĞİŞTİRMEZ; ayrı kavramlardır.
+        if s["publication"]["state"] == "COMMITTED" and s["integrity"]["status"] == "PASS":
+            assert s["accessibility"]["state"] == "VERIFIED_RETRIEVABLE"
+        assert s["format_support"]["readable"] <= s["format_support"]["published"]
         assert s["readiness"]["state"] in ("NOT_DECLARED", "NOT_READY") or s["readiness"]["source"]  # yalnız paket beyanı
     bundle = next(c for c in cat["collections"] if c["id"] == bundle_ds)
     assert bundle["status"]["publication"]["state"] == "COMMITTED"
@@ -134,7 +138,7 @@ def test_api_exposes_metadata_only_and_respects_access_boundaries(populated, tmp
     assert detail["access_detail"]["redistribution"] == "not_permitted"
     hits = responses[4].json()
     assert hits["total"] >= 1 and all(set(h) == {"dataset_id", "layer_dataset_id", "layer_name", "field", "alias", "meaning", "unit", "status",
-                                                 "domain_name", "null_meaning"} for h in hits["fields"])  # kayıt değeri yok
+                                                 "domain_name", "null_meaning", "field_role", "category"} for h in hits["fields"])  # kayıt değeri yok
     assert client.get("/api/data/v1/catalog/collection", params={"id": "THERMALIS_DATA/NOPE/X"}).status_code == 404
     # Mevcut erişim sözleşmesi değişmedi: kısıtlı veri için jetonsuz fiziksel yol verilmez.
     layer = next(x["id"] for x in responses[2].json()["components"] if x["published"])
@@ -149,10 +153,26 @@ def test_api_exposes_metadata_only_and_respects_access_boundaries(populated, tmp
     assert shown.get("paths_hidden") is None and shown["ingested_from"]
 
 
-def test_variable_search_folds_turkish_and_limits_results(populated) -> None:
+def test_variable_dictionary_paginates_completely_and_separates_technical_fields(populated) -> None:
     root, _ = populated
-    all_fields = C.variables(root, "")
-    assert all_fields["total"] >= 1
-    limited = C.variables(root, "", limit=1)
-    assert len(limited["fields"]) == 1 and limited["truncated"] == (all_fields["total"] > 1)
+    all_fields = C.variables(root, "", limit=1000)
+    total = all_fields["total"]
+    assert total >= 2 and len(all_fields["fields"]) == total
+    # Sayfalar örtüşmeden ve eksiksiz tüm alanları kapsar (500 sonuçta kesilme yok).
+    seen = []
+    for offset in range(0, total, 3):
+        page = C.variables(root, "", limit=3, offset=offset)
+        assert page["total"] == total and page["offset"] == offset
+        seen += [(f["layer_dataset_id"], f["field"]) for f in page["fields"]]
+    assert seen == [(f["layer_dataset_id"], f["field"]) for f in all_fields["fields"]]
+    assert C.variables(root, "", limit=3, offset=total - 1)["truncated"] is False
     assert C.variables(root, "YAKA")["total"] == C.variables(root, "yaka")["total"] >= 1
+    # Teknik alanlar (nesne kimliği, geometri, düzenleyici izleme) ayrı kategoridir; bilimsel değişken sayılmaz.
+    tech = C.variables(root, "", category="technical", limit=1000)["fields"]
+    assert tech and all(f["field_role"] in C.TECHNICAL_ROLES or f["field"] in ("CREATED_USER", "CREATED_DATE", "LAST_EDITED_USER",
+                                                                                "LAST_EDITED_DATE") for f in tech)
+    assert {"OBJECTID", "Shape"} & {f["field"] for f in tech}
+    facets = all_fields["facets"]
+    assert sum(facets["category"].values()) == total and sum(facets["status"].values()) == total
+    only_unknown = C.variables(root, "", status="UNKNOWN", limit=1000)
+    assert only_unknown["total"] == facets["status"].get("UNKNOWN", 0)

@@ -161,6 +161,17 @@ def _resolution(raster: dict[str, Any] | None, crs_name: str | None) -> dict[str
     return {"value": round(rx, 6), "unit": "crs_unit"}
 
 
+STRUCTURED_KINDS = ("vector", "raster", "raster_collection", "table", "time_series")
+
+
+def _format_support(comps: list[dict[str, Any]]) -> dict[str, Any]:
+    published = [c for c in comps if c["published"]]
+    readable = sum(1 for c in published if c["kind"] in STRUCTURED_KINDS)
+    state = ("STRUCTURED" if published and readable == len(published) else "FILE_ARCHIVE" if published and readable == 0
+             else "PARTIAL" if published else "NONE")
+    return {"state": state, "readable": readable, "published": len(published)}
+
+
 def _has_gtiff(data_root: Path, ds: str, ver: str) -> bool:
     return bool(_query(data_root, "SELECT 1 FROM collection_assets WHERE dataset_id=? AND version=? AND driver='GTiff' LIMIT 1", (ds, ver)))
 
@@ -313,6 +324,12 @@ def _build_cached(root: str, _index_mtime: float, _pres_mtime: float) -> dict[st
                               "inferred": sem_c.get("INFERRED_UNVERIFIED", 0), "unknown": sem_c.get("UNKNOWN", 0), "total": sum(sem_c.values())},
                 "access": {"classification": dv.get("access_class"), "physical_access": "open" if dv.get("access_class") == "PUBLIC" else "token_required"},
                 "readiness": readiness,
+                # Doğrulanmış erişilebilirlik: yayın + bütünlük kanıtı (bilimsel uygunluk DEĞİL).
+                "accessibility": {"state": ("VERIFIED_RETRIEVABLE" if loc.get("backend") == "r2" and integrity["status"] == "PASS"
+                                            else "LOCAL_VERIFIED" if loc.get("backend") == "local" and integrity["status"] == "PASS"
+                                            else "NOT_VERIFIED")},
+                # Biçim desteği: yayımlanmış bileşenlerden kaçının yapılandırılmış okuyucusu var (dosya arşivi yalnız korunur).
+                "format_support": _format_support(comps),
             },
             "storage": {"backend": loc.get("backend"), "bytes": loc.get("total_bytes"), "objects": loc.get("object_count")},
             "record_issue_count": issues.get((ds, ver), 0), "revision_count": revisions.get((ds, ver), 0),
@@ -391,6 +408,8 @@ def overview(data_root: Path) -> dict[str, Any]:
                      "without_known_dates": sum(1 for c in cols if not c["temporal"]["known"])},
         "quality": dict(Counter(c["status"]["quality"]["status"] or "UNKNOWN" for c in cols)),
         "readiness": dict(Counter(c["status"]["readiness"]["state"] for c in cols)),
+        "accessibility": dict(Counter(c["status"]["accessibility"]["state"] for c in cols)),
+        "format_support": dict(Counter(c["status"]["format_support"]["state"] for c in cols)),
         "access": dict(Counter(c["status"]["access"]["classification"] or "UNKNOWN" for c in cols)),
         "publication": {"committed": sum(c["status"]["publication"]["state"] == "COMMITTED" for c in cols),
                         "integrity_pass": sum(c["status"]["integrity"]["status"] == "PASS" for c in cols),
@@ -440,6 +459,23 @@ def collection_detail(data_root: Path, dataset_id: str) -> dict[str, Any]:
         p = (pres.get("variables") or {}).get(r["band_code"]) or {}
         variables.append({"code": r["band_code"], "stac_key": r["stac_key"], "source_title": r["title"], "role": r["role"], "unit": r["unit"],
                           "occurrences": r["n"], "title": {"tr": p.get("tr"), "en": p.get("en"), "source": "presentation" if p else "source"}})
+    # Ürün ızgarası (dağıtılan piksel aralığı) ile algılayıcının özgün yer örnekleme aralığı (GSD) ayrı kayıtlardır:
+    # ızgara sahne özelliklerinden (grid_cell_size_*), GSD bant STAC kaydından (eo:bands.gsd). Bulunmayan değer verilmez.
+    native_gsd: dict[str, float] = {}
+    coll_doc = _read_json(folder / "collection.json") if folder else {}
+    for item in (coll_doc.get("items") or [])[:1]:
+        for asset in item.get("assets") or []:
+            stac = asset.get("stac") or {}
+            gsd = next((b.get("gsd") for b in stac.get("eo:bands") or [] if isinstance(b, dict) and b.get("gsd")), None)
+            if stac.get("stac_key") and gsd:
+                native_gsd[stac["stac_key"]] = gsd
+    for v in variables:
+        v["native_gsd_m"] = native_gsd.get(v["stac_key"] or "")
+    product_grid = {}
+    first = _query(data_root, "SELECT properties FROM collection_items WHERE dataset_id=? AND version=? LIMIT 1", (dataset_id, ver))
+    if first and first[0]["properties"]:
+        props = json.loads(first[0]["properties"])
+        product_grid = {k[len("grid_cell_size_"):]: v for k, v in props.items() if k.startswith("grid_cell_size_") and v is not None}
     # Sıra: sunum dosyasındaki öncelik (ör. yüzey sıcaklığı, belirsizliği, kalite maskeleri), sonra rol ve kod.
     priority = {code: i for i, code in enumerate((pres.get("variables") or {}).keys())}
     role_rank = {"data": 0, "quality": 1, "auxiliary": 2}
@@ -478,6 +514,8 @@ def collection_detail(data_root: Path, dataset_id: str) -> dict[str, Any]:
         mechanisms.append("raw_file_preservation")
     return {
         **c, "components": components, "variables": variables, "scene_groups": items, "domains": domains,
+        "resolution_detail": {"product_grid_m": product_grid,
+                              "native_gsd_m": sorted({(v["code"], v["native_gsd_m"]) for v in variables if v["native_gsd_m"]})},
         "quality_detail": {"status": quality.get("status") or dv.get("quality_status"), "fitness_for_use": quality.get("fitness_for_use"),
                            "steward_disposition": quality.get("steward_disposition"), "gates": gates, "findings_by_category": findings},
         "access_detail": {"classification": access_class, "physical_access": c["status"]["access"]["physical_access"],
@@ -490,24 +528,44 @@ def collection_detail(data_root: Path, dataset_id: str) -> dict[str, Any]:
     }
 
 
-def variables(data_root: Path, query: str = "", dataset_id: str | None = None, limit: int = 200) -> dict[str, Any]:
-    """Bilimsel değişken/alan arama (yalnız metadata: ad, anlam, birim, doğrulama durumu; kayıt değerleri yok)."""
+TECHNICAL_ROLES = ("structural", "geometry_measure")
+
+
+def field_category(row: dict[str, Any]) -> str:
+    """``technical``: veritabanı/yazılımın ürettiği yapısal alanlar (nesne kimliği, geometri, geometri ölçüleri, düzenleyici
+    izleme). Bunlar bilimsel anlam doğrulaması gerektiren değişkenler değildir. Diğerleri ``attribute``."""
+    if row.get("field_role") in TECHNICAL_ROLES or str(row.get("origin") or "").startswith("name_convention:"):
+        return "technical"
+    return "attribute"
+
+
+def variables(data_root: Path, query: str = "", dataset_id: str | None = None, limit: int = 200, offset: int = 0,
+              status: str | None = None, category: str | None = None) -> dict[str, Any]:
+    """Bilimsel değişken/alan sözlüğü (yalnız metadata: ad, anlam, birim, durum; kayıt değerleri yok). Sayfalı."""
     from ..text import match_key
 
     limit = max(1, min(int(limit), 1000))
-    sql = ("SELECT dataset_id, layer_dataset_id, layer_name, field, alias, meaning, unit, status, domain_name, null_meaning "
-           "FROM semantic_fields")
+    offset = max(0, int(offset))
+    sql = ("SELECT dataset_id, layer_dataset_id, layer_name, field, alias, meaning, unit, status, domain_name, null_meaning, "
+           "field_role, origin FROM semantic_fields")
     params: tuple = ()
     if dataset_id:
         sql += " WHERE dataset_id=?"
         params = (dataset_id,)
     rows = _query(data_root, sql + " ORDER BY dataset_id, layer_name, rowid", params)
     terms = [t for t in match_key(query).split(" ") if t] if query else []
-    out = []
+    matched = []
     for r in rows:
         if terms:
             hay = match_key(" ".join(str(r[k] or "") for k in ("field", "alias", "meaning", "layer_name", "dataset_id", "unit")))
             if not all(t in hay for t in terms):
                 continue
-        out.append(r)
-    return {"schema": SCHEMA, "total": len(out), "fields": out[:limit], "truncated": len(out) > limit}
+        r["category"] = field_category(r)
+        matched.append(r)
+    # Yüzeyler (filtrelerden önce): durum ve kategori dağılımı — kullanıcı neyin daraltıldığını görür.
+    facets = {"status": dict(Counter(r["status"] for r in matched)), "category": dict(Counter(r["category"] for r in matched))}
+    out = [r for r in matched if (not status or r["status"] == status) and (not category or r["category"] == category)]
+    for r in out:
+        r.pop("origin", None)
+    return {"schema": SCHEMA, "total": len(out), "offset": offset, "limit": limit, "fields": out[offset:offset + limit],
+            "truncated": offset + limit < len(out), "facets": facets}

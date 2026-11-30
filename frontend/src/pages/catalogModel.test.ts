@@ -24,6 +24,7 @@ function coll(family: string, extra: Partial<CatalogCollection> = {}): CatalogCo
       publication: { state: "COMMITTED", backend: "r2", committed_at: null }, integrity: { status: "PASS", last_successful_at: null, checks: 1, method: null },
       quality: { status: "QA_CONDITIONAL" }, semantics: { verified: 0, declared: 0, inferred: 0, unknown: 0, total: 0 },
       access: { classification: "RESTRICTED", physical_access: "token_required" }, readiness: { state: "NOT_READY", source: null, release_readiness: null },
+      accessibility: { state: "VERIFIED_RETRIEVABLE" }, format_support: { state: "STRUCTURED", readable: 1, published: 1 },
     },
     storage: { backend: "r2", bytes: 1, objects: 1 }, record_issue_count: 0, revision_count: 0, undefined_code_domains: 0, limitations: [],
     ...extra,

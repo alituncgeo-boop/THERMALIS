@@ -649,3 +649,34 @@ th.num .sort-button { justify-content: flex-end; width: 100%; }
 @media (max-width: 720px) { .kv { grid-template-columns: minmax(0, 1fr); } }
 .gate { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .plain-list .mono, .plain-list li { overflow-wrap: anywhere; }
+
+/* ---------- analiz etiketleri (kalite/erişim rozetlerinden ayrı: mor ana hat, kompakt) ---------- */
+.analysis-tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.analysis-tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; font-size: 0.74rem; font-weight: 600;
+  letter-spacing: 0.04em; color: #c8b6ff; border: 1px solid rgba(139, 108, 246, 0.55); background: rgba(139, 108, 246, 0.1); white-space: nowrap; }
+.analysis-tag-title { font-weight: 500; letter-spacing: 0; color: #ddd3ff; }
+.cc-idline { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.passport-analyses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.analysis-inventory { display: flex; flex-wrap: wrap; gap: 10px; align-items: stretch; }
+.analysis-inv-item { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 14px; min-width: 220px; border-radius: 12px;
+  border: 1px solid var(--line-strong); background: rgba(3, 12, 26, 0.55); color: var(--text); cursor: pointer; text-align: left; }
+.analysis-inv-item:hover { border-color: rgba(139, 108, 246, 0.6); }
+.analysis-inv-item:focus-visible { outline: 2px solid var(--brand-cyan); outline-offset: 2px; }
+.analysis-inv-item.muted { border-style: dashed; }
+.analysis-inv-name { font-weight: 600; font-size: 0.95rem; }
+.analysis-inv-n { font-size: 0.86rem; color: #b6c6d8; }
+.analysis-inv-summary { display: flex; flex-direction: column; justify-content: center; gap: 4px; font-size: 0.86rem; color: #b6c6d8; padding: 0 8px; }
+.analysis-manager { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.manager-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 2fr); gap: 18px; }
+.manager-block { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: rgba(3, 12, 26, 0.45); }
+.manager-block h3 { font-size: 0.98rem; font-weight: 600; }
+.manager-block input, .manager-block textarea { background: rgba(3, 10, 23, 0.7); border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px 10px; }
+.manager-block .primary-button { align-self: flex-start; padding: 8px 14px; }
+.def-list { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.def-list .link-button { margin-left: 0; }
+.assoc-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px 16px; }
+.assoc-list fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 0; }
+.assoc-list legend { font-size: 0.76rem; letter-spacing: 0.06em; text-transform: uppercase; color: #9fb2c7; padding: 0 4px; }
+.assoc-item { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: baseline; padding: 4px 0; font-size: 0.92rem; cursor: pointer; }
+.assoc-item .mono { grid-column: 2; font-size: 0.76rem; }
+@media (max-width: 1100px) { .manager-grid { grid-template-columns: minmax(0, 1fr); } }

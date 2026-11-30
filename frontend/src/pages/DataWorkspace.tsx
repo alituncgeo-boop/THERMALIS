@@ -13,10 +13,12 @@ import { PageHeader } from "../components/Layout";
 import { RequireProject } from "../components/projects";
 import { useApp } from "../state";
 import {
-  activeFilterCount, collectionTitle, componentTitle, EMPTY_FILTERS, facets, filterCollections, groupByTheme, pick, shortTime, yearSpan,
+  activeFilterCount, analysisCounts, collectionTitle, componentTitle, EMPTY_FILTERS, facets, filterCollections, groupByTheme, pick, shortTime,
+  UNTAGGED, yearSpan,
   type CatalogFilters, type CollectionMatch,
 } from "./catalogModel";
 import type { TFunction } from "i18next";
+import { AnalysisInventoryPanel, AnalysisTags, analysisTitle, useAnalyses } from "./AnalysisTags";
 import { AccessBadge, IntakeStrip, isDirectPublication, PackageDialog, QualityPill, StorageStrip, useDataFormat } from "./DataCatalog";
 import { pageOf } from "./dataModel";
 
@@ -132,7 +134,7 @@ function useCatalog() {
 
 /* ---------- Genel bakış ---------- */
 function OverviewView({ overview, catalog, intake, storage, go }: {
-  overview: CatalogOverview; catalog: CatalogCollections; intake: IntakeStatus | null; storage: StorageStatus | null; go: (v: View, theme?: string) => void;
+  overview: CatalogOverview; catalog: CatalogCollections; intake: IntakeStatus | null; storage: StorageStatus | null; go: (v: View, theme?: string, analysis?: string) => void;
 }) {
   const f = useDataFormat();
   const { t } = f;
@@ -193,6 +195,8 @@ function OverviewView({ overview, catalog, intake, storage, go }: {
           ))}
         </div>
       </section>
+
+      <AnalysisInventoryPanel catalog={catalog} onFilter={(a) => go("catalog", undefined, a)} />
 
       <section className="panel" aria-labelledby="usability-title">
         <div className="panel-head">
@@ -348,7 +352,7 @@ function CollectionCard({ m, expanded, onToggle, compact, fieldHits }: {
       <div className="cc-main">
         <div className="cc-head">
           <h3 id={`cc-${c.family}`}><Link to={href}>{collectionTitle(c, f.lang)}</Link></h3>
-          <span className="mono cell-muted small-cell" title={c.id}>{c.family}</span>
+          <span className="cc-idline"><span className="mono cell-muted small-cell" title={c.id}>{c.family}</span><AnalysisTags ids={c.analyses} compact /></span>
         </div>
         <div className="cc-status">
           <QualityPill status={c.status.quality.status} />
@@ -377,10 +381,13 @@ function CollectionCard({ m, expanded, onToggle, compact, fieldHits }: {
   );
 }
 
-function CatalogView({ catalog, initialTheme }: { catalog: CatalogCollections; initialTheme: string }) {
+function CatalogView({ catalog, initialTheme, initialAnalysis }: { catalog: CatalogCollections; initialTheme: string; initialAnalysis: string }) {
   const f = useDataFormat();
   const { t } = f;
-  const [filters, setFilters] = useState<CatalogFilters>({ ...EMPTY_FILTERS, theme: initialTheme });
+  const [filters, setFilters] = useState<CatalogFilters>({ ...EMPTY_FILTERS, theme: initialTheme, analysis: initialAnalysis });
+  useEffect(() => setFilters((x) => ({ ...x, analysis: initialAnalysis })), [initialAnalysis]);
+  const inventory = useAnalyses();
+  const analysisOptions = useMemo(() => analysisCounts(catalog.collections, (inventory?.definitions ?? []).map((d) => d.id)), [catalog.collections, inventory]);
   const [layout, setLayout] = useState<"cards" | "list">("cards");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showFilters, setShowFilters] = useState(true);
@@ -447,6 +454,17 @@ function CatalogView({ catalog, initialTheme }: { catalog: CatalogCollections; i
             {select(t("data.ws.filter.quality"), "quality", fc.quality, (k) => t(`data.quality.${k}`, { defaultValue: k }))}
             {select(t("data.ws.filter.access"), "access", fc.access, (k) => t(`data.access.${k}`, { defaultValue: k }))}
             {select(t("data.ws.filter.readiness"), "readiness", fc.readiness, (k) => t(`data.ws.readiness.${k}`, { defaultValue: k }))}
+            <label className="filter-field">
+              <span>{t("data.ws.filter.analysis")}</span>
+              <select className="select-box" value={filters.analysis} onChange={(e) => set("analysis")(e.target.value)}>
+                <option value="">{t("data.ws.analysis.all")}</option>
+                {analysisOptions.map(({ id, count }) => (
+                  <option key={id} value={id}>
+                    {id === UNTAGGED ? t("data.ws.analysis.untagged") : `${id} — ${analysisTitle(inventory?.definitions.find((d) => d.id === id), f.lang, id)}`} ({count})
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="filter-field">
               <span>{t("data.ws.filter.years")}</span>
               <span className="year-range">
@@ -808,7 +826,15 @@ export function DataPage() {
   const [params, setParams] = useSearchParams();
   const view = (VIEWS as readonly string[]).includes(params.get("view") ?? "") ? (params.get("view") as View) : "overview";
   const theme = params.get("theme") ?? "";
-  const { overview, catalog, error, reload } = useCatalog();
+  const analysisParam = params.get("analysis") ?? "";
+  const { overview, catalog: rawCatalog, error, reload } = useCatalog();
+  // Etiketler paylaşılan analiz envanterinden: yönetimde yapılan değişiklik kataloğu yeniden yüklemeden yansır.
+  const inventory = useAnalyses();
+  const catalog = useMemo(() => {
+    if (!rawCatalog || !inventory) return rawCatalog;
+    return { ...rawCatalog, collections: rawCatalog.collections.map((c) => ({
+      ...c, analyses: inventory.definitions.filter((d) => d.collections.includes(c.id)).map((d) => d.id) })) };
+  }, [rawCatalog, inventory]);
   const [intake, setIntake] = useState<IntakeStatus | null>(null);
   const [storage, setStorage] = useState<StorageStatus | null>(null);
   useEffect(() => {
@@ -816,7 +842,8 @@ export function DataPage() {
     api.intake().then(setIntake).catch(() => setIntake(null));
     api.storage().then(setStorage).catch(() => setStorage(null));
   }, [view]);
-  const go = useCallback((v: View, th?: string) => setParams(th ? { view: v, theme: th } : { view: v }), [setParams]);
+  const go = useCallback((v: View, th?: string, analysis?: string) =>
+    setParams({ view: v, ...(th ? { theme: th } : {}), ...(analysis ? { analysis } : {}) }), [setParams]);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   function onTabKey(e: React.KeyboardEvent, i: number) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -846,7 +873,7 @@ export function DataPage() {
           <div className="panel"><EmptyState icon={Layers} accent="var(--c-data)" title={t("pages.data.empty_title")} body={t("data.empty_body")} /></div>
         )}
         {overview && catalog && catalog.collections.length > 0 && view === "overview" && <OverviewView overview={overview} catalog={catalog} intake={intake} storage={storage} go={go} />}
-        {catalog && catalog.collections.length > 0 && view === "catalog" && <CatalogView catalog={catalog} initialTheme={theme} />}
+        {catalog && catalog.collections.length > 0 && view === "catalog" && <CatalogView catalog={catalog} initialTheme={theme} initialAnalysis={analysisParam} />}
         {catalog && catalog.collections.length > 0 && view === "metadata" && <MetadataView catalog={catalog} />}
         {catalog && catalog.collections.length > 0 && view === "quality" && <QualityView catalog={catalog} />}
         {catalog && view === "storage" && <StorageView catalog={catalog} onChanged={reload} />}

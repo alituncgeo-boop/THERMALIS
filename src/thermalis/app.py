@@ -111,6 +111,24 @@ class SemanticVerification(BaseModel):
     verified_by: str | None = Field(default=None, max_length=200)
 
 
+class AnalysisDefinitionRequest(BaseModel):
+    """Analiz tanımı (yeni) veya sunum alanlarının güncellenmesi; kanonik kimlik değişmez."""
+    id: str = Field(min_length=2, max_length=32)
+    title: dict[str, str]
+    description: dict[str, str] | None = None
+    parent_module: str = "ANALYSIS_LAB"
+    by: str | None = Field(default=None, max_length=200)
+    reason: str | None = Field(default=None, max_length=1000)
+
+
+class AssociationRequest(BaseModel):
+    """Toplu ilişkilendirme/kaldırma (koleksiyon kimlikleri; sürümden bağımsız)."""
+    assign: list[str] = Field(default_factory=list, max_length=5000)
+    remove: list[str] = Field(default_factory=list, max_length=5000)
+    by: str | None = Field(default=None, max_length=200)
+    reason: str | None = Field(default=None, max_length=1000)
+
+
 ALLOWED_HOSTS_DEFAULT = "127.0.0.1,localhost"
 TOKEN_HEADER = "X-Thermalis-Component-Token"
 UI_COOKIE = "thermalis_ui_session"
@@ -481,16 +499,87 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
     def v1_catalog_collections() -> dict:
         from .data import collections
 
-        return collections.build_catalog(_root())
+        root = _root()
+        return collections.with_analyses(root, collections.build_catalog(root))
 
     @app.get("/api/data/v1/catalog/collection")
     def v1_catalog_collection(id: str) -> dict:
         from .data import collections
 
+        root = _root()
         try:
-            return collections.collection_detail(_root(), id)
+            return collections.with_analyses(root, collections.collection_detail(root, id))
         except collections.NotFound as exc:
             raise _error(404, "collection_not_found") from exc
+
+    # ---- Analiz etiketleri (ANALYSIS LAB keşif sözleşmesi; okuma açık, değişiklik yetkili yerel kanal ister) ----------
+    @app.get("/api/data/v1/analyses")
+    def v1_analyses() -> dict:
+        from .data import collections
+
+        return collections.analyses(_root())
+
+    @app.get("/api/data/v1/analyses/{analysis_id}/collections")
+    def v1_analysis_collections(analysis_id: str) -> dict:
+        from .data import collections
+
+        try:
+            return collections.for_analysis(_root(), analysis_id)
+        except collections.NotFound as exc:
+            raise _error(404, "analysis_not_found") from exc
+
+    @app.get("/api/data/v1/analyses/{analysis_id}/history")
+    def v1_analysis_history(analysis_id: str) -> dict:
+        from .data import analysis_tags
+
+        return {"analysis_id": analysis_id, "events": analysis_tags.history(_root(), analysis_id)}
+
+    def _tag_actor(request: Request) -> str:
+        channel = verification_channel(request)
+        if channel is None:
+            raise _error(403, "analysis_change_not_authorized")
+        return f"local:{channel}"
+
+    def _push_tags(root: Path) -> str:
+        """Yeni olayları buluta iter (yapılandırılmışsa); başarısızsa yerel kuyrukta kalır ve sonraki eşitlemede itilir."""
+        settings = load_settings()
+        if not settings.cloud.bucket:
+            return "local_only"
+        try:
+            from .cloud import ledger
+            from .objectstore.factory import cloud_store
+            from .objectstore.prefixed import namespaced
+
+            ledger.push_pending(namespaced(cloud_store(settings, "publisher"), settings.cloud.namespace), root)
+            return "pushed"
+        except Exception:  # noqa: BLE001 - kuyrukta kalır
+            return "queued"
+
+    @app.post("/api/data/v1/analyses")
+    def v1_define_analysis(payload: AnalysisDefinitionRequest, request: Request) -> dict:
+        from .data import analysis_tags
+
+        actor = _tag_actor(request)
+        root = _root()
+        try:
+            out = analysis_tags.define(root, payload.id, title=payload.title, description=payload.description,
+                                       parent_module=payload.parent_module, by=payload.by or actor, reason=payload.reason or "")
+        except analysis_tags.TagError as exc:
+            raise _error(400, exc.code) from exc
+        return {**out, "cloud": _push_tags(root) if out.get("changed") else "unchanged"}
+
+    @app.post("/api/data/v1/analyses/{analysis_id}/associations")
+    def v1_change_associations(analysis_id: str, payload: AssociationRequest, request: Request) -> dict:
+        from .data import analysis_tags
+
+        actor = _tag_actor(request)
+        root = _root()
+        try:
+            out = analysis_tags.change(root, analysis_id, assign=payload.assign, remove=payload.remove, by=payload.by or actor,
+                                       reason=payload.reason or "")
+        except analysis_tags.TagError as exc:
+            raise _error(404 if exc.code == "analysis_not_found" else 400, exc.code) from exc
+        return {**out, "cloud": _push_tags(root) if (out["assigned"] or out["removed"]) else "unchanged"}
 
     @app.get("/api/data/v1/catalog/variables")
     def v1_catalog_variables(q: str = "", id: str | None = None, limit: int = 200, offset: int = 0,

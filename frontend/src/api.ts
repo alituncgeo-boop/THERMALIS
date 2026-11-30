@@ -256,6 +256,119 @@ export interface SemanticDictionary {
   conflicts: MetadataConflict[];
 }
 
+/* ---------- koleksiyon öncelikli bilimsel katalog ---------- */
+export interface LocalizedText { tr: string | null; en: string | null; source?: string | null }
+
+export interface CatalogTheme { id: string; order: number | null; title: LocalizedText | null; summary: LocalizedText | null }
+
+export type ComponentKind = "vector" | "raster" | "raster_collection" | "table" | "time_series" | "file_collection" | "other";
+
+export interface Resolution { value: number; unit: "m" | "arcsec" | "crs_unit" }
+
+export interface CollectionComponent {
+  id: string;
+  name: string;
+  title: LocalizedText;
+  source_title: string | null;
+  kind: ComponentKind;
+  role: string | null;
+  format: string | null;
+  published: boolean;
+  geometry_type: string | null;
+  feature_count: number | null;
+  item_count: number | null;
+  resolution: Resolution | null;
+  crs_name: string | null;
+  dataset_version: string | null;
+  content_id: string | null;
+  /** Yalnız ayrıntı yanıtında. */
+  fields?: number;
+  semantics?: Record<string, number>;
+  vertical_reference?: VerticalReference | null;
+  data_availability?: DataAvailability | null;
+  reader?: string | null;
+}
+
+export interface Limitation { code: string; params: Record<string, unknown>; text?: LocalizedText | null; source: string | null }
+
+export interface CollectionStatus {
+  publication: { state: "COMMITTED" | "REGISTERED_LOCAL" | "UNKNOWN"; backend: string | null; committed_at: string | null };
+  integrity: { status: string | null; last_successful_at: string | null; checks: number; method: string | null };
+  quality: { status: string | null };
+  semantics: { verified: number; declared: number; inferred: number; unknown: number; total: number };
+  access: { classification: string | null; physical_access: "open" | "token_required" };
+  readiness: { state: string; source: string | null; release_readiness: string | null };
+}
+
+export interface CatalogCollection {
+  id: string;
+  family: string;
+  place: string;
+  city: { code: string; tr?: string; en?: string };
+  theme: string;
+  theme_title: LocalizedText | null;
+  title: LocalizedText;
+  summary: LocalizedText;
+  source: { organization: string | null; product: string | null; citation: string | null; doi: string | null };
+  version: string;
+  versions: string[];
+  registered_at: string | null;
+  package_id: string | null;
+  data_types: ComponentKind[];
+  formats: string[];
+  components: CollectionComponent[];
+  /** Raster sahne koleksiyonu bantları (kod, kaynak başlığı, sunum başlığı); arama ve özet için. */
+  variables: { code: string; source_title: string | null; title: LocalizedText }[];
+  counts: { components: number; published: number; auxiliary: number; items: number | null; features: number | null };
+  temporal: {
+    entries: (TemporalEntry & { basis?: string | null; note?: string | null })[];
+    start: string | null; end: string | null; continuity: string[]; acquisition_months: number[]; known: boolean;
+  };
+  spatial: { crs: string[]; resolutions: Resolution[]; geometry_types: string[] };
+  status: CollectionStatus;
+  storage: { backend: string | null; bytes: number | null; objects: number | null };
+  record_issue_count: number;
+  revision_count: number;
+  undefined_code_domains: number;
+  limitations: Limitation[];
+}
+
+export interface CatalogCollections { schema: string; themes: CatalogTheme[]; cities: string[]; collections: CatalogCollection[] }
+
+export interface CatalogOverview {
+  cities: string[];
+  counts: { collections: number; releases: number; themes: number; components: number; published_components: number;
+    auxiliary_components: number; files: number; scenes: number; scene_assets: number };
+  themes: (CatalogTheme & { collections: number; components: number })[];
+  temporal: { start: string | null; end: string | null; without_known_dates: number };
+  quality: Record<string, number>;
+  readiness: Record<string, number>;
+  access: Record<string, number>;
+  publication: { committed: number; integrity_pass: number; verified_releases: number; cloud_bytes: number; cloud_objects: number };
+  semantics: { verified: number; declared: number; inferred: number; unknown: number; total: number };
+}
+
+export interface CollectionDetail extends CatalogCollection {
+  variables: { code: string; stac_key: string | null; source_title: string | null; role: string | null; unit: string | null; occurrences: number; title: LocalizedText }[];
+  scene_groups: { platform: string | null; sensor: string | null; n: number; first: string | null; last: string | null; cloud: number | null }[];
+  domains: { name: string; domain_kind: string | null; origin: string | null; semantic_status: string | null; assessment: string | null; undefined_codes: Record<string, number> | null }[];
+  quality_detail: { status: string | null; fitness_for_use: string | null; steward_disposition: string | null;
+    gates: { gate_id: string; status: string; detail: string | null }[]; findings_by_category: { category: string; n: number }[] };
+  access_detail: { classification: string | null; physical_access: string; redistribution: string; policy: string | null; conditions: string[]; mechanisms: string[] };
+  technical: {
+    dataset_id: string; package_id: string | null; package_fingerprint: string | null; fingerprint_source: string | null; ingest_id: string | null;
+    registered_at: string | null; tool: string | null; gdal: string | null;
+    storage: { backend: string; provider: string | null; bucket: string | null; committed_at: string | null; commit_operation: string | null;
+      object_count: number | null; total_bytes: number | null; synced_at: string | null } | null;
+    revisions: MetadataRevision[]; copies: { backend: string; role: string; same_fingerprint: boolean; note: string | null }[];
+  };
+}
+
+export interface VariableHit {
+  dataset_id: string; layer_dataset_id: string; layer_name: string; field: string; alias: string | null; meaning: string | null;
+  unit: string | null; status: string; domain_name: string | null; null_meaning: string | null;
+}
+
 export interface SessionStatus {
   verification_allowed: boolean;
   channel: string | null;
@@ -368,6 +481,12 @@ export const api = {
   createProject: (name: string, description: string) =>
     request<Project>("/projects", { method: "POST", body: JSON.stringify({ name, description }) }),
   catalog: () => request<{ datasets: CatalogItem[] }>("/data/catalog"),
+  catalogOverview: () => request<CatalogOverview>("/data/v1/catalog/overview"),
+  catalogCollections: () => request<CatalogCollections>("/data/v1/catalog/collections"),
+  catalogCollection: (id: string) => request<CollectionDetail>(`/data/v1/catalog/collection?${new URLSearchParams({ id })}`),
+  catalogVariables: (q: string, id?: string, limit = 200) =>
+    request<{ total: number; fields: VariableHit[]; truncated: boolean }>(
+      `/data/v1/catalog/variables?${new URLSearchParams({ q, limit: String(limit), ...(id ? { id } : {}) })}`),
   dataset: (id: string, version?: string) =>
     request<DatasetMetadata>(`/data/dataset?${new URLSearchParams(version ? { id, version } : { id })}`),
   intake: () => request<IntakeStatus>("/data/intake"),
@@ -409,6 +528,7 @@ const KNOWN_ERRORS = new Set([
   "session_code_invalid",
   "cloud_unavailable",
   "physical_access_not_authorized",
+  "collection_not_found",
   "cache_capacity_exceeded",
   "insufficient_disk_space",
   "validation",

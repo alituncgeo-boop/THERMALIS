@@ -1,0 +1,177 @@
+{
+  "schema": "thermalis.catalog-presentation/1",
+  "note": "Presentation metadata only: human-readable titles, short summaries paraphrasing each package's own README/records, and theme placement. Never changes canonical identities, schemas, quality or access. Collections are matched by dataset family segment (THERMALIS_DATA/<FAMILY>/<PLACE>); unlisted datasets fall back to their own records. A data-root file <data_root>/data/catalog_presentation.json may extend or override this file without code changes.",
+  "cities": {
+    "ISTANBUL": {"tr": "İstanbul", "en": "Istanbul"}
+  },
+  "themes": [
+    {"id": "reference", "order": 10, "categories": ["administrative_boundaries"],
+     "title": {"tr": "İdari ve Mekânsal Referans", "en": "Administrative and Spatial Reference"},
+     "summary": {"tr": "Diğer verilerin bağlandığı idari birimler ve referans sınırlar.", "en": "Administrative units and reference boundaries that other data are joined to."}},
+    {"id": "climate", "order": 20, "categories": [],
+     "title": {"tr": "İklim ve Atmosfer", "en": "Climate and Atmosphere"},
+     "summary": {"tr": "Uydu yüzey sıcaklığı, meteoroloji ve hava kalitesi gözlemleri.", "en": "Satellite surface temperature, meteorology and air-quality observations."}},
+    {"id": "terrain_morphology", "order": 30, "categories": [],
+     "title": {"tr": "Arazi ve Kentsel Morfoloji", "en": "Terrain and Urban Morphology"},
+     "summary": {"tr": "Yüzey yüksekliği, binalar ve arazi kullanımı.", "en": "Surface elevation, buildings and land use."}},
+    {"id": "ecology", "order": 40, "categories": [],
+     "title": {"tr": "Ekolojik Altyapı", "en": "Ecological Infrastructure"},
+     "summary": {"tr": "Yeşil alanlar, ağaçlar, ormanlar ve su yüzeyleri.", "en": "Green areas, trees, forests and water surfaces."}},
+    {"id": "population", "order": 50, "categories": [],
+     "title": {"tr": "Nüfus ve Sosyal Kırılganlık", "en": "Population and Social Vulnerability"},
+     "summary": {"tr": "Nüfus, demografi ve hizmet tesisleri.", "en": "Population, demographics and service facilities."}}
+  ],
+  "collections": {
+    "HD01_ADMIN_BOUNDARIES": {
+      "theme": "reference",
+      "title": {"tr": "İdari Sınırlar", "en": "Administrative Boundaries"},
+      "summary": {"tr": "İstanbul ilçe ve mahalle sınırları ile ilçelere ait öznitelikler (İBB Coğrafi Bilgi Sistemi; güncellikten Harita Müdürlüğü sorumludur).",
+                  "en": "District and neighbourhood boundaries of Istanbul with district attributes (İBB Geographic Information System; currency maintained by the Mapping Directorate)."},
+      "summary_source": "records/version.json layer metadata (source description)",
+      "components": {
+        "Districts": {"tr": "İlçeler", "en": "Districts"},
+        "Neighborhoods": {"tr": "Mahalleler", "en": "Neighbourhoods"},
+        "Istanbul_AppEEARS_Boundary": {"tr": "AppEEARS sınırı", "en": "AppEEARS boundary"},
+        "Istanbul_AppEEARS_Boundary_Fixed": {"tr": "AppEEARS sınırı (düzeltilmiş)", "en": "AppEEARS boundary (fixed)"},
+        "Istanbul_AppEEARS_Geometry_Check": {"tr": "AppEEARS geometri denetimi", "en": "AppEEARS geometry check"}
+      }
+    },
+    "HD02_LANDSAT_LST": {
+      "theme": "climate",
+      "title": {"tr": "Landsat Yüzey Sıcaklığı", "en": "Landsat Surface Temperature"},
+      "summary": {"tr": "USGS Landsat 8–9 Collection 2 Level-2 bilimsel ürünleri (OLI/TIRS L2SP), WRS-2 path/row 180/031: sahne başına yüzey sıcaklığı, yüzey yansıtımı ve kalite bantları.",
+                  "en": "USGS Landsat 8–9 Collection 2 Level-2 science products (OLI/TIRS L2SP), WRS-2 path/row 180/031: per-scene surface temperature, surface reflectance and quality bands."},
+      "summary_source": "records/version.json source.product + collection.json assets",
+      "components": {"SCENES": {"tr": "Landsat sahneleri", "en": "Landsat scenes"}},
+      "variables": {
+        "ST_B10": {"tr": "Yeryüzü Yüzey Sıcaklığı", "en": "Land Surface Temperature"},
+        "ST_QA": {"tr": "Yüzey Sıcaklığı Belirsizliği", "en": "Surface Temperature Uncertainty"},
+        "QA_PIXEL": {"tr": "Piksel Kalite Maskesi", "en": "Pixel Quality Mask"},
+        "QA_RADSAT": {"tr": "Radyometrik Doygunluk Maskesi", "en": "Radiometric Saturation Mask"},
+        "SR_QA_AEROSOL": {"tr": "Aerosol Kalite Bandı", "en": "Aerosol Quality Band"},
+        "SR_B1": {"tr": "Yüzey Yansıtımı – Kıyı/Aerosol (B1)", "en": "Surface Reflectance – Coastal/Aerosol (B1)"},
+        "SR_B2": {"tr": "Yüzey Yansıtımı – Mavi (B2)", "en": "Surface Reflectance – Blue (B2)"},
+        "SR_B3": {"tr": "Yüzey Yansıtımı – Yeşil (B3)", "en": "Surface Reflectance – Green (B3)"},
+        "SR_B4": {"tr": "Yüzey Yansıtımı – Kırmızı (B4)", "en": "Surface Reflectance – Red (B4)"},
+        "SR_B5": {"tr": "Yüzey Yansıtımı – Yakın Kızılötesi (B5)", "en": "Surface Reflectance – Near Infrared (B5)"},
+        "SR_B6": {"tr": "Yüzey Yansıtımı – Kısa Dalga Kızılötesi 1,6 µm (B6)", "en": "Surface Reflectance – Short-wave Infrared 1.6 µm (B6)"},
+        "SR_B7": {"tr": "Yüzey Yansıtımı – Kısa Dalga Kızılötesi 2,2 µm (B7)", "en": "Surface Reflectance – Short-wave Infrared 2.2 µm (B7)"},
+        "ST_EMIS": {"tr": "Yüzey Salınırlığı", "en": "Surface Emissivity"},
+        "ST_EMSD": {"tr": "Salınırlık Standart Sapması", "en": "Emissivity Standard Deviation"},
+        "ST_ATRAN": {"tr": "Atmosferik Geçirgenlik", "en": "Atmospheric Transmittance"},
+        "ST_DRAD": {"tr": "Aşağı Yönlü Radyans", "en": "Downwelled Radiance"},
+        "ST_URAD": {"tr": "Yukarı Yönlü Radyans", "en": "Upwelled Radiance"},
+        "ST_TRAD": {"tr": "Termal Radyans", "en": "Thermal Radiance"},
+        "ST_CDIST": {"tr": "Buluta Uzaklık", "en": "Cloud Distance"}
+      }
+    },
+    "HD04_ADVANCED_CLIMATE_PRODUCTS": {
+      "theme": "climate",
+      "title": {"tr": "Gelişmiş İklim Ürünleri", "en": "Advanced Climate Products"},
+      "summary": {"tr": "MODIS Terra/Aqua kara yüzey sıcaklığı ve Sentinel-3 SLSTR L2 Land ürünlerinin İstanbul için özgün kaynak dosya arşivi.",
+                  "en": "Original source-file archive of MODIS Terra/Aqua land surface temperature and Sentinel-3 SLSTR L2 Land products for Istanbul."},
+      "summary_source": "records/version.json source.product",
+      "components": {"SOURCE_FILES": {"tr": "Kaynak dosya arşivi", "en": "Source file archive"}}
+    },
+    "HD06_ERA5_METEOROLOGY": {
+      "theme": "climate",
+      "title": {"tr": "Meteoroloji ve Yeniden Analiz", "en": "Meteorology and Reanalysis"},
+      "summary": {"tr": "Saatlik meteorolojik zaman serileri (tek konum ve yedi konum), 2013-06-01 – 2026-08-31; iki özgün CSV dışa aktarımı değiştirilmeden korunur.",
+                  "en": "Hourly meteorological time series (one location and seven locations), 2013-06-01 – 2026-08-31; two original CSV exports preserved unchanged."},
+      "summary_source": "records/version.json source.product + package/README.md",
+      "components": {
+        "ISTANBUL_ERA5_HOURLY_2013_2026": {"tr": "Saatlik seri – tek konum", "en": "Hourly series – single location"},
+        "ISTANBUL_ERA5_7LOC_HOURLY_2013_2026": {"tr": "Saatlik seri – yedi konum", "en": "Hourly series – seven locations"}
+      }
+    },
+    "HD08_COPERNICUS_DSM": {
+      "theme": "terrain_morphology",
+      "title": {"tr": "Sayısal Yüzey Modeli", "en": "Digital Surface Model"},
+      "summary": {"tr": "Copernicus DEM GLO-30 (sayısal YÜZEY modeli) altı 1°×1° karodan hazırlanmış 30 m İstanbul yüzey modeli ve izlenebilirlik için ara rasterlar.",
+                  "en": "30 m Istanbul surface model prepared from six 1°×1° Copernicus DEM GLO-30 tiles (a digital SURFACE model), with intermediate rasters for traceability."},
+      "summary_source": "records/version.json source.product + package/README.md",
+      "components": {
+        "ISTANBUL_TERRAIN_30M": {"tr": "Hazırlanmış 30 m yüzey modeli (DSM)", "en": "Prepared 30 m surface model (DSM)"},
+        "ISTANBUL_COPDEM_GLO30_MOSAIC": {"tr": "Kaynak karo mozaiği (ara ürün)", "en": "Source tile mosaic (intermediate)"},
+        "ISTANBUL_COPDEM_GLO30_UTM35N": {"tr": "Projeksiyonlu mozaik (ara ürün)", "en": "Projected mosaic (intermediate)"}
+      }
+    },
+    "HD10_GREEN_INFRASTRUCTURE": {
+      "theme": "ecology",
+      "title": {"tr": "Yeşil ve Mavi Altyapı", "en": "Green and Blue Infrastructure"},
+      "summary": {"tr": "Yedi katmanlı kaynak coğrafi veritabanı: YAYSIS yeşil alanları ve ağaçları, orman sınırları, 2B alanları, su yüzeyleri ve deniz alanları.",
+                  "en": "Seven-layer source geodatabase: YAYSIS green areas and trees, forest boundaries, 2B areas, water bodies and sea areas."},
+      "summary_source": "records/version.json source.product + package/README.md",
+      "components": {
+        "YAYSIS_GREEN_AREAS": {"tr": "YAYSIS yeşil alanları", "en": "YAYSIS green areas"},
+        "YAYSIS_TREES": {"tr": "YAYSIS ağaçları", "en": "YAYSIS trees"},
+        "FOREST_EUROPE": {"tr": "Orman sınırları – Avrupa Yakası", "en": "Forest boundaries – European side"},
+        "FOREST_ANATOLIA": {"tr": "Orman sınırları – Anadolu Yakası", "en": "Forest boundaries – Anatolian side"},
+        "FOREST_2B": {"tr": "2B alanları", "en": "2B areas"},
+        "WATER_BODIES": {"tr": "Su yüzeyleri", "en": "Water bodies"},
+        "SEA_AREAS": {"tr": "Deniz alanları", "en": "Sea areas"}
+      }
+    },
+    "HD12_POPULATION_DEMOGRAPHICS": {
+      "theme": "population",
+      "title": {"tr": "Nüfus ve Demografi", "en": "Population and Demographics"},
+      "summary": {"tr": "Mahalle düzeyinde İPA demografi tablosu (2021 başlıklı sütunlar) ile ilçe (39) ve mahalle (982) nüfus poligonları.",
+                  "en": "Neighbourhood-level İPA demographic table (columns labelled 2021) with district (39) and neighbourhood (982) population polygons."},
+      "summary_source": "records/version.json source.product + package/README.md",
+      "components": {
+        "IPA_DEMOGRAFIK_VERILER": {"tr": "İPA mahalle demografi tablosu", "en": "İPA neighbourhood demographics table"},
+        "POPULATION_DISTRICT": {"tr": "İlçe nüfusu", "en": "District population"},
+        "POPULATION_NEIGHBORHOOD": {"tr": "Mahalle nüfusu", "en": "Neighbourhood population"}
+      }
+    },
+    "HD14_SOCIAL_VULNERABILITY_FACILITIES": {
+      "theme": "population",
+      "title": {"tr": "Sosyal Kırılganlık Tesisleri", "en": "Social Vulnerability Facilities"},
+      "summary": {"tr": "Eğitim, sağlık, kamu ve sosyal hizmet tesislerinin poligonları (dört katman).",
+                  "en": "Polygons of education, health, public and social service facilities (four layers)."},
+      "summary_source": "records/version.json source.product + package/README.md",
+      "components": {
+        "EDUCATION_FACILITIES": {"tr": "Eğitim tesisleri", "en": "Education facilities"},
+        "HEALTH_FACILITIES": {"tr": "Sağlık tesisleri", "en": "Health facilities"},
+        "PUBLIC_FACILITIES": {"tr": "Kamu tesisleri", "en": "Public facilities"},
+        "SOCIAL_FACILITIES": {"tr": "Sosyal tesisler", "en": "Social facilities"}
+      },
+      "limitations": [
+        {"code": "SENSITIVE_LOCATIONS",
+         "text": {"tr": "Tesis kayıtları hassas konumlar içerebilir: fiziksel veri erişimi yalnız yetkili yerel bileşen üzerinden; konum ve adlar kamuya gösterilmez, dışa aktarılmaz.",
+                  "en": "Facility records may include sensitive locations: physical data access only through the authorized local component; locations and names are not displayed publicly or exported."},
+         "source": "operator grant condition (2026-11-27)"}
+      ]
+    },
+    "HD21_AIR_QUALITY": {
+      "theme": "climate",
+      "title": {"tr": "Hava Kalitesi", "en": "Air Quality"},
+      "summary": {"tr": "OpenAQ tarihsel arşivinden İstanbul ölçüm konumlarının yaz dönemi gözlem tabloları; özgün ölçüm ağı ve lisans zinciri doğrulanmadı.",
+                  "en": "Summer-period observation tables of Istanbul monitoring locations from the OpenAQ historical archive; original monitoring network and licence chain unverified."},
+      "summary_source": "records/version.json source + package/README.md + LICENSE_AND_ACCESS.md",
+      "component_patterns": [
+        {"pattern": "^OPENAQ_(\\d+)_(\\d{4})_(\\d{4})_SUMMER$",
+         "title": {"tr": "{name}", "en": "{name}"},
+         "fallback": {"tr": "OpenAQ konumu {1}", "en": "OpenAQ location {1}"},
+         "lookup": {"document": "package/STATION_INVENTORY.csv", "key": "location_id", "value": "station_name", "group": 1}}
+      ]
+    },
+    "HD26_URBAN_MORPHOLOGY": {
+      "theme": "terrain_morphology",
+      "title": {"tr": "Kentsel Morfoloji", "en": "Urban Morphology"},
+      "summary": {"tr": "Bina (1.188.675) ve arazi kullanımı (21.454) kaynak coğrafi veritabanı katmanları.",
+                  "en": "Building (1,188,675) and land-use (21,454) source geodatabase layers."},
+      "summary_source": "records/version.json source.product",
+      "components": {
+        "BUILDINGS": {"tr": "Binalar", "en": "Buildings"},
+        "LAND_USE": {"tr": "Arazi Kullanımı", "en": "Land Use"}
+      },
+      "limitations": [
+        {"code": "MODELED_HEIGHTS",
+         "text": {"tr": "Bina yüksekliği (HEIGHT_M) kat sayısına dayalı bir model çıktısıdır; kat sayısı imputasyon içerebilir ve saha doğruluğu kanıtı yoktur.",
+                  "en": "Building height (HEIGHT_M) is a floor-count-based model output; floor counts may be imputed and there is no field-accuracy evidence."},
+         "source": "package/DATA_DICTIONARY.csv (HEIGHT_M, FLOORS_MODEL, HEIGHT_QUALITY)"}
+      ]
+    }
+  }
+}

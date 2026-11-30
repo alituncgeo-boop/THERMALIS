@@ -1,7 +1,8 @@
-import { AlertTriangle, ArrowLeft, X } from "lucide-react";
+﻿import { AlertTriangle, ArrowLeft, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, errorKey, type DatasetMetadata, type SemanticDictionary, type SemanticField, type SemanticVerification, type SessionStatus } from "../api";
+import { collectionTitle, componentTitle } from "./catalogModel";
+import { api, errorKey, type CatalogCollection, type DatasetMetadata,type SemanticDictionary, type SemanticField, type SemanticVerification, type SessionStatus } from "../api";
 import { PageHeader } from "../components/Layout";
 import { RequireProject } from "../components/projects";
 import { AccessBadge, QualityPill, StorageBadge, useDataFormat } from "./DataCatalog";
@@ -357,19 +358,28 @@ export function DatasetMetadataPage() {
   const [error, setError] = useState<string | null>(null);
   const [findingCategory, setFindingCategory] = useState("");
 
+  const [parentCollection, setParentCollection] = useState<CatalogCollection | null>(null);
   useEffect(() => {
     setMeta(null);
     setError(null);
-    api.dataset(id, version).then(setMeta).catch((err) => setError(errorKey(err)));
+    api.dataset(id, version).then((m) => {
+      setMeta(m);
+      // Bilimsel sunum başlığı üst koleksiyondan (kanonik kimlik ve teknik ad ayrıca gösterilir).
+      if (m.identity.dataset_id) api.catalogCollection(String(m.identity.dataset_id)).then(setParentCollection).catch(() => setParentCollection(null));
+    }).catch((err) => setError(errorKey(err)));
   }, [id, version]);
+  const component = parentCollection?.components.find((c) => c.id === id) ?? null;
 
   const findings = useMemo(
     () => (meta?.quality.findings ?? []).filter((x) => !findingCategory || x.category === findingCategory),
     [meta, findingCategory],
   );
 
+  const parentId = meta?.identity.dataset_id ? String(meta.identity.dataset_id) : null;
   const back = (
-    <Link to="/data" className="back-link"><ArrowLeft size={16} aria-hidden /> {t("data.meta.back")}</Link>
+    <Link to={parentId ? `/data/collection?${new URLSearchParams({ id: parentId })}` : "/data?view=catalog"} className="back-link">
+      <ArrowLeft size={16} aria-hidden /> {parentCollection ? collectionTitle(parentCollection, f.lang) : t("data.meta.back")}
+    </Link>
   );
   if (error) return <RequireProject>{back}<p className="form-error">{t(error)}</p></RequireProject>;
   if (!meta) return <RequireProject>{back}<p className="muted">{t("data.meta.loading")}</p></RequireProject>;
@@ -383,7 +393,8 @@ export function DatasetMetadataPage() {
   return (
     <RequireProject>
       {back}
-      <PageHeader lead={f.title(item)} accent={item.version} subtitle={item.id} />
+      <PageHeader lead={component ? componentTitle(component, f.lang) : f.title(item)} accent={item.version}
+        subtitle={component && componentTitle(component, f.lang) !== item.layer_name ? `${item.layer_name} · ${item.id}` : item.id} />
 
       {meta.record_issues.length > 0 && (
         <Section title={t("data.meta.record_issues")}>
@@ -447,8 +458,8 @@ export function DatasetMetadataPage() {
             [t("data.detail.temporal"), f.temporal(item.temporal)],
             [t("data.meta.source_update_year"), v(source.source_update_year)],
             [t("data.meta.population_scope"), v(source.population_scope)],
-            [t("data.meta.origin_path"), <span className="mono break">{v(source.origin_path)}</span>],
-            [t("data.meta.ingested_from"), <span className="mono break">{v(source.ingested_from)}</span>],
+            [t("data.meta.origin_path"), source.paths_hidden ? <span className="cell-muted">{t("data.ws.paths_hidden")}</span> : <span className="mono break">{v(source.origin_path)}</span>],
+            [t("data.meta.ingested_from"), source.paths_hidden ? <span className="cell-muted">{t("data.ws.paths_hidden")}</span> : <span className="mono break">{v(source.ingested_from)}</span>],
             [t("data.meta.metadata_source"), <span className="mono break">{[lm.source_file, profile.source_file].filter(Boolean).join(" · ") || f.notProvided}</span>],
           ]} />
         </Section>

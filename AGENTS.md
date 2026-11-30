@@ -15,6 +15,19 @@ Beş bileşen, sınırları kesin:
 
 Ara katmanlar: Metric Catalog (`contracts/`), Spatial Harmonization, Read API.
 
+## Proje bağlamı (her oturumun başında)
+
+Ayrı oturumlar (DATA, ANALYSIS LAB, …) aynı repoda çalışır; bağlam konuşma geçmişinde değil, repodadır.
+
+1. Güncel durumu gör: `git fetch`, `git log --oneline -5 origin/main`, `git status`.
+2. Oku: [docs/README.md](docs/README.md) (dizin + doğruluk kaynakları) → [docs/project-context.md](docs/project-context.md)
+   → ilgili sözleşme ([docs/data-architecture.md](docs/data-architecture.md),
+   [docs/analysis-lab-integration.md](docs/analysis-lab-integration.md), [docs/analysis-lab/HEAT.md](docs/analysis-lab/HEAT.md)).
+3. Koleksiyonları canlı katalogdan keşfet (`/api/data/v1/catalog/collections`, `/api/data/v1/analyses/{id}/collections`);
+   belgedeki anlık görüntülere değil, koda ve API'ye güven.
+4. Paylaşılan API, veri sözleşmesi, mimari sınır veya bilimsel erişim mekanizması değişirse ilgili belge **aynı PR'da**
+   güncellenir. Rutin yeni veri yayını belge değişikliği gerektirmez.
+
 ## Çalışma kuralları
 
 - **Her görevde tek bileşen.** Kapsam dışına çıkma, yeni alt ürün icat etme.

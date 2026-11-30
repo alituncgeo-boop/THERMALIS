@@ -75,6 +75,7 @@ GitHub Desktop'ta *Fetch origin → Pull*, ardından tekrar `pixi run start`.
 ## Geliştirme
 
 Kurallar: [AGENTS.md](AGENTS.md) (Claude Code, Codex ve insan geliştiriciler için tek kaynak).
+Proje bağlamı, mimari ve modüller arası sözleşmeler: [docs/README.md](docs/README.md).
 
 ```
 pixi run test       # Python testleri

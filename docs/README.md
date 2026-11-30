@@ -1,0 +1,43 @@
+# THERMALIS belgeleri — dizin ve doğruluk kaynakları
+
+Bu klasör yaşayan proje belgeleridir. Ayrı Claude/Codex oturumları (DATA, ANALYSIS LAB, …) aynı repoda çalışır ve
+birbirlerinin konuşma geçmişine değil, **bu belgelere + canlı kataloğa** dayanır.
+
+## Önce okunacaklar (her oturumun başında)
+
+| Belge | İçerik |
+| --- | --- |
+| [../AGENTS.md](../AGENTS.md) | Kodlama kuralları (tek kural kaynağı; `CLAUDE.md` bunu içe aktarır) |
+| [project-context.md](project-context.md) | Ortak bağlam: mimari, modül sınırları, çalışma ortamı, paralel oturum sınırları, belge güncelleme kuralları |
+| [data-architecture.md](data-architecture.md) | THERMALIS DATA'nın uygulanmış durumu: R2, kayıtlar, katalog kurulumu, erişim, yetki, kod haritası, sınırlamalar |
+| [analysis-lab-integration.md](analysis-lab-integration.md) | DATA → ANALYSIS LAB sözleşmesi: keşif, erişim, iz sürülebilirlik, DATA'nın garanti ettiği ve etmediği |
+| [analysis-lab/HEAT.md](analysis-lab/HEAT.md) | HEAT için operatör kararları (yöntem henüz verilmedi) |
+
+## Ayrıntılı DATA belgeleri (konu başına tek kaynak)
+
+| Belge | Konu |
+| --- | --- |
+| [data-catalog.md](data-catalog.md) | Koleksiyon öncelikli katalog, sunum metadata'sı, durum kavramları, katalog ve analiz etiketi API'leri |
+| [data-hardening.md](data-hardening.md) | Bulut defteri, operatör yetkileri, metadata düzeltmeleri, yetkili kaynak, zaman modeli, domainler, düşey referans |
+| [cloud-storage.md](cloud-storage.md) | Nesne deposu katmanı, yayın protokolü (`_COMMIT.json`), önbellek, kimlik bilgisi kurulumu |
+| [cloud-intake.md](cloud-intake.md) | Bulut kabulü (ikinci bilgisayardan yükleme), merkezi katalog eşitlemesi |
+| [release-migration.md](release-migration.md) | Yerel sürümlerin buluta taşınması |
+| [raster-collections.md](raster-collections.md) | TAR/COG/GeoTIFF koleksiyonları, doğrudan yayın, aralıklı (`/vsis3/`) erişim |
+| [source-bundles.md](source-bundles.md) | ZIP aktarım paketleri ve arşiv içi erişim |
+| [source-directory.md](source-directory.md) | Manifestli kaynak dizinleri (ör. HD04) |
+| [assessments/](assessments/) | Veri ailesine özgü değerlendirmeler |
+
+## Doğruluk kaynakları (belgeler bunları kopyalamaz)
+
+| Bilgi | Yetkili kaynak |
+| --- | --- |
+| Hangi koleksiyonlar / sürümler var, durumları | `GET /api/data/v1/catalog/collections` (kaynağı: R2'deki `_COMMIT.json` + kayıtlar + defter) |
+| Bir analizin girdi envanteri | `GET /api/data/v1/analyses/{id}/collections` |
+| Katman tanımı, alanlar, QA, soy, erişim | `/api/data/v1/descriptor`, `/semantics`, `/qa`, `/lineage`, `/access` |
+| API şeması | `http://127.0.0.1:8765/api/openapi.json` (çalışan program) |
+| Makine-okur sözleşme adları | kodda: `contract.CONTRACT`, `collections.py` şema sabitleri |
+| Sunum başlıkları (TR/EN) | `src/thermalis/data/presentation/catalog_presentation.json` |
+| Arayüz metinleri | `frontend/src/i18n/locales/{tr,en}.json` |
+
+Belgelerdeki sayısal anlık görüntüler (koleksiyon tablosu, test sayıları) **tarihli özetlerdir**; çelişki olursa canlı
+API ve kod kazanır.

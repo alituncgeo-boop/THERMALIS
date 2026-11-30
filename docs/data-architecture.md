@@ -1,0 +1,156 @@
+# THERMALIS DATA — mimari ve güncel işletim durumu
+
+> Yaşayan belge; ayrıntılar konu belgelerindedir ([README.md](README.md)). Bu sayfa "ne uygulanmış, nerede, nasıl
+> doğrulanır" haritasıdır. Sayısal anlık görüntü: **2026-11-30, `main` @ 00520ab** (analiz etiketleri, PR #19).
+> Güncel değerler için canlı API'yi kullanın.
+
+## 1. Sorumluluk
+
+DATA kaynak bilimsel veriyi değiştirmeden kaydeder, değişmez sürümler olarak yayımlar, kataloglar, belgeler (metadata,
+anlamsal sözlük, QA, zaman, sınırlamalar) ve analiz bileşenlerine **salt okunur** erişim verir. Bilimsel yorum, uygunluk
+kararı veya türetilmiş ürün üretmez.
+
+## 2. Depolama mimarisi (Cloudflare R2)
+
+| Kova | Rol | Durum |
+| --- | --- | --- |
+| `thermalis-data-dev` | Yetkili bilimsel depo: değişmez sürümler + defter + katalog işaretçileri | Özel; 10 commit'li sürüm, ~217.16 GB (SI), 5.774 nesne (katalog-türetilmiş) |
+| `thermalis-intake-dev` | İkinci bilgisayardan gelen paketlerin kabul alanı | Özel; boş |
+
+Anahtar düzeni (bkz. [cloud-storage.md](cloud-storage.md) §2):
+
+```
+releases/<SEG>/<SEG>/<sürüm>/payload/...                 kaynak dosyalar, bayt bayt (yalnız-oluştur)
+releases/<SEG>/<SEG>/<sürüm>/records/{version,quality,integrity}.json (+ koleksiyon kayıtları)
+releases/<SEG>/<SEG>/<sürüm>/_COMMIT.json                YETKİLİ kayıt: her nesnenin anahtarı, boyutu, SHA-256'sı; en son yazılır
+state/datasets/<SEG>/<SEG>/releases.json                 türetilmiş sürüm işaretçisi (yetkili değil)
+state/ledger/<akış>/<kimlik>.json                        bulut defteri (yalnız-oluştur, içerikten türetilen kimlik)
+```
+
+- `_COMMIT.json` olmayan önek sürüm değildir. Commit'li sürüm **asla** değiştirilmez veya yeniden yüklenmez.
+- Depo arayüzünde silme/yeniden adlandırma yoktur; yazımlar `If-None-Match: *` veya `If-Match`. İçerik bütünlüğü SHA-256.
+- Ayarlardaki genel `storage_backend` hâlâ `local`'dir; sürümlerin yetkili kaynağı **sürüm başına** defterdeki
+  `authority` kararıyla `r2`'dir (bkz. [data-hardening.md](data-hardening.md) §4). Bugün yerel kayıtlı sürüm yoktur (0).
+
+### Bulut defteri akışları (`src/thermalis/cloud/ledger.py: STREAMS`)
+
+`metadata_revisions`, `authorizations`, `semantic_verifications`, `reverifications`, `authority`, `analysis_tags`.
+
+### Yerel katalog yeniden kurulumu
+
+`storage cloud-scan` (veya program içindeki periyodik eşitleme, 300 sn) → `cloud/catalog_sync.py: sync_catalog`:
+commit'li sürümlerin yalnız **kayıt** dosyalarını SHA-256 doğrulamasıyla yansıtır (`<veri kökü>/data/_cloud/...`),
+defteri eşitler (`ledger.safe_sync`), `catalog_index.rebuild_index` ile SQLite dizinini kurar. Yük indirilmez.
+Boş bir veri kökü yalnız bununla kataloğu, metadata düzeltmelerini, yetkileri, yetkili kaynak kararlarını, doğrulama
+geçmişini ve analiz etiketlerini aynen kurar (test: `tests/test_analysis_tags.py`, `tests/test_data_hardening.py`).
+
+## 3. Kimlikler ve keşif
+
+- Koleksiyon: `THERMALIS_DATA/<AİLE>/<YER>` (ör. `THERMALIS_DATA/HD02_LANDSAT_LST/ISTANBUL_180031`).
+- Bileşen/katman: `<koleksiyon>/<KATMAN>`; sürüm kimliği `<katman>@<dataset_version>`.
+- Sürüm: paket sürümü (bugün hepsi `1.0.0-rc1`); her bileşen ayrıca `content_id` (içerik özeti) taşır.
+- Keşif: `GET /api/data/v1/catalog/collections` (tümü), `/catalog/collection?id=` (pasaport),
+  `/api/data/v1/datasets`, `/versions?id=`, `/descriptor?id=&version=`.
+
+## 4. Güncel koleksiyonlar (anlık görüntü, 2026-11-30)
+
+Hepsi İstanbul, sürüm `1.0.0-rc1`, R2'de commit'li, bütünlük PASS, erişim doğrulanmış (`VERIFIED_RETRIEVABLE`),
+kalite `QA_CONDITIONAL`, HEAT ile ilişkili. **Yetkili liste canlı katalogdur.**
+
+| Aile | Tür / biçim | Bileşen | Erişim sınıfı | Paket hazırlık beyanı | Öne çıkan sınırlamalar |
+| --- | --- | --- | --- | --- | --- |
+| HD01_ADMIN_BOUNDARIES | vektör / FileGDB | 5 (2+3 yardımcı) | RESTRICTED | NOT_DECLARED | doğrulanmamış alan anlamları; 4 kayıt sorunu |
+| HD02_LANDSAT_LST (`ISTANBUL_180031`) | raster koleksiyonu / TAR içinde GeoTIFF (81 sahne) | 1 | PUBLIC | NOT_DECLARED | seçili edinimler (Haz–Ağu), sürekli değil |
+| HD04_ADVANCED_CLIMATE_PRODUCTS | dosya koleksiyonu / manifestli dizin | 1 | UNKNOWN | NOT_READY | zaman metadata'sı yok; yalnız dosya arşivi (yapılandırılmış okuyucu yok) |
+| HD06_ERA5_METEOROLOGY | zaman serisi / CSV | 2 | PUBLIC | NOT_READY | alan anlamları doğrulanmamış |
+| HD08_COPERNICUS_DSM | raster / GeoTIFF | 3 | RESTRICTED | NOT_READY | düşey doğruluk doğrulanmadı; zaman belirsiz |
+| HD10_GREEN_INFRASTRUCTURE | vektör / FileGDB | 7 | RESTRICTED | NOT_READY | tanımsız kodlar; zaman bilinmiyor |
+| HD12_POPULATION_DEMOGRAPHICS | tablo + vektör / CSV, FileGDB | 3 | RESTRICTED | NOT_READY | eksik = NULL (0 değil) |
+| HD14_SOCIAL_VULNERABILITY_FACILITIES | vektör / FileGDB | 4 | RESTRICTED | NOT_READY | hassas konumlar |
+| HD21_AIR_QUALITY | tablo / CSV (57 istasyon tablosu) | 57 | UNKNOWN | NOT_READY | 627 alan anlamı bilinmiyor |
+| HD26_URBAN_MORPHOLOGY | vektör / FileGDB | 2 | RESTRICTED | NOT_READY | modellenmiş yükseklikler; tanımsız kodlar |
+
+Toplam: 85 bileşen (82 yayımlanmış + 3 yardımcı), 5.485 kayıtlı dosya, 81 sahne / 2.187 sahne varlığı. Anlamsal durum:
+1.094 alanın 10'u doğrulanmış, 27 kaynak beyanı, 44 çıkarım, 1.013 bilinmiyor. HD04 ve HD21 erişim sınıfı `UNKNOWN`
+olarak kalır (operatör kararı; uydurulmaz). Yeniden üretmek için:
+
+```powershell
+(Invoke-RestMethod http://127.0.0.1:8765/api/data/v1/analyses/HEAT/collections).collections | Select-Object collection_id, current_version, data_types, formats
+```
+
+## 5. Durum boyutları (birbirinin yerine geçmez)
+
+`publication`, `integrity`, `quality` (paket QA sınıfı, yükseltilmez), `semantics`, `access` (sınıf + fiziksel erişim),
+`readiness` (paketin kendi `RELEASE_STATUS.json` beyanı; yoksa `NOT_DECLARED`), `accessibility` (bulut erişimi doğrulandı
+mı), `format_support` (`STRUCTURED` / `FILE_ARCHIVE`). Analize özgü bilimsel uygunluk **DATA'da yoktur**; yöntem karar verir.
+Tanımlar: [data-catalog.md](data-catalog.md), kod: `src/thermalis/data/collections.py`.
+
+## 6. Erişim mekanizmaları (uygulandı)
+
+| Mekanizma | Uç / kod | Davranış |
+| --- | --- | --- |
+| Erişim koşulları | `GET /api/data/v1/access?id=&version=` → `data/contract.py: access` | Okuyucu (`READERS`: `filegdb_vector`→OpenFileGDB, `geotiff`→GTiff, `csv_table`→csv), `relative_path`, `storage` bloğu, `conditions`, `temporal`, `data_availability`, `materialize` bağlantısı |
+| Doğrulanmış malzemeleştirme | `POST /api/data/v1/materialize {id, version}` → `cloud/access.py: materialize_asset` | Yalnız istenen varlık (FileGDB klasörü, GeoTIFF, CSV, ZIP içi üye) sınırlı önbelleğe iner; her nesne commit SHA-256'sı ile doğrulanır; yerel salt okunur yol döner |
+| Raster koleksiyonu üyesi | `GET /api/data/v1/collection` (sahne filtreleri: `start`, `end`, `platform`, `max_cloud`), `/collection/item`, `POST /materialize {id, version, item, asset}` → `materialize_member` | TAR içindeki tek üye (ör. `ST_B10`) `Range` istekleriyle indirilir, üye SHA-256 doğrulanır; değer dönüşümü yok (kaynak DN) |
+| Uzak aralıklı okuma | `asset_location` → `/vsis3/<kova>/<anahtar>` + `/vsisubfile/` (`gdal_path`), `remote_raster_session` | GDAL ile indirmeden okuma; kimlik yalnız bellekte, kovaya özel |
+| Ham dizin üyesi | `materialize_asset(..., directory_member=)` | Manifestli dizin (HD04) içinden tek dosya |
+| Önbellek | `objectstore/cache.py: ObjectCache` | SHA-256 adresli, LRU, kiralama korumalı; varsayılan sınır 20 GiB (bir veri seti sınırı değil, çalışma kümesi sınırı). Hatalar: `cache_capacity_exceeded` (507), `insufficient_disk_space` (507) |
+
+Metadata uçları: `/descriptor`, `/semantics`, `/field`, `/domain`, `/qa`, `/lineage`, `/diff`, `/catalog/variables`.
+Yanıtlar kimlik bilgisi veya imzalı URL içermez.
+
+## 7. Kimlik doğrulama ve yetki sınırları
+
+- Sunucu yalnız `127.0.0.1`; `TrustedHostMiddleware` (`127.0.0.1,localhost`).
+- **Bileşen belirteci:** `X-Thermalis-Component-Token` başlığı; değer kullanıcı yapılandırma klasöründeki
+  `component_token` dosyasıdır (`settings.component_token()`), tarayıcı sayfaları okuyamaz. Yerel analiz bileşenleri bunu
+  kullanır.
+- **UI oturumu:** başlangıç kodu ile alınan `httponly` çerez (`/api/session/claim`).
+- Fiziksel erişim: `PUBLIC` → herkese (yerel); `RESTRICTED`/`UNKNOWN` → yalnız bileşen belirteci
+  (`physical_access: local_component_token_required`, `/materialize` 403 `physical_access_not_authorized`).
+  Yeniden dağıtım: RESTRICTED `not_permitted`.
+- Yazma yapan uçlar (anlamsal doğrulama, analiz etiketleri) `verification_channel` ister: bileşen belirteci veya UI oturumu.
+- Operatör yetkileri (`storage grant`) erişim sınıfını değiştirmez; kovalar özel kalır.
+
+## 8. Analiz etiketi defteri (uygulandı)
+
+`src/thermalis/data/analysis_tags.py` — `analysis_tags` akışında değişmez olaylar:
+`thermalis.analysis-definition/1` (`define`/`update`, kimlik `adef-<özet>`) ve `thermalis.analysis-association/1`
+(`assign`/`remove`, kimlik `assoc-<özet>`); her olay `previous`, `by`, `at` (mikrosaniye), `reason` taşır; durum = anahtar
+başına zincir başı; içerik özeti tutmayan girdi uygulanmaz. Fonksiyonlar: `state`, `define`, `change`, `known_collections`,
+`collections_by_analysis`, `history`, `push`. Tanımlı analiz: **HEAT** ("Kentsel Isı Analizi" / "Urban Heat Analysis",
+üst modül `ANALYSIS_LAB`) — 10/10 koleksiyon. Sözleşme: [analysis-lab-integration.md](analysis-lab-integration.md).
+
+## 9. Kod haritası
+
+| Yol | İçerik |
+| --- | --- |
+| `src/thermalis/app.py` | FastAPI uygulaması, tüm `/api` uçları, yetki yardımcıları (`authorized`, `ui_session`, `verification_channel`) |
+| `src/thermalis/cli.py` | `thermalis data …` ve `thermalis storage …` komutları |
+| `src/thermalis/settings.py` | Ayarlar, veri kökü, yapılandırma klasörü, bileşen belirteci |
+| `src/thermalis/data/catalog_index.py` | SQLite katalog dizini (`rebuild_index`, `effective_record`, `storage_location`, `query_*`) |
+| `src/thermalis/data/collections.py` | Koleksiyon öncelikli katalog (`build_catalog`, `overview`, `collection_detail`, `variables`, `analyses`, `for_analysis`, `with_analyses`) |
+| `src/thermalis/data/contract.py` | `thermalis.data.contract/1`: `descriptor`, `semantic_dictionary`, `quality`, `lineage`, `access`, `collection`, `diff` |
+| `src/thermalis/data/{temporal,semantics,revisions}.py` | Zaman girdileri, anlamsal doğrulama zinciri, metadata düzeltmeleri |
+| `src/thermalis/data/formats/` | `raster.py`, `tabular.py`, `tar_index.py`, `zip_index.py`, `landsat.py`, `preflight.py` |
+| `src/thermalis/data/presentation/catalog_presentation.json` | TR/EN sunum başlıkları, temalar, sınırlamalar |
+| `src/thermalis/cloud/` | `catalog_sync`, `ledger`, `access`, `authority`, `grants`, `authorization`, `direct` (doğrudan yayın), `intake`, `migrate` |
+| `src/thermalis/objectstore/` | `ObjectStore` arayüzü, `s3.py` (R2), `local.py`, `publication.py`, `cache.py`, `credentials.py` |
+| `frontend/src/pages/` | `DataWorkspace.tsx`, `CollectionDetail.tsx`, `AnalysisTags.tsx`, `catalogModel.ts`, `modules.tsx` |
+| `tests/` | `test_catalog_collections`, `test_analysis_tags`, `test_data_hardening`, `test_raster_collections`, `test_source_bundles`, `test_objectstore_*`, … (`s3fake.py` sahte R2) |
+
+## 10. Bilinen sınırlamalar (açık)
+
+- Alan anlamlarının çoğu `UNKNOWN` (1.013/1.094); anlam uydurulmaz, doğrulama zinciri ile eklenir.
+- HD04 ve HD21 erişim sınıfı `UNKNOWN`; HD04 için yapılandırılmış okuyucu yok (dosya arşivi).
+- Paket hazırlık beyanları `NOT_READY`/`NOT_DECLARED`; THERMALIS bunları yükseltmez.
+- HD08 düşey doğruluğu bağımsız doğrulanmadı; birçok vektör koleksiyonunda zaman kapsamı bilinmiyor.
+- Ortak mekânsal uyumlaştırma (ortak ızgara/CRS) **yok** ve ayrı proje olarak yapılmayacak.
+- Uygulanmadı: Metric Catalog (`contracts/`), analiz çalıştırma/yürütme kaydı, türetilmiş ürün yayını, RISK ENGINE,
+  3D CITY ENGINE, INTELLIGENCE.
+
+## 11. Test ve CI taban çizgisi (00520ab)
+
+`pixi run test`: 316 geçti, 2 atlandı. `pixi run test-ui`: 21 geçti (çeviri anahtarı eşitliği dahil). CI (`ci.yml`)
+Windows + Ubuntu'da test, arayüz testi ve derleme; `main` üzerinde ikisi de başarılı. Canlı R2 testleri (`r2-smoke`,
+`r2-intake-e2e`, `r2-migration-rehearsal`) yalnız elle ve sentetik veriyle çalışır.

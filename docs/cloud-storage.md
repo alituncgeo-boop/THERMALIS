@@ -1,5 +1,9 @@
 # THERMALIS DATA — Bulut depolama temeli (Faz 02 + Faz 03)
 
+> **Tarihsel not:** Bu belge depo katmanının tasarımını anlatır; aşağıdaki "durum" ifadeleri Faz 02–03 dönemine aittir.
+> Güncel işletim durumu (10 sürüm R2'de yetkili, sürüm başına yetkili kaynak, operatör yetkisiyle RESTRICTED yayın):
+> [data-architecture.md](data-architecture.md) ve [data-hardening.md](data-hardening.md).
+
 Durum: **uygulama yerel depoyla çalışır** (`storage_backend = "local"`). R2 arka ucu kodda hazırdır,
 ancak açık geçiş onayına kadar uygulamanın veri deposu olarak kullanılmaz. Mevcut veri taşınmaz.
 

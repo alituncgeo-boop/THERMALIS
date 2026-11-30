@@ -59,3 +59,25 @@ tanımsız kodlar, bilinmeyen erişim sınıfı) ve arayüzde iki dilde gösteri
 `GET /api/data/v1/catalog/overview` · `/catalog/collections` · `/catalog/collection?id=` · `/catalog/variables?q=&id=&limit=`.
 Yanıtlar fiziksel yol, nesne anahtarı, bulut öneki veya kayıt değeri içermez; fiziksel erişim mevcut erişim sözleşmesi
 (`/api/data/v1/access`, `/materialize`) ve yetki kuralları üzerinden kalır.
+
+## Analiz etiketleri (ANALYSIS LAB keşif sözleşmesi)
+
+Koleksiyonlar ile analiz tanımları (ör. `HEAT`) arasında çoktan çoğa ilişki. Bulut defterinin `analysis_tags` akışında değişmez
+olaylar olarak tutulur (`define` / `update` / `assign` / `remove`; kimlik içerikten türetilir; her olay aynı anahtardaki önceki
+olayı `previous` ile gösterir). Boş bir veri kökü katalog eşitlemesiyle bunları R2'den aynen kurar.
+
+- İlişki **koleksiyon kimliğine** bağlıdır (`THERMALIS_DATA/<AİLE>/<YER>`), sürüme değil; yeni sürümler ilişkiyi korur. Bir analiz
+  çalıştırmasının kullandığı kesin sürümler ayrı yürütme sözleşmesinde sabitlenir.
+- Etiket yalnız girdi **envanteridir**: veri erişimi vermez; erişim sınıfını, lisansı, kaliteyi, analiz hazırlığını veya aşamaya
+  özgü gerekliliği değiştirmez. Aşama gereklilikleri ilgili yöntem tarafından tanımlanır.
+
+| Uç | Açıklama |
+| --- | --- |
+| `GET /api/data/v1/analyses` | tanımlar (TR/EN başlık, açıklama, üst modül, denetim alanları), ilişkili koleksiyonlar ve etiketsiz koleksiyonlar |
+| `GET /api/data/v1/analyses/{id}/collections` | **ANALYSIS LAB sözleşmesi** (`thermalis.data.analysis-inventory/1`): her koleksiyon için güncel ve tüm sürümler, ayrı durum boyutları (yayın, bütünlük, kalite, erişim, paket hazırlık beyanı, doğrulanmış erişim, biçim desteği), zaman kapsamı ve bileşenler (dataset kimliği, sürüm, içerik kimliği, `descriptor`/`access` bağlantıları) |
+| `GET /api/data/v1/analyses/{id}/history` | denetim izi (olaylar, kim, ne zaman) |
+| `POST /api/data/v1/analyses` | tanım ekle/güncelle — yetkili yerel kanal (bileşen belirteci veya yerel UI oturumu) |
+| `POST /api/data/v1/analyses/{id}/associations` | toplu `assign` / `remove` (eşgüçlü) — yetkili yerel kanal |
+
+Katalog yanıtları (`/catalog/collections`, `/catalog/collection`) her koleksiyon için `analyses` listesini içerir.
+CLI: `thermalis data analysis define|assign|remove|list` (`--all-in-city ISTANBUL` toplu ilişkilendirme).

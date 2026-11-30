@@ -334,9 +334,24 @@ export interface CatalogCollection {
   revision_count: number;
   undefined_code_domains: number;
   limitations: Limitation[];
+  /** İlişkili analiz kimlikleri (girdi envanteri; erişim, hazırlık veya aşama gerekliliği anlamına gelmez). */
+  analyses?: string[];
 }
 
 export interface CatalogCollections { schema: string; themes: CatalogTheme[]; cities: string[]; collections: CatalogCollection[] }
+
+/** Analiz tanımı (ör. HEAT). Kanonik kimlik dilden bağımsızdır; başlık ve açıklama TR/EN. */
+export interface AnalysisDefinition {
+  id: string;
+  title: { tr?: string; en?: string };
+  description: { tr?: string; en?: string };
+  parent_module: string | null;
+  created_at: string | null; created_by: string | null; updated_at: string | null; updated_by: string | null;
+  collections: string[];
+  collection_count: number;
+}
+
+export interface AnalysisInventory { definitions: AnalysisDefinition[]; collection_count: number; tagged_count: number; untagged: string[] }
 
 export interface CatalogOverview {
   cities: string[];
@@ -496,6 +511,12 @@ export const api = {
     request<Project>("/projects", { method: "POST", body: JSON.stringify({ name, description }) }),
   catalog: () => request<{ datasets: CatalogItem[] }>("/data/catalog"),
   catalogOverview: () => request<CatalogOverview>("/data/v1/catalog/overview"),
+  analyses: () => request<AnalysisInventory>("/data/v1/analyses"),
+  defineAnalysis: (body: { id: string; title: { tr: string; en: string }; description?: { tr: string; en: string }; parent_module?: string }) =>
+    request<AnalysisDefinition & { changed: boolean; cloud: string }>("/data/v1/analyses", { method: "POST", body: JSON.stringify(body) }),
+  changeAssociations: (id: string, body: { assign?: string[]; remove?: string[] }) =>
+    request<{ assigned: string[]; removed: string[]; unchanged: string[]; cloud: string }>(
+      `/data/v1/analyses/${encodeURIComponent(id)}/associations`, { method: "POST", body: JSON.stringify(body) }),
   catalogCollections: () => request<CatalogCollections>("/data/v1/catalog/collections"),
   catalogCollection: (id: string) => request<CollectionDetail>(`/data/v1/catalog/collection?${new URLSearchParams({ id })}`),
   catalogVariables: (p: { q: string; id?: string; limit?: number; offset?: number; status?: string; category?: string }) =>
@@ -545,6 +566,11 @@ const KNOWN_ERRORS = new Set([
   "cloud_unavailable",
   "physical_access_not_authorized",
   "collection_not_found",
+  "analysis_not_found",
+  "analysis_change_not_authorized",
+  "analysis_id_invalid",
+  "analysis_title_required",
+  "analysis_assign_remove_conflict",
   "cache_capacity_exceeded",
   "insufficient_disk_space",
   "validation",

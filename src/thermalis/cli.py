@@ -754,6 +754,49 @@ def _storage_ledger_sync(args: argparse.Namespace) -> int:
     return 0 if out.get("status") == "ok" else 2
 
 
+def _data_analysis(args: argparse.Namespace) -> int:
+    """Analiz etiketleri: tanım, toplu ilişkilendirme/kaldırma ve listeleme (bulut defterine yazılır)."""
+    from .data import analysis_tags, collections
+    from .settings import effective_data_root, load_settings
+
+    settings = load_settings()
+    root = effective_data_root(settings)
+    by = getattr(args, "by", None) or "cli:operator"
+    try:
+        if args.analysis_command == "define":
+            out = analysis_tags.define(root, args.id, title={"tr": args.title_tr, "en": args.title_en},
+                                       description={"tr": args.description_tr or "", "en": args.description_en or ""},
+                                       parent_module=args.parent, by=by, reason=args.reason or "")
+            print(f"{'Kaydedildi / recorded' if out['changed'] else 'Değişiklik yok / unchanged'}: {out['id']} — "
+                  f"{out['title'].get('tr')} / {out['title'].get('en')} ({out['parent_module']})")
+        elif args.analysis_command in ("assign", "remove"):
+            targets = list(args.collection or [])
+            if getattr(args, "all_in_city", None):
+                city = args.all_in_city.upper()
+                targets += [c["id"] for c in collections.build_catalog(root)["collections"] if c["city"]["code"] == city]
+            if not targets:
+                raise analysis_tags.TagError("no_collections_given")
+            out = analysis_tags.change(root, args.id, by=by, reason=args.reason or "",
+                                       **({"assign": targets} if args.analysis_command == "assign" else {"remove": targets}))
+            print(f"{args.id}: eklendi / assigned {len(out['assigned'])} · kaldırıldı / removed {len(out['removed'])} · "
+                  f"değişmedi / unchanged {len(out['unchanged'])}")
+            for cid in out["assigned"] + out["removed"]:
+                print(f"  {cid}")
+        else:  # list
+            inv = collections.analyses(root)
+            for d in inv["definitions"]:
+                print(f"{d['id']}  {d['title'].get('tr')} / {d['title'].get('en')}  ({d['parent_module']}) · {d['collection_count']} koleksiyon")
+                for cid in d["collections"]:
+                    print(f"    {cid}")
+            print(f"Etiketsiz / untagged: {len(inv['untagged'])} / {inv['collection_count']}")
+            return 0
+    except analysis_tags.TagError as exc:
+        print(f"REDDEDİLDİ / REFUSED: {exc.code} {exc.detail}", file=sys.stderr)
+        return 2
+    _push_ledger(_optional_store(settings, getattr(args, "offline", False)), root)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="thermalis", description="THERMALIS — Urban Climate Intelligence Framework")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -801,6 +844,27 @@ def main(argv: list[str] | None = None) -> int:
     fnd.add_argument("--category", default=None)
     fnd.add_argument("--list", action="store_true")
     fnd.set_defaults(func=_data_findings)
+
+    an = data_sub.add_parser("analysis", help="Analiz etiketleri / analysis tags (koleksiyon ↔ analiz ilişkileri)")
+    an_sub = an.add_subparsers(dest="analysis_command", required=True)
+    ad = an_sub.add_parser("define", help="Analiz tanımı ekle veya sunum alanlarını güncelle")
+    ad.add_argument("id")
+    ad.add_argument("--title-tr", required=True)
+    ad.add_argument("--title-en", required=True)
+    ad.add_argument("--description-tr", default=None)
+    ad.add_argument("--description-en", default=None)
+    ad.add_argument("--parent", default="ANALYSIS_LAB")
+    for name in ("assign", "remove"):
+        ax = an_sub.add_parser(name, help=f"Toplu {name}")
+        ax.add_argument("id")
+        ax.add_argument("--collection", action="append", help="Koleksiyon kimliği (THERMALIS_DATA/<AİLE>/<YER>); tekrarlanabilir")
+        ax.add_argument("--all-in-city", default=None, help="Şehirdeki tüm koleksiyonlar (ör. ISTANBUL)")
+    an_sub.add_parser("list", help="Tanımlar ve ilişkiler")
+    for p in an_sub.choices.values():
+        p.add_argument("--by", default=None, help="Kaydı yapan (denetim izi)")
+        p.add_argument("--reason", default=None)
+        p.add_argument("--offline", action="store_true", help="Buluta itme; yerel kuyrukta bırak")
+        p.set_defaults(func=_data_analysis)
 
     storage = sub.add_parser("storage", help="Nesne deposu ve bulut ayarları / object storage")
     storage_sub = storage.add_subparsers(dest="storage_command", required=True)

@@ -79,7 +79,12 @@
     "validation": "Girilen bilgiler geçersiz.",
     "network": "Sunucuya ulaşılamadı. THERMALIS çalışıyor mu?",
     "unknown": "Beklenmeyen bir hata oluştu.",
-    "collection_not_found": "Koleksiyon bulunamadı."
+    "collection_not_found": "Koleksiyon bulunamadı.",
+    "analysis_not_found": "Analiz tanımı bulunamadı.",
+    "analysis_change_not_authorized": "Analiz etiketlerini değiştirmek için yetkili yerel oturum gerekir.",
+    "analysis_id_invalid": "Geçersiz analiz kimliği (büyük harf, rakam, alt çizgi; 2–32 karakter).",
+    "analysis_title_required": "Türkçe ve İngilizce başlık gerekli.",
+    "analysis_assign_remove_conflict": "Aynı koleksiyon hem eklenip hem kaldırılamaz."
   },
   "pages": {
     "data": {
@@ -357,7 +362,8 @@
         "all_collections": "Tüm koleksiyonlar",
         "semantic_status": "Doğrulama durumu",
         "all_statuses": "Tüm durumlar",
-        "field_kind": "Alan türü"
+        "field_kind": "Alan türü",
+        "analysis": "Analiz"
       },
       "catalog": {
         "search_region": "Katalog araması ve filtreler",
@@ -542,6 +548,46 @@
       "pager": {
         "first": "İlk sayfa",
         "last": "Son sayfa"
+      },
+      "analysis": {
+        "title": "Analiz Etiketleri",
+        "all": "Tüm Analizler",
+        "untagged": "Etiketlenmemiş Koleksiyonlar",
+        "tags_label": "Analiz etiketleri",
+        "tag_hint": "Analizin bilimsel girdi envanterine ait; veri erişimi, analiz hazırlığı veya aşama gerekliliği anlamına gelmez",
+        "passport_label": "Analiz:",
+        "intro": "Koleksiyonların hangi analiz yöntemlerinin girdi envanterine ait olduğu. Etiket temadan, erişim sınıfından, kaliteden ve hazırlıktan bağımsızdır; bir analizin aşamalarında hangi verinin gerektiğini ilgili yöntem belirler.",
+        "manage": "Etiketleri yönet",
+        "associated_one": "{{count}} İlişkili Veri Koleksiyonu",
+        "associated_other": "{{count}} İlişkili Veri Koleksiyonu",
+        "registered_one": "{{count}} kayıtlı analiz tanımı",
+        "registered_other": "{{count}} kayıtlı analiz tanımı",
+        "tagged_line": "{{total}} koleksiyonun {{tagged}} tanesi en az bir analizle ilişkili",
+        "not_authorized": "Değişiklik için yetkili yerel oturum gerekir (THERMALIS'i başlatırken açılan bağlantı veya bileşen belirteci). Görüntüleme açıktır.",
+        "new_definition": "Yeni analiz tanımı",
+        "edit_definition": "Analiz tanımını düzenle",
+        "id_label": "Kanonik kimlik",
+        "id_note": "Kimlik büyük harf, rakam ve alt çizgiden oluşur, dilden bağımsızdır ve sonradan değiştirilemez; başlık ve açıklama düzenlenebilir.",
+        "title_tr": "Başlık (Türkçe)",
+        "title_en": "Başlık (İngilizce)",
+        "description_tr": "Açıklama (Türkçe)",
+        "description_en": "Açıklama (İngilizce)",
+        "register": "Tanımı kaydet",
+        "update": "Tanımı güncelle",
+        "edit_x": "{{id}} düzenle",
+        "saved": "{{id}} kaydedildi.",
+        "unchanged": "{{id}} değişmedi.",
+        "associations": "Koleksiyon ilişkileri",
+        "none_defined": "Henüz analiz tanımı yok.",
+        "analysis_label": "Analiz",
+        "select_all": "Tümünü seç",
+        "clear_all": "Seçimi temizle",
+        "diff": "Kaydedilecek: +{{assign}} / −{{remove}}",
+        "save_associations": "İlişkileri kaydet",
+        "assoc_saved": "İlişkiler kaydedildi: {{assigned}} eklendi, {{removed}} kaldırıldı.",
+        "view_associated": "{{id}} ile ilişkili koleksiyonları katalogda göster",
+        "updated": "son değişiklik {{at}} · {{by}}",
+        "boundary_note": "Etiket değişiklikleri bulut defterine denetlenebilir olay olarak yazılır; bilimsel yük, commit'li kayıtlar, erişim sınıfı ve kalite kayıtları değişmez."
       }
     },
     "science": {

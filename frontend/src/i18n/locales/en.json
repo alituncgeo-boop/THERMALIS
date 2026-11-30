@@ -79,7 +79,12 @@
     "validation": "The information entered is not valid.",
     "network": "Cannot reach the server. Is THERMALIS running?",
     "unknown": "An unexpected error occurred.",
-    "collection_not_found": "Collection not found."
+    "collection_not_found": "Collection not found.",
+    "analysis_not_found": "Analysis definition not found.",
+    "analysis_change_not_authorized": "Changing analysis tags requires an authorized local session.",
+    "analysis_id_invalid": "Invalid analysis ID (capitals, digits, underscores; 2–32 characters).",
+    "analysis_title_required": "Turkish and English titles are required.",
+    "analysis_assign_remove_conflict": "A collection cannot be assigned and removed at once."
   },
   "pages": {
     "data": {
@@ -357,7 +362,8 @@
         "all_collections": "All collections",
         "semantic_status": "Verification status",
         "all_statuses": "All statuses",
-        "field_kind": "Field kind"
+        "field_kind": "Field kind",
+        "analysis": "Analysis"
       },
       "catalog": {
         "search_region": "Catalog search and filters",
@@ -542,6 +548,46 @@
       "pager": {
         "first": "First page",
         "last": "Last page"
+      },
+      "analysis": {
+        "title": "Analysis Tags",
+        "all": "All Analyses",
+        "untagged": "Untagged Collections",
+        "tags_label": "Analysis tags",
+        "tag_hint": "Part of the analysis input inventory; does not grant data access or imply analysis readiness or stage requirements",
+        "passport_label": "Analysis:",
+        "intro": "Which analysis methodologies' input inventory each collection belongs to. Tags are independent of theme, access class, quality and readiness; the methodology itself defines which data each stage requires.",
+        "manage": "Manage tags",
+        "associated_one": "{{count}} associated collection",
+        "associated_other": "{{count}} associated collections",
+        "registered_one": "{{count}} registered analysis definition",
+        "registered_other": "{{count}} registered analysis definitions",
+        "tagged_line": "{{tagged}} of {{total}} collections associated with at least one analysis",
+        "not_authorized": "Changes require an authorized local session (the link opened when THERMALIS starts, or the component token). Viewing is open.",
+        "new_definition": "New analysis definition",
+        "edit_definition": "Edit analysis definition",
+        "id_label": "Canonical ID",
+        "id_note": "The ID uses capitals, digits and underscores, is language-independent and cannot be changed later; titles and descriptions can be edited.",
+        "title_tr": "Title (Turkish)",
+        "title_en": "Title (English)",
+        "description_tr": "Description (Turkish)",
+        "description_en": "Description (English)",
+        "register": "Register definition",
+        "update": "Update definition",
+        "edit_x": "Edit {{id}}",
+        "saved": "{{id}} saved.",
+        "unchanged": "{{id}} unchanged.",
+        "associations": "Collection associations",
+        "none_defined": "No analysis definitions yet.",
+        "analysis_label": "Analysis",
+        "select_all": "Select all",
+        "clear_all": "Clear selection",
+        "diff": "Pending: +{{assign}} / −{{remove}}",
+        "save_associations": "Save associations",
+        "assoc_saved": "Associations saved: {{assigned}} assigned, {{removed}} removed.",
+        "view_associated": "Show collections associated with {{id}} in the catalog",
+        "updated": "last changed {{at}} · {{by}}",
+        "boundary_note": "Tag changes are written to the cloud ledger as auditable events; scientific payloads, committed records, access classes and QA records are unchanged."
       }
     },
     "science": {

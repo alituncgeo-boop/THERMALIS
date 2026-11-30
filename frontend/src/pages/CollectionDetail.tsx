@@ -7,6 +7,7 @@ import { RequireProject } from "../components/projects";
 import { collectionTitle, componentTitle, pick, shortTime } from "./catalogModel";
 import { IdLine, QualityPill, useDataFormat } from "./DataCatalog";
 import { pageOf } from "./dataModel";
+import { AnalysisTags } from "./AnalysisTags";
 import {
   AccessChip, AccessibilityChip, componentSize, Evidence, FormatChip, IntegrityChip, kindLabel, LimitationList, PublicationChip, ReadinessChip, SemanticsMeter,
 } from "./DataWorkspace";
@@ -100,6 +101,13 @@ export function CollectionPage() {
           </span>
           <h1>{title}</h1>
           <IdLine value={c.id} className="passport-id" />
+          {c.analyses && c.analyses.length > 0 && (
+            <div className="passport-analyses">
+              <span className="cell-muted small-text">{t("data.ws.analysis.passport_label")}</span>
+              <AnalysisTags ids={c.analyses} />
+              <span className="cell-muted small-cell">{t("data.ws.analysis.tag_hint")}</span>
+            </div>
+          )}
           {summary ? <p className="passport-summary">{summary}</p> : <p className="passport-summary cell-muted">{t("data.ws.no_summary")}</p>}
           {c.summary.source && <p className="cell-muted small-cell">{t("data.ws.passport.summary_source", { source: c.summary.source })}</p>}
         </div>

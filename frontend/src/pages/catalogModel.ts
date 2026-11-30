@@ -30,16 +30,26 @@ export interface CatalogFilters {
   /** Yıl aralığı: koleksiyonun bilinen zaman kapsamı bu aralıkla kesişmeli (bilinmeyen kapsam elenir). */
   yearFrom: string;
   yearTo: string;
+  /** "" = tüm analizler, UNTAGGED = etiketsiz koleksiyonlar, aksi halde analiz kimliği (ör. HEAT). */
+  analysis: string;
 }
 
+export const UNTAGGED = "__untagged__";
+
 export const EMPTY_FILTERS: CatalogFilters = {
-  query: "", theme: "", dataType: "", format: "", source: "", quality: "", access: "", readiness: "", yearFrom: "", yearTo: "",
+  query: "", theme: "", dataType: "", format: "", source: "", quality: "", access: "", readiness: "", yearFrom: "", yearTo: "", analysis: "",
 };
+
+/** Analiz filtresi seçenekleri: kayıtlı tanımlar (gerçek ilişki sayılarıyla) + etiketsiz koleksiyonlar. */
+export function analysisCounts(collections: CatalogCollection[], ids: string[]): { id: string; count: number }[] {
+  return [...ids.map((id) => ({ id, count: collections.filter((c) => (c.analyses ?? []).includes(id)).length })),
+    { id: UNTAGGED, count: collections.filter((c) => !(c.analyses ?? []).length).length }];
+}
 
 /** Arama alanları: başlıklar (her iki dil), özgün adlar, kaynak, ürün, kimlikler, tema ve bileşen adları. */
 function collectionHaystack(c: CatalogCollection, themeTitle: string): string {
   return matchKey([c.id, c.family, c.title.tr, c.title.en, c.summary.tr, c.summary.en, c.source.organization, c.source.product,
-    c.package_id, themeTitle, ...c.formats, ...c.data_types,
+    c.package_id, themeTitle, ...c.formats, ...c.data_types, ...(c.analyses ?? []),
     ...(c.variables ?? []).flatMap((v) => [v.code, v.source_title, v.title?.tr, v.title?.en])]
     .filter((v): v is string => typeof v === "string").join(" "));
 }
@@ -79,6 +89,7 @@ export function filterCollections(collections: CatalogCollection[], f: CatalogFi
     if (f.quality && (c.status.quality.status ?? "UNKNOWN") !== f.quality) continue;
     if (f.access && (c.status.access.classification ?? "UNKNOWN") !== f.access) continue;
     if (f.readiness && c.status.readiness.state !== f.readiness) continue;
+    if (f.analysis === UNTAGGED ? (c.analyses ?? []).length > 0 : f.analysis && !(c.analyses ?? []).includes(f.analysis)) continue;
     if (from !== null || to !== null) {
       const s = year(c.temporal.start);
       const e = year(c.temporal.end) ?? s;

@@ -6,6 +6,7 @@ Değişmez sürüm içeriğine dokunmadan kalıcı olması gereken bilimsel ve i
     state/ledger/authorizations/<kimlik>.json         operatör yetkileri ve geri almalar
     state/ledger/semantic_verifications/<sıra>-<özet>.json   anlamsal doğrulama zinciri (yerel günlüğün kopyası)
     state/ledger/reverifications/<özet>.json          yeniden doğrulama geçmişi
+    state/ledger/analysis_tags/<kimlik>.json          analiz tanımları ve koleksiyon ilişkileri (ekle/değiştir/kaldır olayları)
     state/ledger/authority/<kimlik>.json              sürüm başına yetkili kaynak kararları (r2 | local; geri alma dahil)
 
 Kurallar:
@@ -28,7 +29,7 @@ from ..objectstore.errors import AlreadyExists, StorageError
 from ..storage import write_json_atomic
 
 PREFIX = "state/ledger/"
-STREAMS = ("metadata_revisions", "authorizations", "semantic_verifications", "reverifications", "authority")
+STREAMS = ("metadata_revisions", "authorizations", "semantic_verifications", "reverifications", "authority", "analysis_tags")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
 

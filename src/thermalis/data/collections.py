@@ -528,6 +528,70 @@ def collection_detail(data_root: Path, dataset_id: str) -> dict[str, Any]:
     }
 
 
+def with_analyses(data_root: Path, payload: dict[str, Any]) -> dict[str, Any]:
+    """Katalog yanıtına analiz etiketlerini ekler (istek anında; önbelleklenmiş kataloğu değiştirmez)."""
+    from . import analysis_tags
+
+    tags = analysis_tags.collections_by_analysis(data_root)
+    if "collections" in payload:
+        payload = {**payload, "collections": [{**c, "analyses": tags.get(c["id"], [])} for c in payload["collections"]]}
+    elif "id" in payload:
+        payload = {**payload, "analyses": tags.get(payload["id"], [])}
+    return payload
+
+
+def analyses(data_root: Path) -> dict[str, Any]:
+    """Kayıtlı analiz tanımları + ilişkili koleksiyon sayıları + etiketsiz koleksiyonlar."""
+    from . import analysis_tags
+
+    st = analysis_tags.state(data_root)
+    ids = [c["id"] for c in build_catalog(data_root)["collections"]]
+    tagged = {cid for members in st["associations"].values() for cid in members}
+    defs = []
+    for aid, d in st["definitions"].items():
+        members = sorted(c for c in st["associations"].get(aid, {}) if c in ids)
+        defs.append({**{k: v for k, v in d.items() if k != "event"}, "collections": members, "collection_count": len(members)})
+    return {"schema": "thermalis.data.analyses/1", "definitions": defs, "collection_count": len(ids),
+            "tagged_count": len([c for c in ids if c in tagged]), "untagged": sorted(c for c in ids if c not in tagged)}
+
+
+def for_analysis(data_root: Path, analysis_id: str) -> dict[str, Any]:
+    """ANALYSIS LAB keşif sözleşmesi: bir analizle ilişkili koleksiyonlar ve güncel sürüm metadata'sı.
+
+    İlişki bir girdi ENVANTERİDİR: erişim izni, analiz hazırlığı veya aşamaya özgü gereklilik anlamına gelmez. Fiziksel erişim
+    her zaman mevcut erişim sözleşmesinden (``/api/data/v1/access``, ``/materialize``) ve yetki kurallarından geçer. Bir analiz
+    çalıştırmasının kullandığı kesin sürümler ayrı yürütme sözleşmesinde sabitlenir.
+    """
+    from . import analysis_tags
+
+    st = analysis_tags.state(data_root)
+    if analysis_id not in st["definitions"]:
+        raise NotFound("analysis_not_found")
+    members = st["associations"].get(analysis_id, {})
+    cols = {c["id"]: c for c in build_catalog(data_root)["collections"]}
+    out = []
+    for cid in sorted(members):
+        c = cols.get(cid)
+        if c is None:
+            out.append({"collection_id": cid, "status": "not_in_catalog"})  # kimlik korunur; sessizce düşürülmez
+            continue
+        out.append({
+            "collection_id": cid, "title": c["title"], "theme": c["theme"], "data_types": c["data_types"], "formats": c["formats"],
+            "current_version": c["version"], "versions": c["versions"], "package_id": c["package_id"],
+            "association": members[cid],
+            "status": {k: c["status"][k] for k in ("publication", "integrity", "quality", "access", "readiness", "accessibility", "format_support")},
+            "temporal": {k: c["temporal"][k] for k in ("start", "end", "continuity", "acquisition_months")},
+            "components": [{"dataset_id": x["id"], "name": x["name"], "kind": x["kind"], "published": x["published"],
+                            "dataset_version": x["dataset_version"], "content_id": x["content_id"],
+                            "links": {"descriptor": f"/api/data/v1/descriptor?id={x['id']}", "access": f"/api/data/v1/access?id={x['id']}"}}
+                           for x in c["components"]],
+            "links": {"collection": f"/api/data/v1/catalog/collection?id={cid}"},
+        })
+    return {"schema": "thermalis.data.analysis-inventory/1", "analysis": {k: v for k, v in st["definitions"][analysis_id].items() if k != "event"},
+            "collections": out, "note": "Association = input inventory only. It grants no data access, does not imply analysis readiness, "
+                                        "and does not define stage-specific required inputs; exact versions are pinned by the run contract."}
+
+
 TECHNICAL_ROLES = ("structural", "geometry_measure")
 
 

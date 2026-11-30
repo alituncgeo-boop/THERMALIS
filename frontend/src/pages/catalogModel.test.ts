@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CatalogCollection, CollectionComponent } from "../api";
-import { activeFilterCount, collectionTitle, componentTitle, EMPTY_FILTERS, facets, filterCollections, groupByTheme, pick, yearSpan } from "./catalogModel";
+import { activeFilterCount, analysisCounts, collectionTitle, UNTAGGED, componentTitle, EMPTY_FILTERS, facets, filterCollections, groupByTheme, pick, yearSpan } from "./catalogModel";
 
 function comp(id: string, name: string, extra: Partial<CollectionComponent> = {}): CollectionComponent {
   return {
@@ -79,6 +79,18 @@ describe("collection-first catalog model", () => {
     expect(activeFilterCount({ ...EMPTY_FILTERS, query: "x", theme: "climate", yearFrom: "2020" })).toBe(2);
     expect(yearSpan("2013-06-28", "2026-08-27")).toBe("2013–2026");
     expect(yearSpan(null, null)).toBeNull();
+  });
+
+  it("filters by analysis tag and untagged, combined with theme and search", () => {
+    const tagged = [{ ...hd26, analyses: ["HEAT", "FLOOD"] }, { ...hd02, analyses: [] }];
+    expect(filterCollections(tagged, { ...EMPTY_FILTERS, analysis: "HEAT" }, themeTitle).map((m) => m.collection.family)).toEqual(["HD26_URBAN_MORPHOLOGY"]);
+    expect(filterCollections(tagged, { ...EMPTY_FILTERS, analysis: UNTAGGED }, themeTitle).map((m) => m.collection.family)).toEqual(["HD02_LANDSAT_LST"]);
+    expect(filterCollections(tagged, { ...EMPTY_FILTERS, analysis: "HEAT", theme: "climate" }, themeTitle)).toHaveLength(0);
+    expect(filterCollections(tagged, { ...EMPTY_FILTERS, analysis: "HEAT", query: "binalar" }, themeTitle)[0].matchedComponents.map((c) => c.name)).toEqual(["BUILDINGS"]);
+    expect(filterCollections(tagged, { ...EMPTY_FILTERS, query: "flood" }, themeTitle).map((m) => m.collection.family)).toEqual(["HD26_URBAN_MORPHOLOGY"]);
+    expect(analysisCounts(tagged, ["HEAT", "FLOOD", "EMPTY"])).toEqual([
+      { id: "HEAT", count: 1 }, { id: "FLOOD", count: 1 }, { id: "EMPTY", count: 0 }, { id: UNTAGGED, count: 1 }]);
+    expect(activeFilterCount({ ...EMPTY_FILTERS, analysis: "HEAT" })).toBe(1);
   });
 
   it("groups by theme order and derives facets from real records", () => {

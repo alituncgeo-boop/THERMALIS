@@ -73,6 +73,58 @@
       "summary_source": "records/version.json source.product",
       "components": {"SOURCE_FILES": {"tr": "Kaynak dosya arşivi", "en": "Source file archive"}}
     },
+    "HD05_IEM_ASOS": {
+      "theme": "climate",
+      "title": {"tr": "Meteoroloji İstasyonu Gözlemleri", "en": "Meteorological Station Observations"},
+      "summary": {"tr": "İstanbul havalimanlarının (LTBA, LTFJ, LTFM, LTBX) METAR gözlemleri, Iowa Environmental Mesonet; 2013-01-01 – 2026-08-31 UTC, 617.208 rapor, özgün CSV değiştirilmeden korunur.",
+                  "en": "METAR observations of Istanbul airports (LTBA, LTFJ, LTFM, LTBX) from the Iowa Environmental Mesonet; 2013-01-01 – 2026-08-31 UTC, 617,208 reports, original CSV preserved unchanged."},
+      "summary_source": "records/version.json source.product + package/README.md + package/STATION_INVENTORY.csv",
+      "components": {
+        "IEM_ASOS_AWOS_ISTANBUL_METAR_20130101_20260831": {"tr": "Havalimanı METAR gözlemleri", "en": "Airport METAR observations"}
+      },
+      "limitations": [
+        {"code": "AIRPORT_POINT_OBSERVATIONS",
+         "text": {"tr": "Dört havalimanı noktası İstanbul'u temsil eden homojen bir ağ değildir; raporlar düzensizdir (:20/:50 + özel raporlar) ve doğrulanmadan saatlik seri sayılmaz. LTBX yalnız 19 rapor içerir.",
+                  "en": "Four airport points are not a homogeneous city-wide network; reports are irregular (:20/:50 plus specials) and are not an hourly series without validation. LTBX holds only 19 reports."},
+         "source": "package/ANALYSIS_LIMITATIONS.md + package/STATION_INVENTORY.csv"},
+        {"code": "ALTIMETER_NOT_SURFACE_PRESSURE",
+         "text": {"tr": "alti altimetre ayarıdır (QNH, inHg), yüzey basıncı değildir; p01i her satırda 0.00'dır ve yağış raporlanmamış demektir, sıfır yağış değil.",
+                  "en": "alti is the altimeter setting (QNH, inHg), not surface pressure; p01i is 0.00 in every row and means precipitation not reported, not zero precipitation."},
+         "source": "package/DATA_DICTIONARY.csv"}
+      ]
+    },
+    "HD06_ERA5_HEAT": {
+      "theme": "climate",
+      "title": {"tr": "Termal Konfor İndeksleri (ERA5-HEAT)", "en": "Thermal Comfort Indices (ERA5-HEAT)"},
+      "summary": {"tr": "ERA5 yeniden analizinden türetilmiş saatlik Ortalama Işınım Sıcaklığı (MRT) ve UTCI, 0,25° ızgara, 2013-01-01 – 2026-09-01 UTC; özgün NetCDF değiştirilmeden korunur.",
+                  "en": "Hourly Mean Radiant Temperature (MRT) and UTCI derived from ERA5 reanalysis, 0.25° grid, 2013-01-01 – 2026-09-01 UTC; original NetCDF preserved unchanged."},
+      "summary_source": "records/version.json source.product + payload/README.md",
+      "components": {"SOURCE_FILES": {"tr": "Kaynak NetCDF dosyası", "en": "Source NetCDF file"}},
+      "limitations": [
+        {"code": "REANALYSIS_GRID_NOT_LOCAL",
+         "text": {"tr": "0,25° ızgara değeridir; mahalle veya bina ölçeğinde termal konfor gözlemi değildir ve ERA5'ten türetildiği için ERA5 radyasyonundan bağımsız değildir.",
+                  "en": "0.25° grid values; not neighbourhood- or building-scale thermal comfort observations, and not independent of ERA5 radiation because derived from ERA5."},
+         "source": "payload/ANALYSIS_LIMITATIONS.md"},
+        {"code": "DUPLICATED_GRID_ROW",
+         "text": {"tr": "Enlem 40,75 ve 41,00 satırları tüm dönemde özdeştir (66 noktadan 55'i ayrı seri); UTCI'de 786 değer kaynakta eksiktir; birimler Kelvin'dir.",
+                  "en": "Latitude rows 40.75 and 41.00 are identical over the whole period (55 of 66 points distinct); 786 UTCI values are missing in the source; units are kelvin."},
+         "source": "payload/QA_RESULTS.json"}
+      ]
+    },
+    "HD06_ERA5_RADIATION": {
+      "theme": "climate",
+      "title": {"tr": "Yüzey Radyasyonu (ERA5)", "en": "Surface Radiation (ERA5)"},
+      "summary": {"tr": "ERA5 saatlik yüzey radyasyonu: aşağı yönlü kısa dalga (SSRD), uzun dalga (STRD) ve doğrudan güneş (FDIR); 0,25°, iki mekânsal parça (BATI/DOĞU), 2013-01-01 – 2026-09-01 UTC; özgün arşivler değiştirilmeden korunur.",
+                  "en": "ERA5 hourly surface radiation: downward shortwave (SSRD), longwave (STRD) and direct solar (FDIR); 0.25°, two spatial parts (WEST/EAST), 2013-01-01 – 2026-09-01 UTC; original archives preserved unchanged."},
+      "summary_source": "records/version.json source.product + payload/README.md + payload/SPATIAL_PARTS.json",
+      "components": {"SOURCE_FILES": {"tr": "Kaynak arşivler (BATI + DOĞU)", "en": "Source archives (WEST + EAST)"}},
+      "limitations": [
+        {"code": "HOURLY_ACCUMULATION",
+         "text": {"tr": "Değerler valid_time'da biten saatin birikimidir (J m⁻²); W m⁻² için 3600'e bölünür (uygulanmadı). Yayılı radyasyon dosyada yoktur (ssrd − fdir türetimdir).",
+                  "en": "Values are accumulations over the hour ending at valid_time (J m⁻²); divide by 3600 for W m⁻² (not applied). Diffuse radiation is not provided (ssrd − fdir is a derivation)."},
+         "source": "payload/DATA_DICTIONARY.csv + payload/TEMPORAL_COVERAGE.json"}
+      ]
+    },
     "HD06_ERA5_METEOROLOGY": {
       "theme": "climate",
       "title": {"tr": "Meteoroloji ve Yeniden Analiz", "en": "Meteorology and Reanalysis"},

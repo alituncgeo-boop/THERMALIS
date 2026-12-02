@@ -182,3 +182,16 @@ def test_scale_factor_on_central_meridian_is_k0():
     assert k["north"] == pytest.approx(1.0, abs=2e-6) and k["east"] == pytest.approx(1.0, abs=2e-6)
     utm = C.point_scale_factor(C.parse("EPSG:32635"), 27.0, 41.0)
     assert utm["north"] == pytest.approx(0.9996, abs=2e-6)
+
+
+def test_authority_resolution_independent_of_gdal_geotiff_state(tmp_path):
+    """Bulgu: GTiff GetProjection() sonrası GDAL 'EPSG:32635'i tek datumlu çözer; parse() PROJ veritabanından çözmeli."""
+    from osgeo import gdal
+    p = str(tmp_path / "x.tif")
+    ds = gdal.GetDriverByName("GTiff").Create(p, 2, 2, 1, gdal.GDT_Byte)
+    ds.SetProjection(C.parse(TM30).ExportToWkt()); ds.SetGeoTransform([400000, 30, 0, 4550000, 0, -30]); ds = None
+    ds = gdal.Open(p); ds.GetProjection(); ds = None  # GDAL OSR durumunu etkileyen çağrı
+    s = C.parse("EPSG:32635")
+    assert "ENSEMBLE" in C.wkt2(s)
+    assert C.crs_id(s) == C.crs_id(C.parse(C.resolve_authority("EPSG:32635")[0]))
+    assert C.resolve_authority("EPSG:32635")[1] == "projinfo_proj_db"

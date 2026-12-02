@@ -55,15 +55,42 @@ def split_esri_suffix(raw: str) -> tuple[str, dict[str, Any] | None]:
     return wkt, info
 
 
+AUTHORITY_CODE = re.compile(r"[A-Za-z]+:[A-Za-z0-9]+(\+[A-Za-z0-9]+)?")  # AUTH:CODE, OGC:CRS84, EPSG:a+b (bileşik)
+_AUTHORITY_CACHE: dict[str, str] = {}
+
+
+def resolve_authority(code: str) -> tuple[str, str]:
+    """Yetkili kodun tanımı DOĞRUDAN PROJ veritabanından (``projinfo``, ayrı süreç) alınır ve kod başına önbelleğe alınır.
+
+    Gerekçe (2026-12-02 bulgusu): GDAL GTiff sürücüsünde bir GeoTIFF'in ``GetProjection()`` çağrısı, aynı süreçte sonraki
+    ``SetFromUserInput/ImportFromEPSG`` çözümlemesini (ör. WGS 84 / UTM kodları) datum ensemble yerine tek datumlu WGS 84'e çevirir;
+    anlamsal CRS kimliği süreç geçmişine bağlı kalmamalıdır. ``projinfo`` yoksa GDAL çözümlemesi kullanılır ve yöntem
+    ``authority_resolution_method`` ile kaydedilir. Döner: (WKT2:2019, yöntem)."""
+    if code in _AUTHORITY_CACHE:
+        return _AUTHORITY_CACHE[code], "projinfo_proj_db"
+    exe = _projinfo()
+    if exe:
+        r = subprocess.run([exe, "-o", "WKT2_2019", "--single-line", "-q", code], capture_output=True, text=True, timeout=60)
+        w = r.stdout.strip()
+        if r.returncode == 0 and w:
+            _AUTHORITY_CACHE[code] = w
+            return w, "projinfo_proj_db"
+    s = osr.SpatialReference()
+    s.SetFromUserInput(code)
+    return wkt2(s), "gdal_osr_fallback"
+
+
 def parse(definition: str | None) -> osr.SpatialReference:
-    """WKT (1/2/ESRI) veya ``AUTH:CODE``. Eksik/çözümlenemez tanım → ``CRSError`` (sessiz varsayım yok)."""
+    """WKT (1/2/ESRI) veya ``AUTH:CODE``. Eksik/çözümlenemez tanım → ``CRSError`` (sessiz varsayım yok).
+    Yetkili kodlar ``resolve_authority`` ile süreç durumundan bağımsız çözülür."""
     if definition is None or not str(definition).strip():
         raise CRSError("missing_crs")
     s = osr.SpatialReference()
     text, _ = split_esri_suffix(str(definition).strip())
     try:
-        if re.fullmatch(r"[A-Za-z]+:[A-Za-z0-9]+(\+[A-Za-z0-9]+)?", text):  # AUTH:CODE, OGC:CRS84, EPSG:a+b (bileşik)
-            s.SetFromUserInput(text)
+        if AUTHORITY_CODE.fullmatch(text):
+            w, _method = resolve_authority(text)
+            s.ImportFromWkt(w)
         else:
             s.ImportFromWkt(text)
     except RuntimeError as exc:

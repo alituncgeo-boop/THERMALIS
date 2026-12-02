@@ -62,7 +62,7 @@ def parse(definition: str | None) -> osr.SpatialReference:
     s = osr.SpatialReference()
     text, _ = split_esri_suffix(str(definition).strip())
     try:
-        if re.fullmatch(r"[A-Za-z]+:\d+", text):
+        if re.fullmatch(r"[A-Za-z]+:[A-Za-z0-9]+(\+[A-Za-z0-9]+)?", text):  # AUTH:CODE, OGC:CRS84, EPSG:a+b (bileşik)
             s.SetFromUserInput(text)
         else:
             s.ImportFromWkt(text)
@@ -77,20 +77,28 @@ def wkt2(s: osr.SpatialReference) -> str:
     return s.ExportToWkt(["FORMAT=WKT2_2019", "MULTILINE=NO"])
 
 
-NON_SEMANTIC_KEYS = ("$schema", "name", "id", "ids", "remarks", "scope", "area", "bbox", "usages")
+USAGE_KEYS = ("$schema", "id", "ids", "remarks", "scope", "area", "bbox", "usages")
+# Adı yalnız GÖRÜNEN ETİKET olan düğüm türleri (adları anlam taşımaz). Datum, elipsoit, başlangıç meridyeni, ensemble
+# üyeleri, yöntem ve parametre adları ANLAMLIDIR ve korunur.
+LABEL_NAMED_TYPES = ("GeographicCRS", "GeodeticCRS", "ProjectedCRS", "VerticalCRS", "CompoundCRS", "BoundCRS",
+                     "EngineeringCRS", "DerivedGeographicCRS", "DerivedProjectedCRS", "Conversion", "Transformation",
+                     "CoordinateSystem")
+SEMANTIC_SCHEMA = "thermalis.analysis.heat.crs-semantic/2"
 
 
 def semantic_form(s: osr.SpatialReference) -> dict[str, Any]:
-    """Anlamsal kanonik biçim: PROJJSON'dan YALNIZ etiket alanları atılır — CRS adı, temel coğrafi CRS adı, dönüşüm
-    (conversion) adı, yetkili kimlikleri, kullanım alanı. Datum ve elipsoit adları KORUNUR (referans çerçevesini belirler:
-    aynı elipsoitli iki farklı gerçekleştirim farklıdır); yalnız yazım biçimleri (büyük/küçük harf, ``_``/boşluk)
-    normalize edilir. Parametre değerleri, birimler ve eksenler korunur.
+    """Anlamsal kanonik biçim (kayıpsız): tam PROJJSON'dan YALNIZ görüntü etiketleri ve kullanım/kimlik meta verisi atılır.
 
-    Önce WKT1 üzerinden normalize edilir: EPSG veritabanı WGS 84'ü "datum ensemble", WKT1 içe aktarımı tek datum olarak
-    gösterir; PROJ ikisini eşdeğer sayar, kimlik de aynı olmalıdır."""
-    norm = osr.SpatialReference()
-    norm.ImportFromWkt(s.ExportToWkt())
-    pj = json.loads(norm.ExportToPROJJSON())
+    KORUNAN: datum/referans çerçevesi adı (yazım biçimi normalize: büyük/küçük harf, ``_``/boşluk), datum ensemble
+    üyeleri ve doğruluğu, dinamik çerçeve ve çerçeve referans epoku, elipsoit, başlangıç meridyeni, eksen sırası ve
+    yönleri, izdüşüm yöntemi ve parametreleri, birim çarpanları (12 anlamlı basamak; maddi fark korunur), düşey/bileşik
+    CRS, bağlı (bound) CRS dönüşümü ve koordinat epoku. ATILAN: CRS/dönüşüm/koordinat sistemi adları, eksen adları ve
+    kısaltmaları, yetkili kimlikleri (``id``; kimlik tespiti ayrıca ``identify`` ile kayıtlıdır), kullanım alanı.
+
+    Kayıplı (WKT1) normalizasyon KULLANILMAZ: datum ensemble ile tek gerçekleştirim, dinamik ile statik çerçeve, farklı
+    epoklar farklı kimlik alır; PROJ eşdeğerliği ve yetkili kimlik tespiti ayrı alanlarda raporlanır.
+    """
+    pj = json.loads(s.ExportToPROJJSON())
 
     def unit(u: Any) -> Any:
         """Birim yazımı normalize edilir: PROJJSON kısaltması ("degree"/"metre"/"unity") ≡ nesne; ad atılır, çarpan 12
@@ -105,34 +113,60 @@ def semantic_form(s: osr.SpatialReference) -> dict[str, Any]:
             return u
         return {"kind": kind, "factor": float(f"{f:.12g}")}
 
-    def strip(node: Any, label_level: bool) -> Any:
+    def spelling(name: str) -> str:
+        return " ".join(name.replace("_", " ").lower().split())
+
+    def strip(node: Any, parent_key: str | None) -> Any:
         if isinstance(node, dict):
+            label_named = node.get("type") in LABEL_NAMED_TYPES or parent_key in ("coordinate_system",)
+            is_axis = parent_key == "axis"
             out = {}
             for k, v in node.items():
-                if label_level and k in NON_SEMANTIC_KEYS:
+                if k in USAGE_KEYS:
                     continue
-                if k in ("id", "ids", "$schema"):
+                if k == "name" and (label_named or is_axis):
+                    continue
+                if k == "abbreviation" and is_axis:
                     continue
                 if k == "unit":
                     out[k] = unit(v)
                     continue
-                child_label = k in ("base_crs", "conversion", "coordinate_system")
-                out[k] = strip(v, child_label)
-            if node.get("type") in ("GeodeticReferenceFrame", "DynamicGeodeticReferenceFrame") or "semi_major_axis" in node:
-                if isinstance(out.get("name"), str):  # yazım biçimi: "Frame_1996" ≡ "Frame 1996"
-                    out["name"] = " ".join(out["name"].replace("_", " ").lower().split())
+                out[k] = strip(v, k)
+            if isinstance(out.get("name"), str) and (
+                    node.get("type") in ("GeodeticReferenceFrame", "DynamicGeodeticReferenceFrame", "VerticalReferenceFrame",
+                                         "DynamicVerticalReferenceFrame", "DatumEnsemble")
+                    or parent_key in ("ellipsoid", "prime_meridian", "datum", "members")):
+                out["name"] = spelling(out["name"])  # yazım biçimi: "Frame_1996" ≡ "frame 1996"
             return out
         if isinstance(node, list):
-            return [strip(v, False) for v in node]
+            return [strip(v, parent_key) for v in node]
         return node
 
-    return strip(pj, True)
+    form = strip(pj, None)
+    form = {"schema": SEMANTIC_SCHEMA, "definition": form}
+    epoch = s.GetCoordinateEpoch()
+    if epoch:
+        form["coordinate_epoch"] = float(epoch)
+    return form
 
 
 def crs_id(s: osr.SpatialReference) -> str:
-    """Değişmez CRS referansı: anlamsal kanonik biçimin özeti. Yalnız adı farklı eşdeğer CRS'ler aynı kimliği alır;
-    aynı ad + farklı parametre/datum farklı kimlik alır."""
+    """Anlamsal CRS kimliği (kayıpsız kanonik biçimin özeti). Yalnız görüntü adı farklı tanımlar aynı kimliği alır;
+    parametre, datum/çerçeve, ensemble/gerçekleştirim, epok, eksen, düşey veya bound farkı farklı kimlik verir."""
     return "crs:" + fingerprint(semantic_form(s))[:20]
+
+
+def raw_definition_id(raw: str) -> str:
+    """Ham tanım kimliği: özgün metnin (ESRI eki dahil) özeti; anlamsal kimlikten ayrı tutulur."""
+    return "crsdef:" + fingerprint(raw)[:20]
+
+
+def equivalence_evidence(a: osr.SpatialReference, b: osr.SpatialReference) -> dict[str, Any]:
+    """İki tanımın ilişkisi: anlamsal kimlik eşitliği ve PROJ eşdeğerlik ölçütleri ayrı raporlanır (biri diğerini
+    ima etmez; ör. WKT1 'WGS_1984' ile EPSG ensemble PROJ'a göre eşdeğer, anlamsal kimlikleri farklıdır)."""
+    return {"same_semantic_id": crs_id(a) == crs_id(b),
+            "proj_equivalent": equivalent(a, b),
+            "proj_equivalent_except_axis_order": bool(a.IsSame(b, ["CRITERION=EQUIVALENT_EXCEPT_AXIS_ORDER_GEOGCRS"]))}
 
 
 def equivalent(a: osr.SpatialReference, b: osr.SpatialReference) -> bool:
@@ -185,6 +219,10 @@ def record(raw_wkt: str, *, used_by: Iterable[str] = (), label_in_source: str | 
     ident = identify(s)
     return {
         "crs_id": crs_id(s),
+        "semantic_schema": SEMANTIC_SCHEMA,
+        "raw_definition_id": raw_definition_id(raw_wkt),
+        "data_axis_to_srs_axis_mapping": list(s.GetDataAxisToSRSAxisMapping()),
+        "axis_mapping_policy_in_use": "OAMS_TRADITIONAL_GIS_ORDER (x=east/lon, y=north/lat) for all transformations",
         "name_in_source": label_in_source or s.GetName(),
         "original_wkt": raw_wkt,
         "original_wkt_sha256": fingerprint(raw_wkt),

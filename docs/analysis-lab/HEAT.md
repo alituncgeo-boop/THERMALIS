@@ -28,7 +28,7 @@ sırası numaraya değil bağımlılığa göredir (`src/thermalis/analysis/heat
 
 | Checkpoint | Durum | Belge |
 | --- | --- | --- |
-| CP00 Scientific Foundation | Uygulandı; gerçek İstanbul yürütmesi TECHNICAL_PASS; **sahip onayı bekliyor**; yayın yok | [HEAT-CP00.md](HEAT-CP00.md) |
+| CP00 Scientific Foundation | Uygulandı + konsolide sonlandırma (13 koleksiyon); gerçek İstanbul yürütmesi TECHNICAL_PASS; **sahip onayı bekliyor**; yayın yok | [HEAT-CP00.md](HEAT-CP00.md), [DATA devri](HEAT-CP00-DATA-HANDOFF.md) |
 | CP01–CP23 | Uygulanmadı (NOT_RUN); hazırlık matrisi CP00 `data_readiness.csv` | — |
 
 Her yeni checkpoint için eklenecek: amaç, girdi bileşenleri (kimlik + sürüm), yönteme özgü veri gereklilikleri,

@@ -73,21 +73,29 @@ Her analiz çalıştırması ve türetilmiş ürün en az şunları kaydeder (HE
 Sabitleme: ANALYSIS LAB her bileşeni envanterdeki **kendi `dataset_version`'ı** ile (paket `current_version`'ı ile değil;
 değişmeyen bileşen yeni pakette eski mantıksal sürümünü korur) **açık sürüm isteyerek** çözer; tanımlayıcı başka sürüm
 döndürürse `pinned_version_mismatch` ile durur (sessiz ikame yok); `content_id` yoksa girdi reddedilir. Sonucu üreten
-her kaynak (CRS kaydı ve grid tanımı dahil) sonucun `inputs` alanında sabitlenir. CRS referansı (`crs_ref`) anlamsal
-kanonik biçimin özetidir (yalnız etiketi farklı eşdeğer CRS'ler aynı kimliği alır; datum/parametre farkı farklı kimlik).
+her kaynak (CRS kaydı ve grid tanımı dahil) sonucun `inputs` alanında sabitlenir. CRS referansı (`crs_ref`)
+`thermalis.analysis.heat.crs-semantic/2` kayıpsız anlamsal biçimin özetidir: yalnız görüntü etiketleri atılır; datum
+ensemble, dinamik çerçeve, epoklar, eksen, düşey/bileşik ve bound semantiği korunur; ham tanım kimliği ve PROJ eşdeğerlik /
+yetkili kimlik tespiti ayrı kaydedilir; yetkili kodlar PROJ veritabanından çözülür (GDAL süreç durumundan bağımsız).
 Bilimsel statü (`STATUSES`), sahip onayı ve yayın durumu ayrı alanlardır; statü kontrol sonuçlarından türetilir
-(uygulama kontrolü başarısızsa `FAILED_QA`). Tam git commit'i ve kirli çalışma ağacı bayrağı iz kaydıdır, hesap
-kimliğine girmez. Yerel yerleşim: `<veri kökü>/analysis_lab/HEAT/<şehir>/CP00/runs/`. Veri API'si adresi ayrıştırılarak
-doğrulanır: yalnız `http` ve tam olarak `127.0.0.1` / `localhost` / `::1` (belirteç başka sunucuya gönderilmez).
+(uygulama kontrolü başarısızsa `FAILED_QA`). Türetilmiş erişim (`derived_access`) girdilerin en kısıtlayıcı sınıfıdır;
+RESTRICTED/UNKNOWN girdi varsa yeniden dağıtım `not_permitted`. Tam git commit'i ve kirli çalışma ağacı bayrağı iz
+kaydıdır, hesap kimliğine girmez. Yeni/ilgisiz koleksiyonlar mevcut sonuç kimliklerini değiştirmez (envanter
+uzlaştırması ayrı kaydedilir); etkilenen sonuçlar yalnız fiilî etkin bağımlılıklar üzerinden `STALE` olur, tarihsel
+yürütmeler değiştirilmez. Yerel yerleşim: `<veri kökü>/analysis_lab/HEAT/<şehir>/CP00/runs/`. Veri API'si adresi
+ayrıştırılarak doğrulanır: yalnız `http` ve tam olarak `127.0.0.1` / `localhost` / `::1`.
+
+Hazırlık sözleşmesi (`data_readiness.csv`): kaynak durumu `available | unreadable | inaccessible | semantics_unverified |
+missing` — **desteklenmeyen okuyucu eksik veri değildir**; yöntem geliştirme, zorunlu girdi, üst sonuç, bağımsız doğrulama,
+çapraz-CRS işlemi ve bilimsel çıktı kabulü ayrı sütunlardır.
 
 **Uygulanmadı:** türetilmiş ürünlerin kalıcı R2 yayın protokolü ve yerleşimi (sahip onayı ve ayrı tasarım gerekir).
 Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
 
 ### DATA'ya iletilen CP00 bulguları (DATA sorumluluğu; ANALYSIS LAB değiştirmez)
-- HD08 `ISTANBUL_TERRAIN_30M` tanımlayıcısında CRS yok; GeoTIFF başlığında ITRF96 TM30 var (adı "UTM35N" olan katman
-  adlandırması CRS'i göstermez).
-- HD01: 30 mahallede 1–100 m² ebeveyn dışı alan DATA QA kaydında yok (ayrıntı: CP00 `evidence/admin_geometry_qa.json`).
-- HD04: yapılandırılmış okuyucu yok → CP04/CP05 ve kaba-sensör dalları engelli.
+Tam liste ve öncelik: [analysis-lab/HEAT-CP00-DATA-HANDOFF.md](analysis-lab/HEAT-CP00-DATA-HANDOFF.md) (HD21 zaman
+sürekliliği ve boş tablolar, HD12 karışık referans tarihi, HD08 tanımlayıcı CRS'i, HD10 yinelenen göller, HD01 kayıt dışı
+ebeveyn dışı alanlar, HD04/ERA5 okuyucu gereksinimleri, eksik kaynak öncelikleri, jeodezik kanıt talebi).
 
 ## 5. DATA'nın garanti ettiği / etmediği
 

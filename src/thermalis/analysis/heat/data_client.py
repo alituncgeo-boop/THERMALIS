@@ -35,13 +35,31 @@ class DataSource(Protocol):
     def materialize(self, dataset_id: str, version: str) -> dict[str, Any]: ...
 
 
+LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def validate_local_url(base_url: str) -> None:
+    """URL ayrıştırılır; şema ``http``, ana bilgisayar adı TAM OLARAK yerel döngü adresi olmalı ve kimlik bilgisi/yol
+    içermemelidir. Önek eşleşmesi kullanılmaz (``http://localhost.attacker.example`` reddedilir)."""
+    from urllib.parse import urlsplit
+
+    try:
+        u = urlsplit(base_url)
+        port = u.port  # geçersiz port → ValueError
+    except ValueError as exc:
+        raise DataAccessError("non_local_data_api") from exc
+    host = (u.hostname or "").lower()
+    if (u.scheme != "http" or host not in LOCAL_HOSTS or u.username or u.password
+            or u.path not in ("", "/") or u.query or u.fragment or port is None and u.netloc.endswith(":")):
+        raise DataAccessError("non_local_data_api")
+
+
 class HttpDataSource:
     """``/api/data/v1`` istemcisi. ``authorized=False`` yetkisiz erişim reddini doğrulamak içindir."""
 
     def __init__(self, base_url: str = DEFAULT_BASE, token: str | None = None, timeout: float = 600.0,
                  authorized: bool = True):
-        if not base_url.startswith(("http://127.0.0.1", "http://localhost")):
-            raise DataAccessError("non_local_data_api")  # sunucu yalnız 127.0.0.1 dinler
+        validate_local_url(base_url)  # belirteç yalnız gerçekten yerel sunucuya gider
         headers = {}
         if authorized:
             if token is None:

@@ -133,7 +133,7 @@ class CP00Run:
         except BaseException as exc:
             shutil.rmtree(self.work, ignore_errors=True)  # yalnız bu yürütmenin sahip olduğu klasör
             code = getattr(exc, "code", type(exc).__name__)
-            self._index("failed", {"error": code, "stage_timings_s": self.timings})
+            self._index("failed", {"error": code, "detail": getattr(exc, "detail", None), "stage_timings_s": self.timings})
             raise
 
     def _index(self, state: str, info: dict[str, Any]) -> None:
@@ -148,7 +148,8 @@ class CP00Run:
                     break
         idx["runs"].append({"run_id": self.run_id, "state": state, "at": _now(),
                             "computation_fingerprints": fps, "same_computation_as": prior_same,
-                            "error": info.get("error") if isinstance(info, dict) else None})
+                            "error": info.get("error") if isinstance(info, dict) else None,
+                            "detail": info.get("detail") if isinstance(info, dict) else None})
         _write_json(idx_path, idx)
 
     # ------------------------------------------------------------------------------------------------------------
@@ -216,7 +217,8 @@ class CP00Run:
                     comp_rows.append({"dataset_id": did, "state": "not_in_heat_inventory"})
                     continue
                 col, comp = self.inv_by_dataset[did]
-                version = col["current_version"]
+                # Bileşenin kendi mantıksal sürümü sabitlenir (paket sürümü değişip bileşen değişmemiş olabilir)
+                version = comp.get("dataset_version") or col["current_version"]
                 if did not in self.desc:
                     try:
                         d, pin = resolve_pinned(self.src, did, version)
@@ -255,7 +257,8 @@ class CP00Run:
         self.source_classes = classes
         self.input_registry = {"schema": "thermalis.analysis.heat.input-registry/1", "city_id": self.city["city_id"],
                                "analysis_id": ANALYSIS_ID, "pinning_policy":
-                                   "each component pinned to the collection current_version at run time (explicit version request; "
+                                   "each component pinned to its own advertised dataset_version from the inventory at run time "
+                                   "(explicit version request; "
                                    "no silent substitution if the catalog changes later); content_id from DATA, never re-derived",
                                "metadata_state_legend": {"confirmed": "present in authoritative DATA record",
                                                          "missing": "absent in authoritative record",
@@ -535,19 +538,20 @@ class CP00Run:
     def stage_admin(self) -> None:
         cfg = self.city["admin"]
         dcfg, ncfg = cfg["districts"], cfg["neighborhoods"]
-        gdb = self._materialize(dcfg["dataset_id"])
         lay_d = self.desc[dcfg["dataset_id"]]["layer"]["name"]
         lay_n = self.desc[ncfg["dataset_id"]]["layer"]["name"]
-        ngdb = self._materialize(ncfg["dataset_id"])
         self.admin_read_warnings: list[str] = []
         step = self.city["policies"]["arc_linearization_step_deg"]["value"]
-        districts, _ = geo.read_features(gdb, lay_d, [dcfg["id_field"], dcfg["stable_id_field"], dcfg["name_field"]],
+        # Önbellek kopyası tahliye edilebilir: her okuma/özet işleminden HEMEN önce yeniden malzemeleştirilir
+        districts, _ = geo.read_features(self._materialize(dcfg["dataset_id"]), lay_d,
+                                         [dcfg["id_field"], dcfg["stable_id_field"], dcfg["name_field"]],
                                          warnings=self.admin_read_warnings, arc_step_deg=step,
                                          source_area_field=dcfg.get("source_area_field"))
-        neigh, _ = geo.read_features(ngdb, lay_n, [ncfg["id_field"], ncfg["stable_id_field"], ncfg["name_field"], ncfg["parent_field"]],
+        neigh, _ = geo.read_features(self._materialize(ncfg["dataset_id"]), lay_n,
+                                     [ncfg["id_field"], ncfg["stable_id_field"], ncfg["name_field"], ncfg["parent_field"]],
                                      warnings=self.admin_read_warnings, arc_step_deg=step,
                                      source_area_field=ncfg.get("source_area_field"))
-        self.src_hash_before = self._layer_digest(gdb, lay_d) + self._layer_digest(ngdb, lay_n)
+        self.src_hash_before = self._admin_digest(dcfg["dataset_id"], lay_d, ncfg["dataset_id"], lay_n)
         city = self.city["city_id"]
         self.boundary_version = {did: f"{did}@{self.pins[did].dataset_version}#{self.pins[did].content_id[:16]}"
                                  for did in (dcfg["dataset_id"], ncfg["dataset_id"])}
@@ -555,6 +559,9 @@ class CP00Run:
             f.unit_type = dcfg["unit_type"]
             v = f.attrs[dcfg["id_field"]]
             f.analytical_id = f"{city}:{dcfg['unit_type']}:{dcfg['id_field']}:{v}" if v is not None else None
+        no_id = [f.fid for f in districts if not f.analytical_id]
+        if no_id:  # kimliksiz üst birim kararlı biçimde referanslanamaz → mekânsal çıktı üretilmeden ret
+            raise CP00Error("district_without_identity", ",".join(map(str, no_id)))
         rule = ncfg["special_area_rule"]
         for f in neigh:
             v = f.attrs[ncfg["id_field"]]
@@ -568,6 +575,11 @@ class CP00Run:
         qa_d = geo.layer_qa(districts, id_field=dcfg["id_field"], stable_id_field=dcfg["stable_id_field"])
         qa_n = geo.layer_qa(neigh, id_field=ncfg["id_field"], stable_id_field=ncfg["stable_id_field"])
         repairs = geo.repair_invalid(districts + neigh, self.city["policies"]["repair_max_relative_area_change"]["value"])
+        rejected = [r for r in repairs if not r["accepted"]]
+        if rejected:  # reddedilen onarımlı geometri bilimsel hesaba GİRMEZ: kontrollü durma (kanıt hata detayında)
+            raise CP00Error("geometry_repair_rejected",
+                            json.dumps([{k: r[k] for k in ("fid", "analytical_id", "relative_area_change")} for r in rejected],
+                                       ensure_ascii=False, default=str))
         min_a = self.city["policies"]["admin_overlap_min_area_m2"]["value"]
         ov_n = geo.pairwise_overlaps(neigh, min_a)
         ov_d = geo.pairwise_overlaps(districts, min_a)
@@ -696,7 +708,7 @@ class CP00Run:
               {"curved_features": len(lin), "compared": len(cmp_rows),
                "outside_tolerance": sum(1 for r in cmp_rows if not r["within"]), "worst": worst},
               all(r["within"] for r in cmp_rows) if cmp_rows else None, "evidence/admin_geometry_qa.json")
-        after = self._layer_digest(gdb, lay_d) + self._layer_digest(ngdb, lay_n)
+        after = self._admin_digest(dcfg["dataset_id"], lay_d, ncfg["dataset_id"], lay_n)
         c.add("ADM-05", "Original source immutability (feature-level digest before/after processing)", "identical",
               {"before": fingerprint(self.src_hash_before)[:16], "after": fingerprint(after)[:16]},
               after == self.src_hash_before, "evidence/admin_geometry_qa.json")
@@ -704,6 +716,9 @@ class CP00Run:
     @staticmethod
     def _parent(neigh: list, fid: int, ncfg: dict) -> Any:
         return next(f.attrs[ncfg["parent_field"]] for f in neigh if f.fid == fid)
+
+    def _admin_digest(self, did_a: str, lay_a: str, did_b: str, lay_b: str) -> str:
+        return self._layer_digest(self._materialize(did_a), lay_a) + self._layer_digest(self._materialize(did_b), lay_b)
 
     @staticmethod
     def _layer_digest(path: str, layer: str) -> str:
@@ -828,7 +843,9 @@ class CP00Run:
                     raise CP00Error("domain_crs_mismatch", did)
                 invalid = [f.fid for f in feats if f.geom is not None and not f.geom.IsValid()]
                 rep = geo.repair_invalid(feats, self.city["policies"]["repair_max_relative_area_change"]["value"])
-                bucket.extend(f.geom for f in feats if f.geom is not None and not f.geom.IsEmpty() and "repair_rejected" not in f.notes)
+                if any(not r["accepted"] for r in rep):  # sessizce dışarıda bırakma yok: kontrollü durma
+                    raise CP00Error("geometry_repair_rejected", f"{did}: " + ",".join(str(r["fid"]) for r in rep if not r["accepted"]))
+                bucket.extend(f.geom for f in feats if f.geom is not None and not f.geom.IsEmpty())
                 src_meta[did] = {"features": len(feats), "invalid": invalid, "repairs": rep, "reader_warnings": warns,
                                  "xy_resolution_m": self._layer_resolution(path, lay),
                                  "reference_date": (self.desc[did].get("temporal") or {}).get("currency_year")}
@@ -981,6 +998,19 @@ class CP00Run:
                         alignment, all(r["nested"] == r["expected_nested"] and r.get("overlap_conserves_cell_area", True)
                                        for r in alignment.values()) if alignment else None, "grid_registry.json")
         g30 = self.grids[self.city["grids"]["primary"]]
+        # GRD-05: birincil grid gözlenen kaynak kafesinin kendisi olmalı (hücre boyutu, CRS ve ofset), aksi halde "doğal"
+        # değil yeniden örnekleme gerektiren bir griddir
+        lat_epsg = {i.get("epsg") for i in self.landsat_items}
+        lat_crs_ok = len(lat_epsg) == 1 and None not in lat_epsg and crsmod.equivalent(
+            crsmod.parse(f"EPSG:{next(iter(lat_epsg))}"), crsmod.parse(next(c["crs"] for c in self.city["grids"]["proposed"] if c["alias"] == g30.alias)))
+        on_lat = (abs(((g30.origin_x - ax) / cw) - round((g30.origin_x - ax) / cw)) < 1e-9
+                  and abs(((g30.origin_y - ay) / abs(ch)) - round((g30.origin_y - ay) / abs(ch))) < 1e-9)
+        prim = {"primary": g30.alias, "cell": [g30.cell_width, g30.cell_height], "lattice_cell": [cw, ch],
+                "lattice_epsg": sorted(e for e in lat_epsg if e is not None), "crs_matches_lattice": lat_crs_ok,
+                "origin_on_lattice": on_lat}
+        self.checks.add("GRD-05", "Primary working grid equals the observed source lattice (cell size, CRS, offset)",
+                        "cell == lattice cell; CRS equivalent; origin on lattice", prim,
+                        g30.cell_width == cw and g30.cell_height == ch and lat_crs_ok and on_lat, "grid_registry.json")
         extent = extents[next(c["crs"] for c in self.city["grids"]["proposed"] if c["alias"] == g30.alias)]
         cid, w2 = g30.crs_ref, g30.crs_wkt2
         # T00.4 gerçek kayıt üzerinde: aynı ad, kaydırılmış orijin (farklı affine)
@@ -1124,13 +1154,18 @@ class CP00Run:
         water_pins = tuple(self.pins[d] for d in self.city["domain"]["sea"] + self.city["domain"]["inland_water"])
         common = dict(analysis_id=ANALYSIS_ID, checkpoint_id="CP00", city_id=self.city["city_id"], code=self.code, environment=self.env)
         pol = self.city["policies"]
+        crs_sources = sorted({u for r in self.crs_registry["crs"] for u in r["used_by"] if u in self.pins})
+        lattice_ds = self.city["crs"]["landsat_dataset"]
+        grid_sources = sorted({lattice_ds} & set(self.pins)) + [d for d in self.city["sources"]["admin_boundaries"]["datasets"]]
         crs_spec = ResultSpec(subtask_id="crs_registry", metric_id="crs_registry", quantity="coordinate reference definitions",
-                              unit=None, spatial_support="not_applicable", evidence_kind="derived", inputs=(),
+                              unit=None, spatial_support="not_applicable", evidence_kind="derived",
+                              inputs=tuple(self.pins[d] for d in crs_sources),
                               method={"name": "crs_registry", "version": 1, "equivalence": "PROJ CRITERION=EQUIVALENT"},
                               parameters={"crs_wkt_sha256": sorted(r["original_wkt_sha256"] for r in self.crs_registry["crs"])},
                               crs_ref=self.admin_crs_id, **common)
         grid_spec = ResultSpec(subtask_id="grids", metric_id="grid_registry", quantity="grid definitions", unit="m",
                                spatial_support="grid_definition", evidence_kind="derived",
+                               inputs=tuple(self.pins[d] for d in dict.fromkeys(grid_sources)),
                                upstream_result_ids=(crs_spec.result_id(),),
                                method={"name": "lattice_snap", "version": 1},
                                parameters={"grids": [g.spatial_definition() for g in self.grids.values()]},
@@ -1157,10 +1192,14 @@ class CP00Run:
         if self.crs_registry.get("admin_equivalent_to_raster_crs") is False and self.ev["crs_operations"]["to_raster_working_crs"].get("only_ballpark"):
             lim["CP00.crs_registry"].append(f"admin CRS → {self.city['crs']['raster_working_crs']}: only a ballpark operation (unknown accuracy)")
             lim["CP00.grids"].append("grid extents derived through a ballpark datum operation")
-        self.result_records = [result_record(spec, run_id=self.run_id, status="PASS_WITH_LIMITATIONS", limitations=lim[k],
-                                             license_note="source access classes apply; RESTRICTED sources: redistribution not permitted",
-                                             authorization="local component token; outputs local only")
-                               for k, spec in self.specs.items()]
+        self.result_limitations = lim  # kayıtlar kontroller değerlendirildikten SONRA üretilir (stage_acceptance)
+
+    def _result_records(self, implementation_failed: bool) -> list[dict[str, Any]]:
+        status = "FAILED_QA" if implementation_failed else "PASS_WITH_LIMITATIONS"
+        return [result_record(spec, run_id=self.run_id, status=status, limitations=self.result_limitations[k],
+                              license_note="source access classes apply; RESTRICTED sources: redistribution not permitted",
+                              authorization="local component token; outputs local only")
+                for k, spec in self.specs.items()]
 
     # ------------------------------------------------------------------------------------------------------------
     def stage_acceptance(self, started: str) -> dict[str, Any]:
@@ -1172,7 +1211,6 @@ class CP00Run:
         _write_json(ev / "admin_geometry_qa.json", self.ev["admin_geometry_qa"])
         _write_json(ev / "domain_partition.json", self.ev["domain_partition"])
         _write_json(ev / "dependency_graph.json", self.dependency_evidence)
-        _write_json(ev / "results.json", {"schema": "thermalis.analysis.heat.result-records/1", "records": self.result_records})
         _write_json(w / "input_registry.json", self.input_registry)
         _write_json(w / "grid_registry.json", self.grid_registry)
         buf = io.StringIO()
@@ -1213,6 +1251,9 @@ class CP00Run:
         rows = self.checks.rows
         failed = [r for r in rows if r["result"] == "FAIL" and r["kind"] == "implementation"]
         data_findings = [r for r in rows if r["result"] == "FAIL" and r["kind"] == "data_reconciliation"]
+        # Sonuç kayıtlarının bilimsel statüsü kontrol sonuçlarından türetilir (uygulama hatası → FAILED_QA)
+        self.result_records = self._result_records(implementation_failed=bool(failed))
+        _write_json(ev / "results.json", {"schema": "thermalis.analysis.heat.result-records/1", "records": self.result_records})
         acceptance = {
             "schema": "thermalis.analysis.heat.acceptance/1", "checkpoint": "CP00", "city_id": self.city["city_id"],
             "run_id": self.run_id, "started_at": started, "finished_at": _now(),

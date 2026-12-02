@@ -35,6 +35,15 @@ def test_same_parameters_different_text_is_equivalent():
     assert C.equivalent(a, b)
 
 
+def test_crs_id_is_semantic_label_changes_do_not_change_it():
+    a = C.parse(TM30)
+    relabel = C.parse(TM30.replace("ITRF_96_UTM_Zone_35N", "Another_Label").replace("GCS_GRS_1980", "GCS_x"))
+    assert C.equivalent(a, relabel) and C.crs_id(a) == C.crs_id(relabel)
+    e = C.parse("EPSG:32635")  # EPSG: datum ensemble; WKT1 içe aktarımı: tek datum → yine aynı kimlik
+    assert C.crs_id(e) == C.crs_id(C.parse(e.ExportToWkt().replace("WGS 84 / UTM zone 35N", "label")))
+    assert C.crs_id(a) != C.crs_id(C.parse("EPSG:5254"))  # datum farklı (ITRF96 ≠ TUREF)
+
+
 def test_custom_tm30_is_not_epsg_32635_nor_assigned_an_epsg():
     a = C.parse(TM30)
     assert not C.equivalent(a, C.parse("EPSG:32635"))

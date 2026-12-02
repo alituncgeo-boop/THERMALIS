@@ -226,6 +226,80 @@ def test_second_city_end_to_end(world, tmp_path):
     assert all(len(f["sha256"]) == 64 for f in man["files"]) and man["publication_id"] is None
 
 
+def test_result_identities_carry_source_pins(world, tmp_path):
+    r, _ = _run(world, tmp_path)
+    recs = {x["identity"]["subtask_id"]: x for x in json.loads((r.final / "evidence" / "results.json").read_text(encoding="utf-8"))["records"]}
+    crs_inputs = {p["dataset_id"] for p in recs["crs_registry"]["inputs"]}
+    assert {"TV/ADMIN/LVL1", "TV/ADMIN/LVL2", "TV/WATER/SEA", "TV/RASTER/SCENES"} <= crs_inputs
+    assert "TV/RASTER/SCENES" in {p["dataset_id"] for p in recs["grids"]["inputs"]}
+    assert all(x["scientific_status"] == "PASS_WITH_LIMITATIONS" for x in recs.values())
+
+
+def test_component_dataset_version_is_pinned_not_package_version(world, tmp_path):
+    class NewPackage(FakeData):
+        def inventory(self, analysis_id):
+            inv = super().inventory(analysis_id)
+            for c in inv["collections"]:
+                c["current_version"] = "3.0.0"  # yeni paket; bileşenler 2.0.0'da değişmeden kaldı
+            return inv
+    r, s = _run(world, tmp_path, source=NewPackage(world))
+    assert s["implementation_acceptance"] == "TECHNICAL_PASS"
+    assert {p.dataset_version for p in r.pins.values()} == {"2.0.0"}
+
+
+def test_each_read_rematerializes_source(world, tmp_path):
+    class Counting(FakeData):
+        calls: dict = {}
+
+        def materialize(self, did, version):
+            Counting.calls[did] = Counting.calls.get(did, 0) + 1
+            return super().materialize(did, version)
+    _run(world, tmp_path, source=Counting(world))
+    assert Counting.calls["TV/ADMIN/LVL1"] >= 3 and Counting.calls["TV/ADMIN/LVL2"] >= 3  # okuma + iki özet
+
+
+def test_primary_grid_must_equal_source_lattice_and_failure_propagates_to_records(world, tmp_path):
+    city = _city(world, tmp_path)
+    cfg = json.loads(city.read_text(encoding="utf-8"))
+    for g in cfg["grids"]["proposed"]:
+        if g["alias"] == "tv_g20":
+            g["cell"] = 40.0  # kafes 20 m; "doğal" iddiası yanlış olur
+    cfg["grids"]["nesting_checks"] = []
+    city.write_text(json.dumps(cfg), encoding="utf-8")
+    r = CP00Run(city_id="testville", city_config=city, source=FakeData(world), unauthorized_source=FakeData(world, authorized=False),
+                out_root=tmp_path / "out", log=lambda m: None)
+    s = r.execute()
+    acc = json.loads((r.final / "acceptance.json").read_text(encoding="utf-8"))
+    assert {c["test_id"]: c["result"] for c in acc["checks"]}["GRD-05"] == "FAIL"
+    assert s["implementation_acceptance"] == "TECHNICAL_FAIL"
+    recs = json.loads((r.final / "evidence" / "results.json").read_text(encoding="utf-8"))["records"]
+    assert {x["scientific_status"] for x in recs} == {"FAILED_QA"}
+
+
+def test_rejected_repair_stops_before_scientific_use(world, tmp_path, monkeypatch):
+    from thermalis.analysis.heat import geometry as geo
+    real = geo.repair_invalid
+
+    def reject(features, max_rel):
+        out = real(features, max_rel)
+        return out + [{"fid": 1, "analytical_id": "x", "relative_area_change": 0.5, "accepted": False}]
+    monkeypatch.setattr(geo, "repair_invalid", reject)
+    with pytest.raises(CP00Error, match="geometry_repair_rejected"):
+        _run(world, tmp_path)
+    idx = json.loads((tmp_path / "out" / "runs_index.json").read_text(encoding="utf-8"))
+    assert idx["runs"][-1]["error"] == "geometry_repair_rejected" and "relative_area_change" in idx["runs"][-1]["detail"]
+
+
+def test_district_without_identity_rejected_before_outputs(world, tmp_path):
+    ds = ogr.Open(str(world["admin"]), 1)
+    lyr = ds.GetLayerByName("units_lvl1")
+    f = lyr.GetFeature(1); f.SetFieldNull("CODE"); lyr.SetFeature(f)
+    ds = None
+    with pytest.raises(CP00Error, match="district_without_identity"):
+        _run(world, tmp_path)
+    assert not [p for p in (tmp_path / "out").iterdir() if p.is_dir()]
+
+
 def test_repeated_run_is_controlled_and_deterministic(world, tmp_path):
     _, s1 = _run(world, tmp_path)
     r2, s2 = _run(world, tmp_path)
@@ -292,8 +366,13 @@ def test_release_pinning_no_silent_substitution(world):
 
 
 def test_http_client_is_local_only_and_token_never_in_errors():
-    with pytest.raises(DataAccessError, match="non_local_data_api"):
-        HttpDataSource("https://example.org", token="secret")
+    for bad in ("https://example.org", "http://localhost.attacker.example", "http://127.0.0.1.evil.test:8765",
+                "http://user:pw@127.0.0.1:8765", "https://127.0.0.1:8765", "http://127.0.0.1:8765/api?x=1",
+                "http://localhost@evil.test", "http://127.0.0.1:notaport"):
+        with pytest.raises(DataAccessError, match="non_local_data_api"):
+            HttpDataSource(bad, token="secret")
+    for ok in ("http://127.0.0.1:8765", "http://localhost:8765/", "http://[::1]:8765"):
+        HttpDataSource(ok, token="secret").close()
     src = HttpDataSource("http://127.0.0.1:9", token="secret-token-value", timeout=0.5)
     with pytest.raises(DataAccessError) as ei:
         src.inventory("HEAT")

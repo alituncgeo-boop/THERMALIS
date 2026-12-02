@@ -70,10 +70,15 @@ Her analiz çalıştırması ve türetilmiş ürün en az şunları kaydeder (HE
 | çıktı içerik kimliği | `manifest.json`: her dosyanın SHA-256'sı. |
 | yayın kimliği | `publication_id`; kalıcı yayın yapılana kadar `null`. |
 
-Sabitleme: ANALYSIS LAB girdiyi envanterdeki `current_version` ile **açık sürüm isteyerek** çözer; tanımlayıcı başka
-sürüm döndürürse `pinned_version_mismatch` ile durur (sessiz ikame yok); `content_id` yoksa girdi reddedilir.
-Bilimsel statü (`STATUSES`), sahip onayı ve yayın durumu ayrı alanlardır. Tam git commit'i ve kirli çalışma ağacı
-bayrağı iz kaydıdır, hesap kimliğine girmez. Yerel yerleşim: `<veri kökü>/analysis_lab/HEAT/<şehir>/CP00/runs/`.
+Sabitleme: ANALYSIS LAB her bileşeni envanterdeki **kendi `dataset_version`'ı** ile (paket `current_version`'ı ile değil;
+değişmeyen bileşen yeni pakette eski mantıksal sürümünü korur) **açık sürüm isteyerek** çözer; tanımlayıcı başka sürüm
+döndürürse `pinned_version_mismatch` ile durur (sessiz ikame yok); `content_id` yoksa girdi reddedilir. Sonucu üreten
+her kaynak (CRS kaydı ve grid tanımı dahil) sonucun `inputs` alanında sabitlenir. CRS referansı (`crs_ref`) anlamsal
+kanonik biçimin özetidir (yalnız etiketi farklı eşdeğer CRS'ler aynı kimliği alır; datum/parametre farkı farklı kimlik).
+Bilimsel statü (`STATUSES`), sahip onayı ve yayın durumu ayrı alanlardır; statü kontrol sonuçlarından türetilir
+(uygulama kontrolü başarısızsa `FAILED_QA`). Tam git commit'i ve kirli çalışma ağacı bayrağı iz kaydıdır, hesap
+kimliğine girmez. Yerel yerleşim: `<veri kökü>/analysis_lab/HEAT/<şehir>/CP00/runs/`. Veri API'si adresi ayrıştırılarak
+doğrulanır: yalnız `http` ve tam olarak `127.0.0.1` / `localhost` / `::1` (belirteç başka sunucuya gönderilmez).
 
 **Uygulanmadı:** türetilmiş ürünlerin kalıcı R2 yayın protokolü ve yerleşimi (sahip onayı ve ayrı tasarım gerekir).
 Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.

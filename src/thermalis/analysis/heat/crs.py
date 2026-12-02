@@ -77,9 +77,46 @@ def wkt2(s: osr.SpatialReference) -> str:
     return s.ExportToWkt(["FORMAT=WKT2_2019", "MULTILINE=NO"])
 
 
+NON_SEMANTIC_KEYS = ("$schema", "name", "id", "ids", "remarks", "scope", "area", "bbox", "usages")
+
+
+def semantic_form(s: osr.SpatialReference) -> dict[str, Any]:
+    """Anlamsal kanonik biçim: PROJJSON'dan YALNIZ etiket alanları atılır — CRS adı, temel coğrafi CRS adı, dönüşüm
+    (conversion) adı, yetkili kimlikleri, kullanım alanı. Datum ve elipsoit adları KORUNUR (referans çerçevesini belirler:
+    aynı elipsoitli iki farklı gerçekleştirim farklıdır); yalnız yazım biçimleri (büyük/küçük harf, ``_``/boşluk)
+    normalize edilir. Parametre değerleri, birimler ve eksenler korunur.
+
+    Önce WKT1 üzerinden normalize edilir: EPSG veritabanı WGS 84'ü "datum ensemble", WKT1 içe aktarımı tek datum olarak
+    gösterir; PROJ ikisini eşdeğer sayar, kimlik de aynı olmalıdır."""
+    norm = osr.SpatialReference()
+    norm.ImportFromWkt(s.ExportToWkt())
+    pj = json.loads(norm.ExportToPROJJSON())
+
+    def strip(node: Any, label_level: bool) -> Any:
+        if isinstance(node, dict):
+            out = {}
+            for k, v in node.items():
+                if label_level and k in NON_SEMANTIC_KEYS:
+                    continue
+                if k in ("id", "ids", "$schema"):
+                    continue
+                child_label = k in ("base_crs", "conversion", "coordinate_system")
+                out[k] = strip(v, child_label)
+            if node.get("type") in ("GeodeticReferenceFrame", "DynamicGeodeticReferenceFrame") or "semi_major_axis" in node:
+                if isinstance(out.get("name"), str):  # yazım biçimi: "Frame_1996" ≡ "Frame 1996"
+                    out["name"] = " ".join(out["name"].replace("_", " ").lower().split())
+            return out
+        if isinstance(node, list):
+            return [strip(v, False) for v in node]
+        return node
+
+    return strip(pj, True)
+
+
 def crs_id(s: osr.SpatialReference) -> str:
-    """Değişmez CRS referansı: kanonik WKT2:2019 metninin özeti (adı da içerir; eşdeğerlik ``equivalent`` ile)."""
-    return "crs:" + fingerprint(wkt2(s))[:20]
+    """Değişmez CRS referansı: anlamsal kanonik biçimin özeti. Yalnız adı farklı eşdeğer CRS'ler aynı kimliği alır;
+    aynı ad + farklı parametre/datum farklı kimlik alır."""
+    return "crs:" + fingerprint(semantic_form(s))[:20]
 
 
 def equivalent(a: osr.SpatialReference, b: osr.SpatialReference) -> bool:

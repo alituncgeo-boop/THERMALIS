@@ -11,7 +11,8 @@ birbirlerinin konuşma geçmişine değil, **bu belgelere + canlı kataloğa** d
 | [project-context.md](project-context.md) | Ortak bağlam: mimari, modül sınırları, çalışma ortamı, paralel oturum sınırları, belge güncelleme kuralları |
 | [data-architecture.md](data-architecture.md) | THERMALIS DATA'nın uygulanmış durumu: R2, kayıtlar, katalog kurulumu, erişim, yetki, kod haritası, sınırlamalar |
 | [analysis-lab-integration.md](analysis-lab-integration.md) | DATA → ANALYSIS LAB sözleşmesi: keşif, erişim, iz sürülebilirlik, DATA'nın garanti ettiği ve etmediği |
-| [analysis-lab/HEAT.md](analysis-lab/HEAT.md) | HEAT için operatör kararları (yöntem henüz verilmedi) |
+| [analysis-lab/HEAT.md](analysis-lab/HEAT.md) | HEAT için operatör kararları ve checkpoint durumu |
+| [analysis-lab/HEAT-CP00.md](analysis-lab/HEAT-CP00.md) | HEAT CP00 Scientific Foundation: çalıştırma, çıktı sözleşmesi, politikalar, İstanbul sonuçları |
 
 ## Ayrıntılı DATA belgeleri (konu başına tek kaynak)
 

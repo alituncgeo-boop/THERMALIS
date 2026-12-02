@@ -53,16 +53,36 @@ sorumluluğundadır; ANALYSIS LAB yeni bir girdi ihtiyacını DATA'ya bildirir.
 Ayrıntı ve hata kodları: [data-architecture.md](data-architecture.md) §6–7, [raster-collections.md](raster-collections.md),
 [source-bundles.md](source-bundles.md).
 
-## 4. İz sürülebilirlik (ANALYSIS LAB gerekliliği — uygulanmadı)
+## 4. İz sürülebilirlik ve sonuç sözleşmesi (ANALYSIS LAB — yerel kısım uygulandı)
 
-Her analiz çalıştırması ve türetilmiş ürün en az şunları kaydetmelidir (HEAT kararları bunu zorunlu kılar):
+Her analiz çalıştırması ve türetilmiş ürün en az şunları kaydeder (HEAT kararları bunu zorunlu kılar):
 
 - Her girdi için `dataset_id`, paket sürümü, `dataset_version`, `content_id`; raster üyeleri için `item_id`, üye adı ve
   SHA-256 (DATA yanıtlarında hazır).
 - Yöntem sürümü, parametreler, kod commit'i, çalıştırma zamanı ve operatör onayı.
 
-Çalıştırma kaydı şeması, türetilmiş ürün yayın protokolü ve bunların R2 yerleşimi **henüz tasarlanmadı**; ANALYSIS LAB
-tasarladığında bu belgeye eklenir. Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
+**Uygulandı (yerel, HEAT CP00 ile):** `thermalis.analysis.heat.result/1` (`src/thermalis/analysis/heat/contracts.py`).
+
+| Kimlik | Tanım |
+| --- | --- |
+| hesap kimliği (`computation_fingerprint`, `result_id`) | Kanonik JSON (UTF-8, NFC, sıralı anahtar, NaN/±Inf red, `-0.0→0.0`) üzerinden SHA-256: sabitlenmiş girdiler (`InputPin`), üst sonuç kimlikleri, yöntem ve parametreler, grid/CRS/sınır referansları, zaman tanımı, kod parmak izi (`thermalis/analysis/heat` paketindeki `.py/.json` içerikleri) ve ortam parmak izi (Python, GDAL, PROJ, GEOS, numpy, OS ailesi). Zaman damgası, yol, sunum dili ve çalıştırma kimliği GİRMEZ (girmeye çalışırsa reddedilir). |
+| çalıştırma kimliği (`run_id`) | Tek yürütme; zaman damgası içerir. |
+| çıktı içerik kimliği | `manifest.json`: her dosyanın SHA-256'sı. |
+| yayın kimliği | `publication_id`; kalıcı yayın yapılana kadar `null`. |
+
+Sabitleme: ANALYSIS LAB girdiyi envanterdeki `current_version` ile **açık sürüm isteyerek** çözer; tanımlayıcı başka
+sürüm döndürürse `pinned_version_mismatch` ile durur (sessiz ikame yok); `content_id` yoksa girdi reddedilir.
+Bilimsel statü (`STATUSES`), sahip onayı ve yayın durumu ayrı alanlardır. Tam git commit'i ve kirli çalışma ağacı
+bayrağı iz kaydıdır, hesap kimliğine girmez. Yerel yerleşim: `<veri kökü>/analysis_lab/HEAT/<şehir>/CP00/runs/`.
+
+**Uygulanmadı:** türetilmiş ürünlerin kalıcı R2 yayın protokolü ve yerleşimi (sahip onayı ve ayrı tasarım gerekir).
+Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
+
+### DATA'ya iletilen CP00 bulguları (DATA sorumluluğu; ANALYSIS LAB değiştirmez)
+- HD08 `ISTANBUL_TERRAIN_30M` tanımlayıcısında CRS yok; GeoTIFF başlığında ITRF96 TM30 var (adı "UTM35N" olan katman
+  adlandırması CRS'i göstermez).
+- HD01: 30 mahallede 1–100 m² ebeveyn dışı alan DATA QA kaydında yok (ayrıntı: CP00 `evidence/admin_geometry_qa.json`).
+- HD04: yapılandırılmış okuyucu yok → CP04/CP05 ve kaba-sensör dalları engelli.
 
 ## 5. DATA'nın garanti ettiği / etmediği
 

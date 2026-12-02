@@ -43,6 +43,8 @@ build-ui = { cmd = "npm run build", cwd = "frontend", depends-on = ["install-ui"
 start = { cmd = "python -m thermalis start", cwd = "src", depends-on = ["build-ui"] }
 # DATA kataloğu: pixi run data register "<paket klasörü>" · pixi run data list
 data = { cmd = "python -m thermalis data", cwd = "src" }
+# ANALYSIS LAB: pixi run analysis heat cp00 run · pixi run analysis heat cp00 status (çalışan program gerekir)
+analysis = { cmd = "python -m thermalis analysis", cwd = "src" }
 # Nesne deposu: pixi run storage status · storage credentials set --role publisher
 storage = { cmd = "python -m thermalis storage", cwd = "src" }
 # CANLI R2 duman testi (yalnız elle; THERMALIS_R2_LIVE_TEST=1 gerekir; sentetik veri). Bkz. docs/cloud-storage.md

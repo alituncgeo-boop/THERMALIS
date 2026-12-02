@@ -11,7 +11,7 @@
 | Bileşen | Görev | Repodaki durum |
 | --- | --- | --- |
 | **DATA** | Tek mantıksal bilimsel veri kataloğu, değişmez sürümler, veri pasaportları, erişim | **Uygulandı** (`src/thermalis/data`, `cloud`, `objectstore`) |
-| **ANALYSIS LAB** | HEAT, DROUGHT, FLOOD, COAST, FIRE, EXTREMES | Yalnız gezinme yeri; bilimsel kod **yok**. HEAT analiz etiketi tanımlı |
+| **ANALYSIS LAB** | HEAT, DROUGHT, FLOOD, COAST, FIRE, EXTREMES | HEAT CP00 (bilimsel temel) uygulandı — `src/thermalis/analysis/heat`, CLI `thermalis analysis heat cp00`; CP01–CP23 yok; arayüz yok |
 | **RISK ENGINE** | Mahalle/ilçe profilleri, indeksler | Uygulanmadı |
 | **3D CITY ENGINE** | Bağımsız kent geometrisi + risk bağlama | Uygulanmadı |
 | **INTELLIGENCE** | Salt okunur, kanıta dayalı doğal dil sorgusu | Uygulanmadı |

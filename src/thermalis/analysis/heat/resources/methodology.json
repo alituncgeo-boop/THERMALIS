@@ -1,0 +1,182 @@
+{
+  "schema": "thermalis.analysis.heat.methodology-registry/1",
+  "methodology": {
+    "document": "THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY.docx",
+    "dated": "2026-11-30",
+    "status": "Approved working framework (24 checkpoints, output policy); method lock, pilot calibration, validation and publication approval PENDING",
+    "note": "This registry encodes checkpoint structure, result families and declared dependencies only. All CP01-CP23 results are NOT_RUN."
+  },
+  "requirement_kinds": {
+    "mandatory": "blocks development and output if unavailable",
+    "optional": "result can be produced without it (reduced content); never blocks",
+    "conditional": "used only when its condition holds (e.g. active validated model); never blocks",
+    "validation": "does not block method development; blocks an ACCEPTED output (BLOCKED_VALIDATION) until independent evidence exists"
+  },
+  "checkpoints": [
+    {"id": "CP00", "title": "Scientific Foundation", "line": "main"},
+    {"id": "CP01", "title": "Landsat Land Surface Temperature", "line": "main"},
+    {"id": "CP02", "title": "Spectral Environment", "line": "main"},
+    {"id": "CP03", "title": "Thermal Time Series", "line": "main"},
+    {"id": "CP04", "title": "MODIS Day / Night", "line": "main"},
+    {"id": "CP05", "title": "Sentinel-3 Day / Night", "line": "main"},
+    {"id": "CP06", "title": "Meteorological Heat Events", "line": "main"},
+    {"id": "CP07", "title": "Land Cover Dynamics", "line": "main"},
+    {"id": "CP08", "title": "Urban Morphology", "line": "main"},
+    {"id": "CP09", "title": "Surface Urban Heat Island", "line": "main"},
+    {"id": "CP10", "title": "Hotspots & Persistence", "line": "main"},
+    {"id": "CP11", "title": "Human Exposure", "line": "main"},
+    {"id": "CP12", "title": "Asset & Facility Exposure", "line": "main"},
+    {"id": "CP13", "title": "Social Sensitivity", "line": "main"},
+    {"id": "CP14", "title": "Spatial Adaptive Capacity", "line": "main"},
+    {"id": "CP15", "title": "Urban Park Cooling", "line": "main_conditional"},
+    {"id": "CP16", "title": "Heat & Air Quality", "line": "independent_research"},
+    {"id": "CP17", "title": "Risk Synthesis & Robustness", "line": "main"},
+    {"id": "CP18", "title": "Intervention & Monitoring", "line": "main"},
+    {"id": "CP19", "title": "Scientific Delivery", "line": "main"},
+    {"id": "CP20", "title": "Multi-Sensor Harmonization", "line": "research"},
+    {"id": "CP21", "title": "Advanced Thermal Downscaling", "line": "research"},
+    {"id": "CP22", "title": "NSAT & Canopy UHI", "line": "research"},
+    {"id": "CP23", "title": "Human Thermal Stress / UTCI", "line": "research"}
+  ],
+  "sources": {
+    "admin_boundaries": {"role": "administrative districts, neighborhoods and special areas", "methodology_ref": "CP00"},
+    "landsat_l2sp_st": {"role": "Landsat C2 L2SP surface temperature + QA (ST_B10, ST_QA, ST_CDIST, QA_PIXEL, QA_RADSAT, MTL)", "methodology_ref": "CP01"},
+    "landsat_l2sp_sr": {"role": "Landsat C2 L2SP surface reflectance (SR_B3-B6, QA)", "methodology_ref": "CP02"},
+    "modis_lst_8day": {"role": "MOD11A2/MYD11A2 v061 8-day LST day/night", "methodology_ref": "CP04"},
+    "s3_slstr_lst_modern": {"role": "Sentinel-3 SLSTR SL_2_LST 2018-2026", "methodology_ref": "CP05"},
+    "s3_slstr_lst_historical": {"role": "Sentinel-3A 2016-2017 historical selected sub-products", "methodology_ref": "CP05"},
+    "met_reanalysis_hourly": {"role": "hourly model meteorology (Open-Meteo; ERA5 expected, unverified)", "methodology_ref": "CP06"},
+    "dsm": {"role": "Copernicus GLO-30 DSM (not DTM)", "methodology_ref": "CP08"},
+    "green_inventory": {"role": "YAYSIS registered green areas", "methodology_ref": "CP08/CP14"},
+    "tree_inventory": {"role": "YAYSIS tree points (not canopy)", "methodology_ref": "CP08/CP14"},
+    "forest_areas": {"role": "forest boundaries (not full tree cover)", "methodology_ref": "CP08/CP09"},
+    "sea_areas": {"role": "sea area polygons", "methodology_ref": "CP00"},
+    "inland_water_bodies": {"role": "lakes and other inland water polygons", "methodology_ref": "CP00"},
+    "population_demographics_2021": {"role": "IPA 2021 neighborhood population and age panel", "methodology_ref": "CP11/CP13"},
+    "population_boundaries_gdb": {"role": "district/neighborhood population GDB (secondary; year unverified)", "methodology_ref": "CP11"},
+    "social_ses_semantics": {"role": "validated SES/education/tenure indicator semantics and direction", "methodology_ref": "CP13"},
+    "facilities": {"role": "health, education, social, public facility polygons", "methodology_ref": "CP12"},
+    "air_quality": {"role": "OpenAQ station measurements", "methodology_ref": "CP16"},
+    "buildings": {"role": "building footprints with modelled heights", "methodology_ref": "CP08/CP12"},
+    "land_use": {"role": "administrative land-use polygons (planned/actual ambiguous)", "methodology_ref": "CP08"},
+    "s2_l2a_2026": {"role": "Sentinel-2 L2A 2026 with MTD metadata", "methodology_ref": "CP02"},
+    "landcover_glc_fcs30d": {"role": "GLC_FCS30D annual land cover 2013-2022", "methodology_ref": "CP07"},
+    "landcover_esri_io": {"role": "Esri/Impact Observatory 10 m land cover 2017-2025", "methodology_ref": "CP07"},
+    "roads": {"role": "road centreline network (previously reported 363,643 features)", "methodology_ref": "CP08/CP12/CP18"},
+    "hard_surfaces": {"role": "YAYSIS hard surfaces (previously reported 32,699 features)", "methodology_ref": "CP08/CP18"},
+    "watersheds": {"role": "watershed boundaries", "methodology_ref": "conditional future methods"},
+    "independent_met_stations": {"role": "independent 2 m meteorological station observations", "methodology_ref": "CP22/CP23"},
+    "independent_fine_thermal": {"role": "independent fine-resolution thermal reference (field/drone)", "methodology_ref": "CP21"},
+    "tmrt_radiation": {"role": "mean radiant temperature / physical radiation inputs", "methodology_ref": "CP23"},
+    "health_activity_operations": {"role": "health, activity and operational continuity records", "methodology_ref": "PROTECT T2.4/T4.4; CP23 person-hours"},
+    "validated_park_identity": {"role": "validated park class and boundaries (generic green parcels are not parks)", "methodology_ref": "CP15"},
+    "consortium_schema": {"role": "PROTECT consumer schema / NGSI-LD (external)", "methodology_ref": "CP19"}
+  },
+  "nodes": [
+    {"id": "CP00.admin_units", "cp": "CP00", "title": "administrative analytical units and stable identities", "inputs": [["source", "admin_boundaries", "mandatory"]]},
+    {"id": "CP00.domain", "cp": "CP00", "title": "analysis domain and land/sea/inland-water partition (depends on boundary GEOMETRY, not identity attributes)", "inputs": [["source", "admin_boundaries", "mandatory"], ["source", "sea_areas", "mandatory"], ["source", "inland_water_bodies", "mandatory"]]},
+    {"id": "CP00.crs_registry", "cp": "CP00", "title": "CRS registry and coordinate operations (changes only via change kind crs_definition)", "inputs": []},
+    {"id": "CP00.grids", "cp": "CP00", "title": "grid registry (definition frozen after acceptance; changes only via change kind grid_definition)", "inputs": [["node", "CP00.crs_registry", "mandatory"]]},
+
+    {"id": "CP01.scene_lst", "cp": "CP01", "title": "Landsat scene LST", "inputs": [["source", "landsat_l2sp_st", "mandatory"], ["node", "CP00.grids", "mandatory"]]},
+
+    {"id": "CP02.landsat_spectral", "cp": "CP02", "title": "Landsat spectral indices", "inputs": [["source", "landsat_l2sp_sr", "mandatory"], ["node", "CP00.grids", "mandatory"]]},
+    {"id": "CP02.s2_spectral", "cp": "CP02", "title": "Sentinel-2 2026 spectral indices", "inputs": [["source", "s2_l2a_2026", "mandatory"], ["node", "CP00.grids", "mandatory"]]},
+
+    {"id": "CP03.A_monthly", "cp": "CP03", "title": "monthly LST medians", "inputs": [["node", "CP01.scene_lst", "mandatory"]]},
+    {"id": "CP03.B_annual_period", "cp": "CP03", "title": "annual JJA / period composites, anomalies, support", "inputs": [["node", "CP03.A_monthly", "mandatory"]]},
+    {"id": "CP03.C_trend", "cp": "CP03", "title": "seasonal Theil-Sen / MK trend", "inputs": [["node", "CP03.A_monthly", "mandatory"]]},
+    {"id": "CP03.D_representativeness", "cp": "CP03", "title": "meteorological sampling diagnostics", "inputs": [["node", "CP03.A_monthly", "mandatory"], ["node", "CP06.events", "mandatory"]]},
+    {"id": "CP03.unit", "cp": "CP03", "title": "unit zonal thermal summaries", "inputs": [["node", "CP03.B_annual_period", "mandatory"], ["node", "CP00.admin_units", "mandatory"]]},
+
+    {"id": "CP04.modis", "cp": "CP04", "title": "MODIS composites and day/night", "inputs": [["source", "modis_lst_8day", "mandatory"]]},
+    {"id": "CP04.unit", "cp": "CP04", "title": "unit MODIS summaries", "inputs": [["node", "CP04.modis", "mandatory"], ["node", "CP00.admin_units", "mandatory"]]},
+
+    {"id": "CP05.s3_modern", "cp": "CP05", "title": "Sentinel-3 modern series", "inputs": [["source", "s3_slstr_lst_modern", "mandatory"]]},
+    {"id": "CP05.s3_historical", "cp": "CP05", "title": "Sentinel-3 2016-2017 historical sub-product", "inputs": [["source", "s3_slstr_lst_historical", "mandatory"]]},
+    {"id": "CP05.unit", "cp": "CP05", "title": "unit Sentinel-3 summaries", "inputs": [["node", "CP05.s3_modern", "mandatory"], ["node", "CP05.s3_historical", "optional"], ["node", "CP00.admin_units", "mandatory"]]},
+
+    {"id": "CP06.events", "cp": "CP06", "title": "daily meteorology and heat events", "inputs": [["source", "met_reanalysis_hourly", "mandatory"]]},
+
+    {"id": "CP07.A_transitions", "cp": "CP07", "title": "land-cover classes and transitions", "inputs": [["source", "landcover_glc_fcs30d", "mandatory", "landcover_product"], ["source", "landcover_esri_io", "mandatory", "landcover_product"]]},
+    {"id": "CP07.B_thermal_change", "cp": "CP07", "title": "land-cover change thermal relation", "inputs": [["node", "CP07.A_transitions", "mandatory"], ["node", "CP03.B_annual_period", "mandatory"]]},
+
+    {"id": "CP08.A_buildings", "cp": "CP08", "title": "building morphology metrics (300 m grid)", "inputs": [["source", "buildings", "mandatory"], ["node", "CP00.grids", "mandatory"], ["node", "CP00.domain", "mandatory"]]},
+    {"id": "CP08.A_context", "cp": "CP08", "title": "geographic context: DSM, coast distance, land-cover shares", "inputs": [["node", "CP00.grids", "mandatory"], ["node", "CP00.domain", "mandatory"], ["source", "dsm", "optional"], ["source", "land_use", "optional"], ["node", "CP07.A_transitions", "optional"]]},
+    {"id": "CP08.A_green_surface", "cp": "CP08", "title": "green, tree and hard-surface metrics", "inputs": [["node", "CP00.grids", "mandatory"], ["node", "CP00.domain", "mandatory"], ["source", "green_inventory", "optional"], ["source", "tree_inventory", "optional"], ["source", "hard_surfaces", "optional"]]},
+    {"id": "CP08.A_roads", "cp": "CP08", "title": "road length density", "inputs": [["source", "roads", "mandatory"], ["node", "CP00.grids", "mandatory"], ["node", "CP00.domain", "mandatory"]]},
+    {"id": "CP08.B_thermal_relations", "cp": "CP08", "title": "morphology-LST relations", "inputs": [["node", "CP08.A_buildings", "mandatory"], ["node", "CP08.A_context", "mandatory"], ["node", "CP08.A_green_surface", "optional"], ["node", "CP08.A_roads", "optional"], ["node", "CP03.B_annual_period", "mandatory"], ["node", "CP02.landsat_spectral", "optional"]]},
+    {"id": "CP08.unit", "cp": "CP08", "title": "unit morphology summaries", "inputs": [["node", "CP08.A_buildings", "mandatory"], ["node", "CP08.A_context", "optional"], ["node", "CP08.A_green_surface", "optional"], ["node", "CP08.A_roads", "optional"], ["node", "CP00.admin_units", "mandatory"]]},
+
+    {"id": "CP09.A_masks", "cp": "CP09", "title": "urban/reference masks", "inputs": [["node", "CP07.A_transitions", "mandatory"], ["node", "CP08.A_context", "mandatory"], ["node", "CP00.domain", "mandatory"]]},
+    {"id": "CP09.B_suhi", "cp": "CP09", "title": "Landsat SUHII series", "inputs": [["node", "CP09.A_masks", "mandatory"], ["node", "CP03.B_annual_period", "mandatory"]]},
+    {"id": "CP09.B_coarse", "cp": "CP09", "title": "coarse-sensor (MODIS/S3) SUHII, own grids", "inputs": [["node", "CP09.A_masks", "mandatory"], ["node", "CP04.modis", "mandatory", "coarse_sensor"], ["node", "CP05.s3_modern", "mandatory", "coarse_sensor"]]},
+    {"id": "CP09.unit", "cp": "CP09", "title": "unit SUHI summaries", "inputs": [["node", "CP09.B_suhi", "mandatory"], ["node", "CP09.B_coarse", "optional"], ["node", "CP00.admin_units", "mandatory"]]},
+
+    {"id": "CP10.ABC_hotspots", "cp": "CP10", "title": "Landsat hot masks, Gi*, LISA", "inputs": [["node", "CP03.B_annual_period", "mandatory"], ["node", "CP00.domain", "mandatory"], ["node", "CP00.grids", "mandatory"]]},
+    {"id": "CP10.D_persistence", "cp": "CP10", "title": "persistence and chronic zones", "inputs": [["node", "CP10.ABC_hotspots", "mandatory"]]},
+    {"id": "CP10.coarse", "cp": "CP10", "title": "coarse-sensor hotspot context on own grids", "inputs": [["node", "CP04.modis", "mandatory", "coarse_sensor"], ["node", "CP05.s3_modern", "mandatory", "coarse_sensor"], ["node", "CP00.domain", "mandatory"]]},
+    {"id": "CP10.unit", "cp": "CP10", "title": "unit hotspot summaries", "inputs": [["node", "CP10.D_persistence", "mandatory"], ["node", "CP10.coarse", "optional"], ["node", "CP00.admin_units", "mandatory"]]},
+
+    {"id": "CP11.A_population", "cp": "CP11", "title": "population distribution", "inputs": [["source", "population_demographics_2021", "mandatory"], ["node", "CP00.admin_units", "mandatory"], ["node", "CP07.A_transitions", "mandatory", "settlement_weight"], ["source", "buildings", "conditional", "settlement_weight"]]},
+    {"id": "CP11.B_exposure", "cp": "CP11", "title": "thermal exposure of population", "inputs": [["node", "CP11.A_population", "mandatory"], ["node", "CP03.B_annual_period", "mandatory"], ["node", "CP10.D_persistence", "optional"]]},
+
+    {"id": "CP12.A_buildings", "cp": "CP12", "title": "building thermal context", "inputs": [["source", "buildings", "mandatory"], ["node", "CP03.B_annual_period", "mandatory"], ["node", "CP10.D_persistence", "optional"]]},
+    {"id": "CP12.B_roads", "cp": "CP12", "title": "road thermal context", "inputs": [["source", "roads", "mandatory"], ["node", "CP03.B_annual_period", "mandatory"], ["node", "CP10.D_persistence", "optional"]]},
+    {"id": "CP12.C_facilities", "cp": "CP12", "title": "facility thermal context", "inputs": [["source", "facilities", "mandatory"], ["node", "CP03.B_annual_period", "mandatory"], ["node", "CP10.D_persistence", "optional"]]},
+    {"id": "CP12.unit", "cp": "CP12", "title": "unit asset exposure", "inputs": [["node", "CP00.admin_units", "mandatory"], ["node", "CP12.A_buildings", "optional"], ["node", "CP12.B_roads", "optional"], ["node", "CP12.C_facilities", "optional"]]},
+
+    {"id": "CP13.demo", "cp": "CP13", "title": "demographic sensitivity (S_demo, S65)", "inputs": [["source", "population_demographics_2021", "mandatory"], ["node", "CP11.A_population", "mandatory"]]},
+    {"id": "CP13.social", "cp": "CP13", "title": "socio-economic sensitivity (S_social)", "inputs": [["source", "population_demographics_2021", "mandatory"], ["node", "CP11.A_population", "mandatory"], ["source", "social_ses_semantics", "validation"]]},
+
+    {"id": "CP14.A_green", "cp": "CP14", "title": "green inventory metrics", "inputs": [["source", "green_inventory", "mandatory"], ["node", "CP00.domain", "mandatory"], ["source", "tree_inventory", "optional"]]},
+    {"id": "CP14.B_local_fraction", "cp": "CP14", "title": "local green fraction G_i(r) on the population grid geometry", "inputs": [["node", "CP14.A_green", "mandatory"], ["node", "CP00.grids", "mandatory"], ["node", "CP00.domain", "mandatory"]]},
+    {"id": "CP14.C_adaptive_capacity", "cp": "CP14", "title": "population-weighted green / ACD", "inputs": [["node", "CP14.B_local_fraction", "mandatory"], ["node", "CP11.A_population", "mandatory"]]},
+
+    {"id": "CP15.A_park_cooling", "cp": "CP15", "title": "park cooling intensity and distance", "inputs": [["source", "green_inventory", "mandatory"], ["source", "validated_park_identity", "validation"], ["node", "CP01.scene_lst", "mandatory"], ["node", "CP08.A_context", "mandatory"], ["node", "CP08.A_buildings", "optional"]]},
+    {"id": "CP15.B_reach_population", "cp": "CP15", "title": "park reach population", "inputs": [["node", "CP15.A_park_cooling", "mandatory"], ["node", "CP11.A_population", "mandatory"]]},
+
+    {"id": "CP16.A_air_daily", "cp": "CP16", "title": "daily air quality", "inputs": [["source", "air_quality", "mandatory"]]},
+    {"id": "CP16.B_joint_events", "cp": "CP16", "title": "heat-air joint events", "inputs": [["node", "CP16.A_air_daily", "mandatory"], ["node", "CP06.events", "mandatory"]]},
+
+    {"id": "CP17.A_components", "cp": "CP17", "title": "H/E/S/ACD components", "inputs": [["node", "CP03.B_annual_period", "mandatory"], ["node", "CP10.D_persistence", "mandatory"], ["node", "CP11.A_population", "mandatory"], ["node", "CP14.C_adaptive_capacity", "mandatory"], ["node", "CP13.demo", "optional"], ["node", "CP13.social", "optional"], ["node", "CP00.admin_units", "mandatory"]]},
+    {"id": "CP17.B_score", "cp": "CP17", "title": "SHPI scores, ranks, classes", "inputs": [["node", "CP17.A_components", "mandatory"]]},
+    {"id": "CP17.C_robustness", "cp": "CP17", "title": "robustness", "inputs": [["node", "CP17.B_score", "mandatory"]]},
+    {"id": "CP17.D_equity", "cp": "CP17", "title": "equity", "inputs": [["node", "CP17.A_components", "mandatory"], ["node", "CP11.A_population", "mandatory"]]},
+
+    {"id": "CP18.A_rank", "cp": "CP18", "title": "rank lists", "inputs": [["node", "CP17.B_score", "mandatory"], ["node", "CP17.C_robustness", "optional"], ["node", "CP11.B_exposure", "optional"], ["node", "CP12.C_facilities", "optional"]]},
+    {"id": "CP18.B_zones", "cp": "CP18", "title": "thermal intervention zones", "inputs": [["node", "CP03.B_annual_period", "mandatory"], ["node", "CP10.D_persistence", "mandatory"], ["node", "CP12.C_facilities", "optional"]]},
+    {"id": "CP18.C_candidates", "cp": "CP18", "title": "intervention candidates", "inputs": [["node", "CP18.B_zones", "mandatory"], ["source", "buildings", "optional"], ["source", "roads", "optional"], ["source", "hard_surfaces", "optional"], ["source", "green_inventory", "optional"], ["node", "CP15.A_park_cooling", "optional"], ["node", "CP16.B_joint_events", "optional"], ["node", "CP08.A_buildings", "optional"]]},
+    {"id": "CP18.D_scenarios", "cp": "CP18", "title": "what-if scenarios", "inputs": [["node", "CP17.B_score", "mandatory"], ["node", "CP14.C_adaptive_capacity", "mandatory"]]},
+    {"id": "CP18.E_kpi", "cp": "CP18", "title": "monitoring KPI panel", "inputs": [["node", "CP03.B_annual_period", "mandatory"], ["node", "CP18.B_zones", "optional"]]},
+
+    {"id": "CP19.A_registry", "cp": "CP19", "title": "result registry and unit metrics", "inputs": [["node", "CP00.admin_units", "mandatory"], ["node", "CP03.unit", "optional"], ["node", "CP10.unit", "optional"], ["node", "CP11.B_exposure", "optional"], ["node", "CP12.unit", "optional"], ["node", "CP13.demo", "optional"], ["node", "CP14.C_adaptive_capacity", "optional"], ["node", "CP15.B_reach_population", "optional"], ["node", "CP16.B_joint_events", "optional"], ["node", "CP17.B_score", "optional"], ["node", "CP18.A_rank", "optional"], ["node", "CP20.B_model", "optional"], ["node", "CP21.downscaling", "optional"], ["node", "CP22.nsat", "optional"], ["node", "CP23.utci", "optional"]]},
+    {"id": "CP19.B_profiles", "cp": "CP19", "title": "profiles and atlas", "inputs": [["node", "CP19.A_registry", "mandatory"]]},
+    {"id": "CP19.C_export", "cp": "CP19", "title": "PROTECT / external export", "inputs": [["node", "CP19.A_registry", "mandatory"], ["source", "consortium_schema", "validation"]]},
+
+    {"id": "CP20.A_matches", "cp": "CP20", "title": "true-simultaneity sensor matches", "inputs": [["node", "CP01.scene_lst", "mandatory"], ["node", "CP04.modis", "mandatory", "coarse_sensor"], ["node", "CP05.s3_modern", "mandatory", "coarse_sensor"]]},
+    {"id": "CP20.B_model", "cp": "CP20", "title": "harmonization model (only if it improves held-out performance)", "inputs": [["node", "CP20.A_matches", "mandatory"]]},
+
+    {"id": "CP21.downscaling", "cp": "CP21", "title": "thermal downscaling", "inputs": [["node", "CP01.scene_lst", "mandatory"], ["node", "CP02.landsat_spectral", "mandatory"], ["node", "CP08.A_buildings", "mandatory"], ["node", "CP08.A_context", "mandatory"], ["node", "CP20.A_matches", "mandatory"], ["node", "CP04.modis", "mandatory", "coarse_sensor"], ["node", "CP05.s3_modern", "mandatory", "coarse_sensor"], ["node", "CP07.A_transitions", "optional"], ["node", "CP20.B_model", "conditional"], ["source", "independent_fine_thermal", "validation"]]},
+
+    {"id": "CP22.nsat", "cp": "CP22", "title": "2 m air temperature and CUHII", "inputs": [["source", "independent_met_stations", "mandatory"], ["node", "CP06.events", "mandatory"], ["node", "CP08.A_buildings", "mandatory"], ["node", "CP08.A_context", "mandatory"], ["node", "CP01.scene_lst", "mandatory", "thermal_feature"], ["node", "CP04.modis", "mandatory", "thermal_feature"], ["node", "CP05.s3_modern", "mandatory", "thermal_feature"], ["node", "CP21.downscaling", "mandatory", "thermal_feature"], ["node", "CP02.landsat_spectral", "optional"], ["node", "CP07.A_transitions", "optional"]]},
+
+    {"id": "CP23.utci", "cp": "CP23", "title": "UTCI human thermal stress", "inputs": [["source", "tmrt_radiation", "mandatory"], ["node", "CP06.events", "mandatory"], ["node", "CP08.A_buildings", "mandatory"], ["node", "CP08.A_context", "mandatory"], ["node", "CP22.nsat", "mandatory", "air_temperature"], ["source", "independent_met_stations", "mandatory", "air_temperature"], ["node", "CP11.A_population", "optional"], ["source", "health_activity_operations", "optional"]]}
+  ],
+  "change_kinds": {
+    "landsat_st_new_scene": {"seeds": ["source:landsat_l2sp_st"], "annex_b_row": "Yeni Landsat LST"},
+    "landsat_sr_or_s2": {"seeds": ["source:landsat_l2sp_sr", "source:s2_l2a_2026"], "annex_b_row": "Yeni SR/S2"},
+    "modis_or_s3": {"seeds": ["source:modis_lst_8day", "source:s3_slstr_lst_modern", "source:s3_slstr_lst_historical"], "annex_b_row": "MODIS/S3"},
+    "meteorology": {"seeds": ["source:met_reanalysis_hourly"], "annex_b_row": "Meteoroloji"},
+    "land_cover": {"seeds": ["source:landcover_glc_fcs30d", "source:landcover_esri_io"], "annex_b_row": "Arazi örtüsü"},
+    "buildings_roads_facilities": {"seeds": ["source:buildings", "source:roads", "source:facilities"], "annex_b_row": "Bina/yol/tesis"},
+    "population": {"seeds": ["source:population_demographics_2021"], "annex_b_row": "Nüfus"},
+    "social": {"seeds": ["source:social_ses_semantics"], "annex_b_row": "Sosyal"},
+    "green_park": {"seeds": ["source:green_inventory", "source:validated_park_identity"], "annex_b_row": "Yeşil/park"},
+    "air_quality": {"seeds": ["source:air_quality"], "annex_b_row": "Hava kalitesi"},
+    "admin_boundary_attributes": {"seeds": ["node:CP00.admin_units"], "annex_b_row": "İdari sınır (geometri değişmeden)"},
+    "admin_boundary_geometry": {"seeds": ["node:CP00.admin_units", "node:CP00.domain"], "annex_b_row": "İdari sınır (geometri değişimi kara maskesini de etkiler)"},
+    "grid_definition": {"seeds": ["node:CP00.grids"], "annex_b_row": "Grid tanımı (CP00 ayrı sonuç kimliği)"},
+    "crs_definition": {"seeds": ["node:CP00.crs_registry"], "annex_b_row": "CRS tanımı / dönüşüm kararı (CP00)"}
+  }
+}

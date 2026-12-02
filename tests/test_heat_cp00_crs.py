@@ -42,6 +42,10 @@ def test_crs_id_is_semantic_label_changes_do_not_change_it():
     e = C.parse("EPSG:32635")  # EPSG: datum ensemble; WKT1 içe aktarımı: tek datum → yine aynı kimlik
     assert C.crs_id(e) == C.crs_id(C.parse(e.ExportToWkt().replace("WGS 84 / UTM zone 35N", "label")))
     assert C.crs_id(a) != C.crs_id(C.parse("EPSG:5254"))  # datum farklı (ITRF96 ≠ TUREF)
+    # GDAL GeoTIFF başlığı yazımı (birim kısaltmaları, π/180) ESRI WKT ile aynı kimliği vermeli
+    gtiff_style = C.parse(a.ExportToWkt(["FORMAT=WKT2_2019"]))
+    assert C.equivalent(a, gtiff_style) and C.crs_id(a) == C.crs_id(gtiff_style)
+    assert C.crs_id(a) != C.crs_id(C.parse(TM30.replace('"Scale_Factor",1.0', '"Scale_Factor",0.9996')))
 
 
 def test_custom_tm30_is_not_epsg_32635_nor_assigned_an_epsg():

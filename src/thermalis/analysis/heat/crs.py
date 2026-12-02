@@ -92,6 +92,19 @@ def semantic_form(s: osr.SpatialReference) -> dict[str, Any]:
     norm.ImportFromWkt(s.ExportToWkt())
     pj = json.loads(norm.ExportToPROJJSON())
 
+    def unit(u: Any) -> Any:
+        """Birim yazımı normalize edilir: PROJJSON kısaltması ("degree"/"metre"/"unity") ≡ nesne; ad atılır, çarpan 12
+        anlamlı basamağa yuvarlanır (ESRI 0.0174532925199433 ≡ π/180)."""
+        short = {"degree": ("angle", math.pi / 180), "metre": ("length", 1.0), "unity": ("scale", 1.0)}
+        if isinstance(u, str) and u in short:
+            kind, f = short[u]
+        elif isinstance(u, dict) and "conversion_factor" in u:
+            kind = {"AngularUnit": "angle", "LinearUnit": "length", "ScaleUnit": "scale"}.get(u.get("type"), u.get("type"))
+            f = float(u["conversion_factor"])
+        else:
+            return u
+        return {"kind": kind, "factor": float(f"{f:.12g}")}
+
     def strip(node: Any, label_level: bool) -> Any:
         if isinstance(node, dict):
             out = {}
@@ -99,6 +112,9 @@ def semantic_form(s: osr.SpatialReference) -> dict[str, Any]:
                 if label_level and k in NON_SEMANTIC_KEYS:
                     continue
                 if k in ("id", "ids", "$schema"):
+                    continue
+                if k == "unit":
+                    out[k] = unit(v)
                     continue
                 child_label = k in ("base_crs", "conversion", "coordinate_system")
                 out[k] = strip(v, child_label)

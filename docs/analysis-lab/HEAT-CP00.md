@@ -51,7 +51,7 @@ pixi run analysis heat cp00 status              # son yürütme ve kabul özeti
   kaynağın kafesinde; tek depolama CRS'i yok.
 
 ### Geometri (CP00-C/D)
-- Kaynak geometri değişmez (özellik düzeyi özetle sınanır). Onarım yalnız çalışma kopyasında `MakeValid`; göreli alan
+- Kaynak geometri değişmez (özellik düzeyi özetle sınanır); kaynak her okumadan hemen önce yeniden malzemeleştirilir. Kimliksiz ilçe ve reddedilen onarım yürütmeyi kontrollü durdurur (hesaba girmez). Onarım yalnız çalışma kopyasında `MakeValid`; göreli alan
   değişimi eşiği aşan veya alanı tanımsız onarım REDDEDİLİR. Kayıt silinmez; tampon/snap yok.
 - FileGDB gerçek yayları (CurvePolygon/MultiSurface) GEOS öncesi AÇIKÇA doğrusallaştırılır (adım PROPOSED 0,25°);
   hata `|A(s)−A(s/2)|` ile tahmin edilip alan bütçesine eklenir; kaynak `Shape_Area` ile bağımsız karşılaştırılır.
@@ -71,7 +71,7 @@ pixi run analysis heat cp00 status              # son yürütme ve kabul özeti
   gidermez. Şehir ölçekli kesir rasterları tüketen checkpoint'lerde üretilir.
 
 ### Grid (CP00-D)
-- Kimlik = `crs_ref + geotransform + boyutlar + piksel yorumu` özeti; aynı ad farklı affine → ret (T00.4).
+- Kimlik = `crs_ref + geotransform + boyutlar + piksel yorumu` özeti (`crs_ref` anlamsal: yalnız etiketi farklı eşdeğer CRS aynı kimlik); aynı ad farklı affine → ret (T00.4). Birincil grid gözlenen kaynak kafesinin kendisi olmalıdır (GRD-05).
 - Kapsam, alan sınırının kafese DIŞA yaslanmasıyla (tampon yok); boş raster üretilmez.
 - Dağıtım aralığı ≠ fiziksel destek (Landsat 30 m / TIRS ~100 m); yeniden örneklenmiş hücre bağımsız gözlem değildir;
   etkin örnek sayısı tüketen checkpoint'te tanımlanır. 120 m ve 300 m iç içe değildir; gerçek örtüşme alanı kullanılır.
@@ -118,8 +118,8 @@ Yetkili değerler son yürütmenin `acceptance.json` ve `evidence/` dosyalarınd
 - **Alan:** idari alan 5 345,34 km²; eşlenmiş deniz alanın içinde 1,82 km² (denizin %0,013'ü), iç su 1,60 km²,
   çözümsüz 403 m², `land_provisional` 5 341,93 km²; korunum farkı −0,13 m² (tolerans 219,7 m²). Eşlenmiş iç suyun
   %98,6'sı (büyük göller/barajlar) idari poligonların DIŞINDADIR → alan tanımı sahip kararıdır.
-- **Grid:** Landsat kafesi tektir (ofset 15 m). Önerilen: 30 m `grid:151cd0d4aaa67a346cb5` (5565×2877),
-  300 m `grid:8692d8dc8eebc9d819db` (557×289), koşullu 120 m `grid:1b6d6f3defe71c89dfe8` (1392×720); hepsi EPSG:32635.
+- **Grid:** Landsat kafesi tektir (ofset 15 m). Önerilen: 30 m `grid:e2d77d43bda2c90ebc98` (5565×2877),
+  300 m `grid:9a627a9c26e48f992956` (557×289), koşullu 120 m `grid:8814f77d2318522c989d` (1392×720); hepsi EPSG:32635.
 - **Hazırlık:** geliştirmeye açık: CP01, CP02-Landsat, CP03, CP06, CP08 (yol hariç), CP10 (Landsat), CP11, CP12 (yol
   hariç), CP13-demo, CP14, CP16, CP17, CP18, CP19-A/B. Engelli: CP04/CP05 ve kaba-sensör dalları (HD04 okuyucusu yok),
   CP07 ve **CP09** (tarihsel arazi örtüsü yok), CP02-S2, CP08/12 yol, CP20–CP23. Doğrulama engeli: CP13-sosyal, CP15,

@@ -35,17 +35,70 @@ def test_same_parameters_different_text_is_equivalent():
     assert C.equivalent(a, b)
 
 
-def test_crs_id_is_semantic_label_changes_do_not_change_it():
+GEOG_GRS80 = 'GEOGCS["x",DATUM["d",SPHEROID["GRS 1980",6378137,298.257222101]{tow}],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]]'
+
+
+def _ev(a, b):
+    return C.equivalence_evidence(C.parse(a) if isinstance(a, str) else a, C.parse(b) if isinstance(b, str) else b)
+
+
+def test_semantic_identity_positive_cases():
     a = C.parse(TM30)
-    relabel = C.parse(TM30.replace("ITRF_96_UTM_Zone_35N", "Another_Label").replace("GCS_GRS_1980", "GCS_x"))
-    assert C.equivalent(a, relabel) and C.crs_id(a) == C.crs_id(relabel)
-    e = C.parse("EPSG:32635")  # EPSG: datum ensemble; WKT1 içe aktarımı: tek datum → yine aynı kimlik
-    assert C.crs_id(e) == C.crs_id(C.parse(e.ExportToWkt().replace("WGS 84 / UTM zone 35N", "label")))
-    assert C.crs_id(a) != C.crs_id(C.parse("EPSG:5254"))  # datum farklı (ITRF96 ≠ TUREF)
-    # GDAL GeoTIFF başlığı yazımı (birim kısaltmaları, π/180) ESRI WKT ile aynı kimliği vermeli
-    gtiff_style = C.parse(a.ExportToWkt(["FORMAT=WKT2_2019"]))
-    assert C.equivalent(a, gtiff_style) and C.crs_id(a) == C.crs_id(gtiff_style)
-    assert C.crs_id(a) != C.crs_id(C.parse(TM30.replace('"Scale_Factor",1.0', '"Scale_Factor",0.9996')))
+    # görüntü adı değişimi: aynı anlamsal kimlik
+    assert _ev(a, TM30.replace("ITRF_96_UTM_Zone_35N", "Another_Label").replace("GCS_GRS_1980", "GCS_x"))["same_semantic_id"]
+    # aynı tanımın eşdeğer serileştirmeleri (ESRI WKT1 / WKT2:2019 / PROJJSON gidiş-dönüşü)
+    assert _ev(a, a.ExportToWkt(["FORMAT=WKT2_2019"]))["same_semantic_id"]
+    assert _ev(a, a.ExportToWkt(["FORMAT=WKT2_2015"]))["same_semantic_id"]
+    # ham tanım kimliği metne bağlıdır, anlamsal kimlikten ayrıdır
+    assert C.raw_definition_id(TM30) != C.raw_definition_id(a.ExportToWkt(["FORMAT=WKT2_2019"]))
+
+
+@pytest.mark.parametrize("label, other, base", [
+    ("ITRF96 vs TUREF (different reference frame)", "EPSG:5254", TM30),
+    ("different projection parameter", TM30.replace('"Central_Meridian",30.0', '"Central_Meridian",27.0'), TM30),
+    ("different scale factor", TM30.replace('"Scale_Factor",1.0', '"Scale_Factor",0.9996'), TM30),
+    ("unknown/incomplete reference frame", TM30.replace('DATUM["D_ITRF_1996"', 'DATUM["D_Unknown"'), TM30),
+    ("datum ensemble vs specific realization", "EPSG:9755", "EPSG:4326"),
+    ("different reference frames ITRF2014 vs ITRF2020", "EPSG:9000", "EPSG:9989"),
+    ("axis order (authority lat/lon vs lon/lat)", "OGC:CRS84", "EPSG:4326"),
+    ("vertical / compound CRS", "EPSG:32635+3855", "EPSG:32635"),
+    ("bound CRS (TOWGS84)", GEOG_GRS80.format(tow=",TOWGS84[1,2,3,0,0,0,0]"), GEOG_GRS80.format(tow="")),
+])
+def test_semantic_identity_negative_cases(label, other, base):
+    assert not _ev(base, other)["same_semantic_id"], label
+
+
+def test_material_unit_factor_difference_changes_identity():
+    ftus = C.parse("EPSG:2263")
+    ft = C.parse(ftus.ExportToWkt().replace("0.304800609601219", "0.3048"))
+    assert not _ev(ftus, ft)["same_semantic_id"] and not _ev(ftus, ft)["proj_equivalent"]
+
+
+def test_coordinate_epoch_and_dynamic_frame_preserved():
+    e1, e2 = C.parse("EPSG:32635"), C.parse("EPSG:32635")
+    e1.SetCoordinateEpoch(2010.0); e2.SetCoordinateEpoch(2020.0)
+    assert not _ev(e1, e2)["same_semantic_id"]
+    assert C.semantic_form(e1)["coordinate_epoch"] == 2010.0
+    dyn = C.semantic_form(C.parse("EPSG:9000"))["definition"]["datum"]
+    assert dyn["type"] == "DynamicGeodeticReferenceFrame" and dyn["frame_reference_epoch"] == 2010
+    static = C.semantic_form(C.parse("EPSG:4258"))["definition"]
+    assert "frame_reference_epoch" not in str(static)
+
+
+def test_legacy_wkt1_identified_not_collapsed():
+    # WKT1 'WGS_1984' (tek datum) ile EPSG ensemble: PROJ'a göre eşdeğer, anlamsal kimlik AYRI; kimlik tespiti kanıtla kaydedilir
+    epsg = C.parse("EPSG:32635")
+    legacy = C.parse(epsg.ExportToWkt())
+    ev = _ev(epsg, legacy)
+    assert ev["proj_equivalent"] and not ev["same_semantic_id"]
+    ident = C.identify(legacy)["confirmed"]
+    assert ident["code"] == "32635" and ident["confidence"] == 100
+
+
+def test_axis_mapping_recorded_separately():
+    rec = C.record(C.parse("EPSG:4326").ExportToWkt(["FORMAT=WKT2_2019"]))
+    assert rec["data_axis_to_srs_axis_mapping"] and "TRADITIONAL_GIS_ORDER" in rec["axis_mapping_policy_in_use"]
+    assert rec["raw_definition_id"].startswith("crsdef:") and rec["crs_id"].startswith("crs:")
 
 
 def test_custom_tm30_is_not_epsg_32635_nor_assigned_an_epsg():

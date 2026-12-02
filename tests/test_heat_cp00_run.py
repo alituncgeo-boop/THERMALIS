@@ -114,7 +114,7 @@ def _city(world, tmp_path) -> Path:
 class FakeData:
     """``/api/data/v1`` sözleşmesinin yeterli kısmı; yetkisiz mod kısıtlı veriyi reddeder."""
 
-    def __init__(self, world, authorized=True, fail=None):
+    def __init__(self, world, authorized=True, fail=None, extra=False):
         self.w, self.authorized, self.fail = world, authorized, fail or set()
         wkt = LAEA.ExportToWkt()
         self.ds = {
@@ -125,6 +125,9 @@ class FakeData:
             "TV/RASTER/SCENES": ("TV/RASTER", "SCENES", None, "PUBLIC", UTM33.ExportToWkt()),
             "TV/ARCHIVE/FILES": ("TV/ARCHIVE", "FILES", None, "UNKNOWN", None),
         }
+        if extra:  # yeni, ilgisiz isteğe bağlı koleksiyonlar (envanter 10 → 13 geçişinin sentetik karşılığı)
+            self.ds["TV/STATIONS/OBS"] = ("TV/STATIONS", "OBS", None, "PUBLIC", None)
+            self.ds["TV/REANALYSIS/FILES"] = ("TV/REANALYSIS", "FILES", None, "PUBLIC", None)
 
     def _chk(self, op):
         if op in self.fail:
@@ -226,6 +229,59 @@ def test_second_city_end_to_end(world, tmp_path):
     assert all(len(f["sha256"]) == 64 for f in man["files"]) and man["publication_id"] is None
 
 
+def test_new_optional_collections_do_not_invalidate_cp00_results(world, tmp_path):
+    """Envanter 10 → 13 geçişi: ilgisiz yeni koleksiyonlar CP00 geometri/grid/CRS/alan hesap kimliklerini değiştirmez."""
+    _, base = _run(world, tmp_path)
+    city = _city(world, tmp_path)
+    cfg = json.loads(city.read_text(encoding="utf-8"))
+    cfg["sources"]["met_station_observations"] = {"datasets": ["TV/STATIONS/OBS"]}
+    cfg["sources"]["reanalysis_heat_indices"] = {"datasets": ["TV/REANALYSIS/FILES"]}
+    city.write_text(json.dumps(cfg), encoding="utf-8")
+    r = CP00Run(city_id="testville", city_config=city, source=FakeData(world, extra=True),
+                unauthorized_source=FakeData(world, authorized=False), out_root=tmp_path / "out", log=lambda m: None)
+    grown = r.execute()
+    assert grown["computation_fingerprints"] == base["computation_fingerprints"]
+    inp = json.loads((r.final / "input_registry.json").read_text(encoding="utf-8"))
+    assert inp["inventory_reconciliation"]["collections"] == 6 and not inp["inventory_reconciliation"]["unmapped"]
+
+
+def test_unmapped_inventory_component_is_flagged_not_silently_omitted(world, tmp_path):
+    r, s = _run(world, tmp_path, source=FakeData(world, extra=True))
+    acc = json.loads((r.final / "acceptance.json").read_text(encoding="utf-8"))
+    cat03 = next(c for c in acc["checks"] if c["test_id"] == "CAT-03")
+    assert cat03["result"] == "FAIL" and s["implementation_acceptance"] == "TECHNICAL_FAIL"
+    assert {u["dataset_id"] for u in cat03["actual"]["unmapped"]} == {"TV/STATIONS/OBS", "TV/REANALYSIS/FILES"}
+
+
+def test_historical_run_preserved_and_restrictions_propagate(world, tmp_path):
+    from thermalis.analysis.heat.contracts import sha256_file
+    r1, _ = _run(world, tmp_path)
+    before = {p.relative_to(r1.final).as_posix(): sha256_file(p) for p in r1.final.rglob("*") if p.is_file()}
+    _run(world, tmp_path)
+    after = {p.relative_to(r1.final).as_posix(): sha256_file(p) for p in r1.final.rglob("*") if p.is_file()}
+    assert before == after  # önceki yürütme değişmedi
+    man = json.loads((r1.final / "manifest.json").read_text(encoding="utf-8"))
+    assert all(sha256_file(r1.final / f["path"]) == f["sha256"] for f in man["files"])
+    recs = {x["identity"]["subtask_id"]: x for x in json.loads((r1.final / "evidence" / "results.json").read_text(encoding="utf-8"))["records"]}
+    assert recs["admin_units"]["derived_access"]["classification"] == "RESTRICTED"
+    assert recs["admin_units"]["derived_access"]["redistribution"] == "not_permitted"
+    assert recs["domain"]["derived_access"]["classification"] == "RESTRICTED"  # PUBLIC su + RESTRICTED sınır → RESTRICTED
+    assert all(x["approval_status"] == "PENDING_OWNER_REVIEW" and x["publication_status"] == "NOT_PUBLISHED" for x in recs.values())
+    acc = json.loads((r1.final / "acceptance.json").read_text(encoding="utf-8"))
+    assert acc["implementation_acceptance"] == "TECHNICAL_PASS" and acc["scientific_owner_approval"] == "PENDING_OWNER_REVIEW"
+    hand = json.loads((r1.final / "evidence" / "data_handoff.json").read_text(encoding="utf-8"))
+    counts = [g["blocked_count"] for g in hand["source_gaps_prioritized"]]
+    assert counts == sorted(counts, reverse=True)
+
+
+def test_derived_access_most_restrictive():
+    from thermalis.analysis.heat.cp00 import derived_access
+    assert derived_access({"a": "PUBLIC", "b": "PUBLIC"})["redistribution"] == "per_source_license"
+    assert derived_access({"a": "PUBLIC", "b": "UNKNOWN"})["classification"] == "UNKNOWN"
+    assert derived_access({"a": "UNKNOWN", "b": "RESTRICTED"})["classification"] == "RESTRICTED"
+    assert derived_access({})["classification"] == "NO_SOURCE_DATA"
+
+
 def test_result_identities_carry_source_pins(world, tmp_path):
     r, _ = _run(world, tmp_path)
     recs = {x["identity"]["subtask_id"]: x for x in json.loads((r.final / "evidence" / "results.json").read_text(encoding="utf-8"))["records"]}
@@ -280,8 +336,8 @@ def test_rejected_repair_stops_before_scientific_use(world, tmp_path, monkeypatc
     from thermalis.analysis.heat import geometry as geo
     real = geo.repair_invalid
 
-    def reject(features, max_rel):
-        out = real(features, max_rel)
+    def reject(features, max_rel, *args):
+        out = real(features, max_rel, *args)
         return out + [{"fid": 1, "analytical_id": "x", "relative_area_change": 0.5, "accepted": False}]
     monkeypatch.setattr(geo, "repair_invalid", reject)
     with pytest.raises(CP00Error, match="geometry_repair_rejected"):

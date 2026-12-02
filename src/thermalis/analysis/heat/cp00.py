@@ -43,6 +43,20 @@ class CP00Error(RuntimeError):
         self.code, self.detail = code, detail
 
 
+ACCESS_RANK = {"PUBLIC": 0, None: 1, "UNKNOWN": 2, "RESTRICTED": 3}
+
+
+def derived_access(inputs: dict[str, str | None]) -> dict[str, Any]:
+    """Türetilmiş çıktının erişim sınıfı = girdilerin en kısıtlayıcısı (UNKNOWN, PUBLIC gibi ele alınmaz).
+    Girdisi olmayan sonuç (ör. yalnız tanım) PUBLIC değil 'NO_SOURCE_DATA' olarak işaretlenir."""
+    if not inputs:
+        return {"classification": "NO_SOURCE_DATA", "redistribution": "per_owner_decision", "inputs": {}}
+    worst = max(inputs.values(), key=lambda c: ACCESS_RANK.get(c, 1))
+    return {"classification": worst or "UNKNOWN",
+            "redistribution": "per_source_license" if worst == "PUBLIC" else "not_permitted",
+            "inputs": dict(sorted(inputs.items()))}
+
+
 def load_city(city_id: str, path: Path | None = None) -> dict[str, Any]:
     p = path or RESOURCES / "cities" / f"{city_id}.json"
     if not p.is_file():
@@ -251,10 +265,34 @@ class CP00Run:
                             "limitations": cfg.get("limitations", []), "note": cfg.get("note")}
             records.append({"source_id": sid, "role": self.meth["sources"][sid]["role"], "components": comp_rows})
         # semantik doğrulaması eksik kaynaklar: veri var, anlam doğrulanmadı → doğrulama gerekliliği
+        state_of = {"CONFIRMED_PUBLISHED": "available", "PRESENT_UNSUPPORTED_READER": "unreadable",
+                    "PRESENT_INACCESSIBLE": "inaccessible", "PRESENT_SEMANTICS_UNVERIFIED": "semantics_unverified"}
         for sid, c in classes.items():
             if c["classification"] == "PRESENT_SEMANTICS_UNVERIFIED":
                 c["available_for_development"] = False
+            c["state"] = state_of.get(c["classification"], "missing")
+            c["source_published"] = c["classification"] in state_of
+            c["source_readable"] = c["classification"] in ("CONFIRMED_PUBLISHED", "PRESENT_SEMANTICS_UNVERIFIED")
+            c["metadata_verified"] = c["classification"] == "CONFIRMED_PUBLISHED"
         self.source_classes = classes
+        # Envanter uzlaştırması: her envanter bileşeni ya yapılandırılmış, ya gerekçeyle hariç, ya da UNMAPPED (görünür)
+        configured = {d for sid in self.city["sources"] for d in self._dataset_ids_for(sid)}
+        excluded = self.city.get("excluded_components", {})
+        recon = []
+        for did, (col, comp) in sorted(self.inv_by_dataset.items()):
+            status = "configured" if did in configured else ("excluded" if did in excluded else "UNMAPPED")
+            recon.append({"dataset_id": did, "collection_id": col["collection_id"], "published": comp.get("published"),
+                          "dataset_version": comp.get("dataset_version"), "content_id": comp.get("content_id"),
+                          "status": status, "reason": excluded.get(did)})
+        self.inventory_reconciliation = {
+            "collections": len(self.inventory["collections"]), "components": len(recon),
+            "published_components": sum(1 for r in recon if r["published"]),
+            "configured_pinned": sum(1 for r in recon if r["status"] == "configured"),
+            "excluded": [r for r in recon if r["status"] == "excluded"],
+            "unmapped": [r for r in recon if r["status"] == "UNMAPPED"], "rows": recon}
+        self.checks.add("CAT-03", "Every inventory component is configured, excluded with a reason, or flagged (none silently omitted)",
+                        "0 unmapped components", {k: v for k, v in self.inventory_reconciliation.items() if k != "rows"},
+                        not self.inventory_reconciliation["unmapped"], "input_registry.json")
         self.input_registry = {"schema": "thermalis.analysis.heat.input-registry/1", "city_id": self.city["city_id"],
                                "analysis_id": ANALYSIS_ID, "pinning_policy":
                                    "each component pinned to its own advertised dataset_version from the inventory at run time "
@@ -264,7 +302,8 @@ class CP00Run:
                                                          "missing": "absent in authoritative record",
                                                          "inferred": "derived from labels/names, not authoritative",
                                                          "conflicting": "label and authoritative values disagree"},
-                               "sources": records, "source_classification": classes}
+                               "sources": records, "source_classification": classes,
+                               "inventory_reconciliation": self.inventory_reconciliation}
         # yetkisiz erişim reddi (kısıtlı veri)
         restricted = next((d for d in self.desc if ((self.desc[d].get("access") or {}).get("classification") == "RESTRICTED")), None)
         if self.unauth is not None and restricted:
@@ -347,6 +386,7 @@ class CP00Run:
                                            "geotransform": r.get("geotransform"), "width": r.get("width"),
                                            "height": r.get("height"), "crs_wkt_sha256": (r.get("crs") or {}).get("wkt_sha256"),
                                            "epsg": (r.get("crs") or {}).get("epsg"), "rotated": r.get("rotated"),
+                                           "geometric_rmse_m": (full.get("properties") or {}).get("geometric_rmse"),
                                            "st_b10_sha256": st[0].get("sha256") if st else None})
                 cw = full.get("crs_wkt")
                 for w in (cw.values() if isinstance(cw, dict) else [cw] if cw else []):
@@ -505,9 +545,42 @@ class CP00Run:
                             "header CRS present and identified semantically (layer name not used)",
                             {k: v for k, v in rc.items() if k != "geotransform"}, bool(rc.get("header_crs_present")),
                             "evidence/crs_registry.json", "descriptor CRS missing in DATA (reported to DATA)")
+        # Aday işlem çalışmaları (şehir yapılandırmasından) ve epok duyarlılığı — kanıt; varsayım değildir
+        studies = []
+        for st_ in self.city["crs"].get("operation_studies", []):
+            o = crsmod.operations(crsmod.parse(st_["source"]), crsmod.parse(st_["target"]), bbox)
+            studies.append({**st_, "operations": o["operations"], "only_ballpark": o["only_ballpark"], "status": o["status"]})
+        sens = None
+        es = self.city["crs"].get("epoch_sensitivity")
+        if es:
+            sens = {"source": es["source"], "target": es["target"], "lonlat": es["lonlat"],
+                    "rows": crsmod.epoch_sensitivity(es["source"], es["target"], es["lonlat"], es["epochs"]),
+                    "interpretation": "frame-to-frame (Helmert) component only; motion of the physical points between the "
+                                      "undocumented source coordinate epoch and acquisition epochs is NOT modelled"}
+        rmse = sorted(i["geometric_rmse_m"] for i in self.landsat_items if i.get("geometric_rmse_m") is not None)
+        self.cross_crs_unresolved = (not same_r) and bool(ops_r.get("only_ballpark"))
+        lattice_vs_grid = None
+        lat_wkts = [r for r in recs if lds in r["used_by"]]
+        if lat_wkts:
+            lattice_vs_grid = {**crsmod.equivalence_evidence(crsmod.parse(lat_wkts[0]["original_wkt"]), raster_srs),
+                               "lattice_source_identified_as": (lat_wkts[0]["authority"] or {}).get("code")}
         self.ev["crs_operations"] = {"bbox_wgs84": bbox, "to_raster_working_crs": ops_r, "to_EPSG_4326": ops4326,
                                      "strict_transform_error": strict_error, "round_trip": rt, "repeatable": rep,
-                                     "sample_points_source_crs": len(pts)}
+                                     "sample_points_source_crs": len(pts), "candidate_studies": studies,
+                                     "epoch_sensitivity": sens,
+                                     "landsat_geometric_rmse_m": {"n": len(rmse), "min": rmse[0], "median": rmse[len(rmse) // 2],
+                                                                  "max": rmse[-1]} if rmse else None,
+                                     "lattice_source_vs_grid_crs": lattice_vs_grid,
+                                     "transformation_accuracy": "UNKNOWN" if self.cross_crs_unresolved else "SEE_OPERATIONS",
+                                     "required_geodetic_evidence": self.city["crs"].get("required_geodetic_evidence", []),
+                                     "provisional_use_policy": "ballpark operation allowed ONLY for explicitly provisional purposes "
+                                                               "(grid extent snapping, station/point location context); results "
+                                                               "flagged cross_crs remain unaccepted until geodetic evidence or owner acceptance"}
+        self.checks.add("CRS-13", "Defensible non-ballpark admin→raster operation available", "documented operation with known accuracy",
+                        {"cross_crs_unresolved": self.cross_crs_unresolved,
+                         "candidate_chain_requires_epoch": any(o.get("time_dependent") for s in studies for o in s["operations"])},
+                        None if self.cross_crs_unresolved else True, "evidence/crs_operations.json",
+                        "UNRESOLVED: source realization/coordinate epoch undocumented; accuracy unknown" if self.cross_crs_unresolved else None)
         self.raster_srs = raster_srs
 
     def _admin_bbox_wgs84(self) -> list[float]:
@@ -574,7 +647,7 @@ class CP00Run:
                 f.analytical_id = f"{city}:{ncfg['unit_type']}:{ncfg['id_field']}:{v}"
         qa_d = geo.layer_qa(districts, id_field=dcfg["id_field"], stable_id_field=dcfg["stable_id_field"])
         qa_n = geo.layer_qa(neigh, id_field=ncfg["id_field"], stable_id_field=ncfg["stable_id_field"])
-        repairs = geo.repair_invalid(districts + neigh, self.city["policies"]["repair_max_relative_area_change"]["value"])
+        repairs = geo.repair_invalid(districts + neigh, self.city["policies"]["repair_max_relative_area_change"]["value"], self.coordinate_resolution["value"])
         rejected = [r for r in repairs if not r["accepted"]]
         if rejected:  # reddedilen onarımlı geometri bilimsel hesaba GİRMEZ: kontrollü durma (kanıt hata detayında)
             raise CP00Error("geometry_repair_rejected",
@@ -708,6 +781,21 @@ class CP00Run:
               {"curved_features": len(lin), "compared": len(cmp_rows),
                "outside_tolerance": sum(1 for r in cmp_rows if not r["within"]), "worst": worst},
               all(r["within"] for r in cmp_rows) if cmp_rows else None, "evidence/admin_geometry_qa.json")
+        # ADM-04 incelemesi ve tolerans gerekçesi (sonuçlar kısıtlı yerel kanıtta; kaynak kayıtları değiştirilmez)
+        inv04 = self._adm04_investigation(neigh, districts, par, recon, ncfg, d_union)
+        summary["adm04_investigation"] = inv04
+        summary["tolerance_justification"] = self._tolerance_justification(districts + neigh, step)
+        arc = summary["tolerance_justification"]["arc_linearization"]
+        dev = arc["max_chord_deviation_m_by_step_configured"]
+        c.add("ADM-09", "Arc linearization step keeps max chord deviation within source XY tolerance",
+              f"max chord deviation ≤ {self.admin_xy_tolerance} m at configured step",
+              {"step_deg": step, "max_arc_radius_m": arc["max_arc_radius_m"], "max_chord_deviation_m": dev},
+              (dev <= self.admin_xy_tolerance) if (dev is not None and self.admin_xy_tolerance) else None,
+              "evidence/admin_geometry_qa.json")
+        unclassified = [r for r in inv04["findings"] if r["classification"] == "unclassified"]
+        c.add("ADM-08", "Every recomputed outside-parent finding classified with evidence (width, convergence, location)",
+              "0 unclassified", {"findings": len(inv04["findings"]), "by_classification": inv04["by_classification"]},
+              not unclassified, "evidence/admin_geometry_qa.json")
         after = self._admin_digest(dcfg["dataset_id"], lay_d, ncfg["dataset_id"], lay_n)
         c.add("ADM-05", "Original source immutability (feature-level digest before/after processing)", "identical",
               {"before": fingerprint(self.src_hash_before)[:16], "after": fingerprint(after)[:16]},
@@ -818,6 +906,96 @@ class CP00Run:
                             "all_differences_explained": not unexplained,
                             "all_match": bool(not missing_register and not unexplained)}}
 
+    def _adm04_investigation(self, neigh: list, districts: list, par: dict, recon: dict, ncfg: dict,
+                             d_union: ogr.Geometry) -> dict[str, Any]:
+        """Ebeveyn dışı her bulgunun sınıflandırılması. Kurallar sonuç görülmeden tanımlıdır:
+        (1) ortalama genişlik 2A/P < kaynak XY toleransı → below_source_xy_tolerance
+        (2) daha ince yay adımlarında (s/2, s/4) alan değişimi > %5 → linearization_sensitive
+        (3) alanın ≥ %90'ı komşu ilçe içinde → source_boundary_discrepancy_into_neighbor_district
+        (4) alanın ≥ %90'ı şehir birleşimi dışında → source_boundary_beyond_city_boundary
+        (5) aksi halde → source_boundary_discrepancy_mixed
+        Kayıtta bulunan bulgu (register) ayrıca işaretlenir."""
+        xy_tol = self.admin_xy_tolerance or 0.0
+        step = self.city["policies"]["arc_linearization_step_deg"]["value"]
+        parents = {f.attrs[ncfg["parent_target_field"]]: f for f in districts}
+        reg_fids = set(recon["outside_parent"]["register_reproduced_fids"])
+        byfid = {f.fid: f for f in neigh}
+        rows = []
+        for o in par["outside_parent"]:
+            child, parent = byfid[o["fid"]], parents.get(o["parent_key"])
+            g = o["_geom"]
+            area, perim = geo.area(g), g.Boundary().Length()
+            width = 2 * area / perim if perim else 0.0
+            conv = [area]
+            for k in (2, 4):
+                cg = child.curve_geom.GetLinearGeometry(step / k) if child.curve_geom is not None else child.geom
+                pg = (parent.curve_geom.GetLinearGeometry(step / k) if parent is not None and parent.curve_geom is not None
+                      else (parent.geom if parent is not None else None))
+                conv.append(geo.area(cg.Difference(pg)) if pg is not None else area)
+            rel = max(abs(x - area) for x in conv) / area if area else 0.0
+            into = sorted(((geo.area(g.Intersection(d.geom)), d) for d in districts if d is not parent and d.geom.Intersects(g)),
+                          key=lambda t: -t[0])
+            into_area = into[0][0] if into else 0.0
+            beyond = geo.area(g.Difference(d_union))
+            if width < xy_tol:
+                cls = "below_source_xy_tolerance"
+            elif rel > 0.05:
+                cls = "linearization_sensitive"
+            elif area and into_area / area >= 0.9:
+                cls = "source_boundary_discrepancy_into_neighbor_district"
+            elif area and beyond / area >= 0.9:
+                cls = "source_boundary_beyond_city_boundary"
+            elif area:
+                cls = "source_boundary_discrepancy_mixed"
+            else:
+                cls = "unclassified"
+            rows.append({"fid": o["fid"], "analytical_id": o["analytical_id"], "parent_key": o["parent_key"],
+                         "outside_area_m2": area, "mean_width_m": width, "in_dqa_register": o["fid"] in reg_fids,
+                         "convergence_areas_m2_step_s_s2_s4": conv, "max_relative_change": rel,
+                         "curved_participant": child.curve_geom is not None or (parent is not None and parent.curve_geom is not None),
+                         "largest_neighbor_district": into[0][1].analytical_id if into else None, "area_in_neighbor_m2": into_area,
+                         "area_beyond_city_m2": beyond, "classification": cls})
+        by = {}
+        for r in rows:
+            by[r["classification"]] = by.get(r["classification"], 0) + 1
+        not_reg = [r for r in rows if not r["in_dqa_register"]]
+        return {"findings": rows, "by_classification": by,
+                "not_in_register": {"count": len(not_reg), "area_m2_sum": math.fsum(r["outside_area_m2"] for r in not_reg),
+                                    "area_m2_min": min((r["outside_area_m2"] for r in not_reg), default=None),
+                                    "area_m2_max": max((r["outside_area_m2"] for r in not_reg), default=None)},
+                "source_xy_tolerance_m": xy_tol, "arc_step_deg": step,
+                "rules": "see method docstring; thresholds fixed before evaluation (5% convergence, 90% location share)",
+                "reproducibility": "deterministic geometry operations; identical across repeated runs (verified by repeated official runs)"}
+
+    def _tolerance_justification(self, feats: list, step: float) -> dict[str, Any]:
+        """1e-6 onarım toleransı ve yay adımı için sayısal gerekçe (kaynak koordinat nicemlemesi ve yakınsama)."""
+        delta = self.coordinate_resolution["value"]
+        q = sorted(f.geom.Boundary().Length() * delta / geo.area(f.geom) for f in feats if f.geom is not None and geo.area(f.geom) > 0)
+        curved = [f for f in feats if f.curve_geom is not None]
+        radii = [r for f in curved for r in geo.arc_radii(f.curve_geom)]
+        steps = [1.0, 0.5, 0.25, 0.125, 0.0625]
+        conv = []
+        for f in curved:
+            areas = [geo.area(f.curve_geom.GetLinearGeometry(s)) for s in steps]
+            src = (f.linearization or {}).get("source_area_m2")
+            conv.append({"fid": f.fid, "areas_m2": areas, "source_area_m2": src,
+                         "abs_error_vs_source_m2_at_step": [abs(a - src) if src else None for a in areas],
+                         "max_arc_radius_m": max(geo.arc_radii(f.curve_geom), default=None)})
+        agg = {s: math.fsum(abs(c["areas_m2"][i] - c["source_area_m2"]) for c in conv if c["source_area_m2"]) for i, s in enumerate(steps)}
+        return {
+            "repair_tolerance": {"value": self.city["policies"]["repair_max_relative_area_change"]["value"],
+                                 "coordinate_quantization_relative_bound_P_delta_over_A": {
+                                     "min": q[0] if q else None, "median": q[len(q) // 2] if q else None, "max": q[-1] if q else None},
+                                 "repairs_needed": 0 if not any(f.repaired for f in feats) else sum(f.repaired for f in feats),
+                                 "interpretation": "a valid repair should not change area beyond coordinate quantization; the "
+                                                   "threshold is compared with the per-feature quantization bound distribution"},
+            "arc_linearization": {"step_deg": step, "arcs": len(radii),
+                                  "max_arc_radius_m": max(radii) if radii else None,
+                                  "max_chord_deviation_m_by_step_configured": geo.chord_deviation_m(max(radii), step) if radii else None,
+                                  "max_chord_deviation_m_by_step": {s: geo.chord_deviation_m(max(radii), s) if radii else None for s in steps},
+                                  "aggregate_abs_area_error_vs_source_m2_by_step": agg,
+                                  "per_feature": conv}}
+
     def _linear_area_tol(self, kind: str, k: tuple, neigh: list, districts: list) -> float:
         """Ortak çiftte kabul edilen sayısal fark: katılımcı çevreleri × koordinat çözünürlüğü (doğrusal kısım)."""
         pool = {f.fid: f for f in (neigh if kind == "n" else districts)}
@@ -827,7 +1005,7 @@ class CP00Run:
     # D — alan ve kara/su
     def stage_domain(self) -> None:
         dom_cfg = self.city["domain"]
-        sea_geoms, water_geoms, src_meta = [], [], {}
+        sea_geoms, water_geoms, src_meta, water_feats = [], [], {}, []
         lin_err = math.fsum(f.linearization["error_estimate_m2"] for f in self.admin["districts"] if f.linearization)
         for key, ids, bucket in (("sea", dom_cfg["sea"], sea_geoms), ("inland_water", dom_cfg["inland_water"], water_geoms)):
             for did in ids:
@@ -836,13 +1014,16 @@ class CP00Run:
                 path = self._materialize(did)
                 lay = self.desc[did]["layer"]["name"]
                 warns: list[str] = []
-                feats, wkt = geo.read_features(path, lay, [dom_cfg.get("stable_id_field")] if dom_cfg.get("stable_id_field") else None, warnings=warns,
+                flds = [f for f in (dom_cfg.get("stable_id_field"), dom_cfg.get("name_field")) if f]
+                feats, wkt = geo.read_features(path, lay, flds or None, warnings=warns,
                                                arc_step_deg=self.city["policies"]["arc_linearization_step_deg"]["value"])
+                if key == "inland_water":
+                    water_feats.extend(feats)
                 lin_err += math.fsum(f.linearization["error_estimate_m2"] for f in feats if f.linearization)
                 if not crsmod.equivalent(crsmod.parse(wkt), self.admin_srs):
                     raise CP00Error("domain_crs_mismatch", did)
                 invalid = [f.fid for f in feats if f.geom is not None and not f.geom.IsValid()]
-                rep = geo.repair_invalid(feats, self.city["policies"]["repair_max_relative_area_change"]["value"])
+                rep = geo.repair_invalid(feats, self.city["policies"]["repair_max_relative_area_change"]["value"], self.coordinate_resolution["value"])
                 if any(not r["accepted"] for r in rep):  # sessizce dışarıda bırakma yok: kontrollü durma
                     raise CP00Error("geometry_repair_rejected", f"{did}: " + ",".join(str(r["fid"]) for r in rep if not r["accepted"]))
                 bucket.extend(f.geom for f in feats if f.geom is not None and not f.geom.IsEmpty())
@@ -881,6 +1062,21 @@ class CP00Run:
                                "land_provisional is NOT verified land: inland-water inventory completeness is unverified "
                                "(rivers/streams and small water bodies may be absent)",
                                "a complete partition is not proof of thematic accuracy"],
+            "inland_water_relationship": self._water_relationship(domain, water_feats, dom_cfg.get("name_field")),
+            "domain_separation": {
+                "administrative_domain": "official district union (reporting denominator); original geometries unchanged",
+                "physical_surface_classification": "land_provisional | sea_mapped | inland_water_mapped | unresolved | "
+                                                   "outside_domain_unclassified (outside_domain is NOT water, NOT land)",
+                "method_specific_analysis_domain": "defined by each consuming checkpoint (e.g. SUHI reference, park rings); "
+                                                   "not fixed in CP00; no buffer",
+                "sensor_observation_support": "per sensor/scene valid-observation footprint (CP01+); not a CP00 output"},
+            "denominator_contract": {
+                "administrative_area_m2": "area of the administrative unit (district/neighborhood polygon) — reporting",
+                "land_provisional_area_m2": "administrative area minus mapped sea/inland water/unresolved — provisional",
+                "valid_observation_area_m2": "per-result valid-observation overlap (method-specific; never imputed)",
+                "unknown_coverage_area_m2": "area with no valid observation or unresolved class — reported, never counted as 0 or land"},
+            "independent_surface_evidence": "no water-body mask or independent land/water classification is published in DATA "
+                                            "(HD08 WBM not a component) — DATA request recorded",
             "coastal_mixed_cells": "fractional land/sea/inland-water/outside-domain support implemented (geometry.cell_fractions); "
                                    "city-wide fractional rasters are produced by consuming checkpoints, not CP00; "
                                    "land fraction never removes physical thermal mixing",
@@ -895,6 +1091,48 @@ class CP00Run:
                         {"verified_land_area_m2": None, "land_provisional_m2": part["areas_m2"]["land_provisional"]},
                         True, "evidence/domain_partition.json", "no independent positive land/water evidence available through DATA")
         self._write_spatial_reference(part)
+
+    @staticmethod
+    def _water_relationship(domain: ogr.Geometry, feats: list, name_field: str | None) -> dict[str, Any]:
+        """Her iç su poligonunun idari alanla ilişkisi: alan içi, birleşimin DELİKLERİ içinde (idari dışlama), dış sınırın
+        ötesinde. Gerçek idari dışlama ile kapsam/işleme hatasını ayırmak için."""
+        dom = ogr.ForceToMultiPolygon(domain.Clone())
+        hull_parts, holes = [], []
+        for i in range(dom.GetGeometryCount()):
+            p = dom.GetGeometryRef(i)
+            hull_parts.append(geo.polygon([(p.GetGeometryRef(0).GetX(k), p.GetGeometryRef(0).GetY(k))
+                                           for k in range(p.GetGeometryRef(0).GetPointCount())]))
+            for j in range(1, p.GetGeometryCount()):
+                r = p.GetGeometryRef(j)
+                holes.append(geo.polygon([(r.GetX(k), r.GetY(k)) for k in range(r.GetPointCount())]))
+        hull = geo.union_all(hull_parts)
+        hole_u = geo.union_all(holes) if holes else geo.empty()
+        rows = []
+        for f in feats:
+            if f.geom is None or f.geom.IsEmpty():
+                continue
+            a = geo.area(f.geom)
+            inside = geo.area(f.geom.Intersection(domain))
+            in_holes = geo.area(f.geom.Intersection(hole_u)) if not hole_u.IsEmpty() else 0.0
+            beyond = geo.area(f.geom.Difference(hull))
+            rows.append({"fid": f.fid, "name": f.attrs.get(name_field) if name_field else None, "area_m2": a,
+                         "inside_domain_m2": inside, "in_union_holes_m2": in_holes, "beyond_outer_boundary_m2": beyond,
+                         "residual_m2": a - inside - in_holes - beyond})
+        tot = math.fsum(r["area_m2"] for r in rows)
+        for f in feats:
+            f.analytical_id = f"water:{f.fid}"
+        ov = geo.pairwise_overlaps([f for f in feats if f.geom is not None], 1.0)
+        names = {f.fid: (f.attrs.get(name_field) if name_field else None) for f in feats}
+        return {"water_bodies": sorted(rows, key=lambda r: -r["area_m2"]),
+                "overlapping_water_polygons": [{"fid_a": o["fid_a"], "fid_b": o["fid_b"], "name_a": names.get(o["fid_a"]),
+                                                "name_b": names.get(o["fid_b"]), "overlap_m2": o["area_m2"]} for o in ov],
+                "sum_vs_union_note": "per-polygon sum exceeds the union by the overlapping (duplicated) water area",
+                "totals_m2": {"area": tot, "inside_domain": math.fsum(r["inside_domain_m2"] for r in rows),
+                              "in_union_holes": math.fsum(r["in_union_holes_m2"] for r in rows),
+                              "beyond_outer_boundary": math.fsum(r["beyond_outer_boundary_m2"] for r in rows)},
+                "union_holes": len(holes), "union_hole_area_m2": geo.area(hole_u) if holes else 0.0,
+                "rule": "area = inside_domain + in_union_holes + beyond_outer_boundary (+ residual ~0): holes are "
+                        "administrative exclusions; beyond_outer_boundary means the official boundary follows the shore"}
 
     @staticmethod
     def _layer_resolution(path: str, layer: str) -> float | None:
@@ -1041,6 +1279,16 @@ class CP00Run:
             "domain_inside_scene_extent": {"scenes": len(inside), "fully_inside": sum(inside)},
             "grids": reg.records(),
             "alignment": alignment,
+            "lattice_source_vs_grid_crs": self.ev["crs_operations"].get("lattice_source_vs_grid_crs"),
+            "geolocation_context": {"landsat_geometric_rmse_m": self.ev["crs_operations"].get("landsat_geometric_rmse_m"),
+                                    "admin_to_grid_operation_accuracy": self.ev["crs_operations"]["transformation_accuracy"]},
+            "extent_status": "PROVISIONAL (derived via ballpark operation; lattice itself is native)" if self.cross_crs_unresolved
+                             else "derived via documented operation",
+            "cross_crs_affected_result_families": sorted(n for n, d in self.graph.nodes.items() if d.get("cross_crs")),
+            "native_lattice_result_families": sorted(n for n, d in self.graph.nodes.items()
+                                                     if not d.get("cross_crs") and n.split(".")[0] in ("CP01", "CP02", "CP03")),
+            "method_specific_suitability": "300 m and 120 m roles are candidates; suitability is decided by the consuming "
+                                           "checkpoint calibration (not frozen in CP00)",
             "native_references": self.city["grids"]["native_references"],
             "policies": {
                 "resampling_aggregation": {
@@ -1059,7 +1307,7 @@ class CP00Run:
     # E — hazırlık ve bağımlılık
     def stage_readiness(self) -> None:
         avail = {sid: c.get("available_for_development", False) for sid, c in self.source_classes.items()}
-        state = self.graph.evaluate(avail)
+        state = self.graph.evaluate({sid: c["state"] for sid, c in self.source_classes.items()})
         self.node_state = state
         rows = []
         for nid in self.graph.order:
@@ -1088,7 +1336,18 @@ class CP00Run:
                     if ref.startswith("source:") and self.city["sources"].get(ref.split(":", 1)[1]) else "",
                     "limitations": " | ".join(self.source_classes.get(ref.split(":", 1)[1], {}).get("limitations", []))
                     if ref.startswith("source:") else "",
+                    "source_published": self._src_flag(ref, "source_published"),
+                    "source_readable": self._src_flag(ref, "source_readable"),
+                    "metadata_verified": self._src_flag(ref, "metadata_verified"),
+                    "method_development": st["method_development"],
+                    "mandatory_input_readiness": st["mandatory_input_readiness"],
+                    "upstream_result_readiness": st["upstream_result_readiness"],
+                    "independent_validation_readiness": st["independent_validation_readiness"],
+                    "cross_crs_operation": ("UNRESOLVED_BALLPARK_ONLY" if self.cross_crs_unresolved else "DEFENSIBLE")
+                    if st["cross_crs"] else "NOT_REQUIRED",
+                    "blocking_reasons": ";".join(st["blocking_reasons"]),
                     "development_readiness": st["development"],
+                    "scientific_output_acceptance": "PENDING_OWNER_REVIEW" if node["cp"] == "CP00" else st["output_status"],
                     "output_status": "PASS_WITH_LIMITATIONS" if node["cp"] == "CP00" and st["development"] != "BLOCKED" else st["output_status"],
                     "node_blockers": ";".join(st["blockers"]), "missing_optional": ";".join(st["missing_optional_or_alternative"]),
                     "missing_validation": ";".join(st["missing_validation"]),
@@ -1116,10 +1375,17 @@ class CP00Run:
                               for k in self.meth["change_kinds"]},
         }
 
+    def _src_flag(self, ref: str, key: str) -> str:
+        if not ref.startswith("source:"):
+            return ""
+        return str(bool(self.source_classes.get(ref.split(":", 1)[1], {}).get(key, False))).lower()
+
     @staticmethod
     def _requirement_readiness(nid: str, e: Any, state: str) -> str:
         if e is None:
             return "READY_FOR_METHOD_DEVELOPMENT"
+        if e.kind == "conditional" and e.alt_group:
+            return "CONDITION_UNVERIFIED"  # koşullu alternatif: koşul doğrulanmadan grubu karşılamaz
         if state == "CONFIRMED_PUBLISHED":
             return "REQUIRES_QA"  # erişilebilir; yönteme özgü Q1 hâlâ gerekli (veri ≠ uygunluk)
         if state == "PRESENT_UNSUPPORTED_READER":
@@ -1144,6 +1410,7 @@ class CP00Run:
             "BLOCKED_UPSTREAM": "resolve upstream blocker",
             "BLOCKED_MISSING_DATA": "DATA ingestion/publication decision by owner (no automatic ingestion)",
             "MISSING_NON_BLOCKING": "optional/alternative input; result proceeds with documented reduced content",
+            "CONDITION_UNVERIFIED": "alternative usable only after its condition (use/date) is validated",
             "BLOCKED_ACCESS": "authorization/access resolution",
         }.get(readiness, "")
 
@@ -1196,10 +1463,15 @@ class CP00Run:
 
     def _result_records(self, implementation_failed: bool) -> list[dict[str, Any]]:
         status = "FAILED_QA" if implementation_failed else "PASS_WITH_LIMITATIONS"
-        return [result_record(spec, run_id=self.run_id, status=status, limitations=self.result_limitations[k],
-                              license_note="source access classes apply; RESTRICTED sources: redistribution not permitted",
-                              authorization="local component token; outputs local only")
-                for k, spec in self.specs.items()]
+        out = []
+        for k, spec in self.specs.items():
+            rec = result_record(spec, run_id=self.run_id, status=status, limitations=self.result_limitations[k],
+                                license_note="source access classes apply; RESTRICTED sources: redistribution not permitted",
+                                authorization="local component token; outputs local only")
+            rec["derived_access"] = derived_access({p.dataset_id: (self.desc.get(p.dataset_id, {}).get("access") or {}).get("classification")
+                                                    for p in spec.inputs})
+            out.append(rec)
+        return out
 
     # ------------------------------------------------------------------------------------------------------------
     def stage_acceptance(self, started: str) -> dict[str, Any]:
@@ -1251,6 +1523,7 @@ class CP00Run:
         rows = self.checks.rows
         failed = [r for r in rows if r["result"] == "FAIL" and r["kind"] == "implementation"]
         data_findings = [r for r in rows if r["result"] == "FAIL" and r["kind"] == "data_reconciliation"]
+        _write_json(ev / "data_handoff.json", self._data_handoff())
         # Sonuç kayıtlarının bilimsel statüsü kontrol sonuçlarından türetilir (uygulama hatası → FAILED_QA)
         self.result_records = self._result_records(implementation_failed=bool(failed))
         _write_json(ev / "results.json", {"schema": "thermalis.analysis.heat.result-records/1", "records": self.result_records})
@@ -1283,6 +1556,35 @@ class CP00Run:
         _write_json(w / "acceptance.json", acceptance)
         return {"run_id": self.run_id, "computation_fingerprints": fps, "summary": acceptance["summary"],
                 "implementation_acceptance": acceptance["implementation_acceptance"]}
+
+    def _data_handoff(self) -> dict[str, Any]:
+        """DATA iş akışına makine-okur devir (KISITLI yerel kanıt; DATA kayıtları değiştirilmez)."""
+        state = self.node_state
+        gaps = []
+        for sid, c in self.source_classes.items():
+            if c.get("state") == "available":
+                continue
+            aff = self.graph.affected([f"source:{sid}"])
+            blocked = sorted(n for n in aff["definite"] | aff["potential"] if state[n]["development"] == "BLOCKED")
+            gaps.append({"source_id": sid, "state": c.get("state"), "classification": c.get("classification"),
+                         "request": {"missing": "acquire/publish source (owner decision; no automatic ingestion)",
+                                     "unreadable": "structured reader for the published product family (data present)",
+                                     "semantics_unverified": "semantic/field validation evidence",
+                                     "inaccessible": "authorization"}.get(c.get("state"), ""),
+                         "blocked_result_families": blocked, "blocked_count": len(blocked)})
+        gaps.sort(key=lambda g: (-g["blocked_count"], g["source_id"]))
+        crs_missing = [rc for rc in self.crs_registry.get("raster_header_checks", []) if rc.get("descriptor_crs") == "missing"]
+        adm = self.ev["admin_geometry_qa"].get("adm04_investigation", {})
+        return {"schema": "thermalis.analysis.heat.data-handoff/1", "run_id": self.run_id, "access": "RESTRICTED (contains source feature identities)",
+                "source_gaps_prioritized": gaps,
+                "descriptor_findings": [{"dataset_id": rc["dataset_id"], "finding": "descriptor CRS missing; GeoTIFF header CRS present",
+                                         "header_crs": rc.get("header_crs_name")} for rc in crs_missing],
+                "admin_outside_parent_not_in_register": [r for r in adm.get("findings", []) if not r["in_dqa_register"]],
+                "inland_water_overlapping_polygons": (self.ev["domain_partition"].get("inland_water_relationship") or {}).get("overlapping_water_polygons", []),
+                "geodetic_evidence_required": self.city["crs"].get("required_geodetic_evidence", []),
+                "independent_surface_classification": "request a published water-body / land mask (e.g. Copernicus DEM WBM) as a DATA component",
+                "note": "confirmed metadata discrepancies found outside the CP00 run (e.g. temporal continuity) are listed in "
+                        "docs/analysis-lab/HEAT-CP00-DATA-HANDOFF.md"}
 
     def _manifest(self) -> None:
         files = []

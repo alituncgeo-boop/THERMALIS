@@ -75,10 +75,50 @@ def test_methodology_isolation_cases():
     assert not _blocked(s, "CP08.A_buildings") and _blocked(s, "CP08.A_roads")
     s = _state(landcover_glc_fcs30d=True, landcover_esri_io=True)
     assert _blocked(s, "CP07.A_transitions") and _blocked(s, "CP09.A_masks")
-    assert not _blocked(s, "CP11.A_population")   # yerleşim ağırlığı için bina yolu alternatifi
+    # birincil 2021 yerleşim maskesi yok → CP11-A gerçek çıktısı engelli; doğrulanmamış bina alternatifi grubu karşılamaz
+    assert _blocked(s, "CP11.A_population") and s["CP11.A_population"]["method_development"] == "SYNTHETIC_FIXTURES_ONLY"
+    assert s["CP11.A_population"]["upstream_result_readiness"] == "BLOCKED_UPSTREAM"
+    assert _blocked(s, "CP11.B_exposure") and _blocked(s, "CP17.B_score")
     assert not _blocked(s, "CP03.B_annual_period") and not _blocked(s, "CP12.A_buildings")
-    s = _state(independent_met_stations=True)
-    assert _blocked(s, "CP22.nsat") and not _blocked(s, "CP17.B_score") and not _blocked(s, "CP19.A_registry")
+    s = _state(met_station_observations=True)
+    assert _blocked(s, "CP22.nsat") and not _blocked(s, "CP01.scene_lst") and not _blocked(s, "CP19.A_registry")
+
+
+def test_station_data_does_not_remove_independent_validation_blocker():
+    s = _state(independent_met_stations=True)  # istasyon gözlemleri var, bağımsız doğrulama kanıtı yok
+    assert s["CP22.nsat"]["development"] == "CAN_START_METHOD_DEVELOPMENT"
+    assert s["CP22.nsat"]["output_status"] == "BLOCKED_VALIDATION"
+    assert s["CP22.nsat"]["independent_validation_readiness"] == "BLOCKED_VALIDATION"
+
+
+def test_unsupported_reader_is_not_missing_data():
+    st = {k: "available" for k in METH["sources"]}
+    st["modis_lst_8day"] = "unreadable"
+    s = G.evaluate(st)
+    assert s["CP04.modis"]["mandatory_input_readiness"] == "BLOCKED_READER_UNSUPPORTED"
+    assert s["CP04.modis"]["output_status"] == "NOT_RUN" and s["CP04.modis"]["blocking_reasons"] == ["UNSUPPORTED_READER"]
+    assert s["CP04.unit"]["blocking_reasons"] == ["UPSTREAM:UNSUPPORTED_READER"]
+    st["modis_lst_8day"] = "missing"
+    s2 = G.evaluate(st)
+    assert s2["CP04.modis"]["mandatory_input_readiness"] == "BLOCKED_MISSING_DATA" and s2["CP04.modis"]["output_status"] == "BLOCKED_MISSING_DATA"
+
+
+def test_regional_reanalysis_utci_branch_is_separate_from_local_thermal_stress():
+    st = {k: "available" for k in METH["sources"]}
+    st["tmrt_radiation"] = "missing"
+    st["independent_met_stations"] = "missing"
+    s = G.evaluate(st)
+    assert _blocked(s, "CP23.utci")                                  # yerel fiziksel model: yerel radyant ortam yok
+    assert not _blocked(s, "CP23.regional_reanalysis_utci")          # bölgesel ürün ayrı dal
+    assert s["CP23.regional_reanalysis_utci"]["output_status"] == "BLOCKED_VALIDATION"
+    st["reanalysis_heat_indices"] = "unreadable"
+    assert G.evaluate(st)["CP23.regional_reanalysis_utci"]["mandatory_input_readiness"] == "BLOCKED_READER_UNSUPPORTED"
+
+
+def test_cross_crs_flags_only_on_overlay_families():
+    assert G.nodes["CP03.unit"]["cross_crs"] and G.nodes["CP10.ABC_hotspots"]["cross_crs"]
+    assert not G.nodes["CP01.scene_lst"]["cross_crs"] and not G.nodes["CP03.B_annual_period"]["cross_crs"]
+    assert not G.nodes["CP00.admin_units"]["cross_crs"] and not G.nodes["CP00.domain"]["cross_crs"]
 
 
 def test_cp16_cp15_not_shpi_inputs_and_research_optional_for_delivery():

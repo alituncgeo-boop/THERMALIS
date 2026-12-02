@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from osgeo import ogr, osr
 
@@ -187,3 +189,32 @@ def test_write_gpkg_skips_empty_layers_and_refuses_overwrite(tmp_path):
     ds = None
     with pytest.raises(G.GeometryError):
         G.write_gpkg(out, {"a": ([{"id": "x", "geometry": sq(0, 0, 1)}], srs)})
+
+
+def test_arc_radius_and_chord_deviation_known_circle():
+    arc = ogr.CreateGeometryFromWkt("CURVEPOLYGON(CIRCULARSTRING(100 0,0 100,-100 0,0 -100,100 0))")
+    radii = G.arc_radii(arc)
+    assert radii and all(r == pytest.approx(100.0, rel=1e-12) for r in radii)
+    # sagitta R(1-cos(θ/2)); 0.25° → 100·(1−cos(0.125°)) ≈ 2.38e-4 m
+    assert G.chord_deviation_m(100.0, 0.25) == pytest.approx(100 * (1 - math.cos(math.radians(0.125))))
+    assert G.chord_deviation_m(100.0, 0.125) < G.chord_deviation_m(100.0, 0.25)
+
+
+def test_water_relationship_holes_and_beyond_boundary():
+    from thermalis.analysis.heat.cp00 import CP00Run
+    domain = G.polygon([(0, 0), (100, 0), (100, 100), (0, 100)], holes=[[(10, 10), (30, 10), (30, 30), (10, 30)]])
+    lake_hole = F(1, sq(10, 10, 20), ADI="hole_lake")          # idari delik: 400 m²
+    lake_out = F(2, sq(90, 50, 20), ADI="edge_lake")           # 10×20 içeride, 10×20 dış sınırın ötesinde
+    rel = CP00Run._water_relationship(domain, [lake_hole, lake_out], "ADI")
+    rows = {r["name"]: r for r in rel["water_bodies"]}
+    assert rows["hole_lake"]["in_union_holes_m2"] == pytest.approx(400) and rows["hole_lake"]["inside_domain_m2"] == pytest.approx(0)
+    assert rows["edge_lake"]["inside_domain_m2"] == pytest.approx(200) and rows["edge_lake"]["beyond_outer_boundary_m2"] == pytest.approx(200)
+    assert all(abs(r["residual_m2"]) < 1e-6 for r in rel["water_bodies"]) and rel["union_holes"] == 1
+
+
+def test_repair_threshold_is_per_feature_quantization_bound():
+    spike = ogr.CreateGeometryFromWkt("POLYGON((0 0,10 0,10 10,5 10,5 5,5 10,0 10,0 0))")
+    f = F(1, spike, ID=1)
+    log = G.repair_invalid([f], max_rel_area_change=1e-6, coordinate_resolution_m=1e-4)
+    expected = spike.Boundary().Length() * 1e-4 / 100.0  # P·δ/A > 1e-6 için eşik nicemleme sınırıdır
+    assert log[0]["threshold_relative_area_change"] == pytest.approx(max(1e-6, expected)) and log[0]["accepted"]

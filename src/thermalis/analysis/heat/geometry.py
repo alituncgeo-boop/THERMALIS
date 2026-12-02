@@ -38,6 +38,37 @@ class Feature:
     repaired: bool = False
     notes: list[str] = field(default_factory=list)
     linearization: dict[str, Any] | None = None
+    curve_geom: ogr.Geometry | None = None  # özgün eğri geometri (yalnız yakınsama analizi için; kaynak değişmez)
+
+
+def arc_radii(g: ogr.Geometry) -> list[float]:
+    """Eğri geometrideki her yayın (CircularString üçlüsü) çember yarıçapı; kiriş sapması = R(1−cos(θ/2))."""
+    out: list[float] = []
+
+    def walk(x: ogr.Geometry) -> None:
+        if ogr.GT_Flatten(x.GetGeometryType()) == ogr.wkbCircularString:
+            pts = [(x.GetX(i), x.GetY(i)) for i in range(x.GetPointCount())]
+            for i in range(0, len(pts) - 2, 2):
+                (ax, ay), (bx, by), (cx, cy) = pts[i], pts[i + 1], pts[i + 2]
+                # ölçek kararlılığı için ilk noktaya göre yerel koordinat
+                bx, by, cx, cy = bx - ax, by - ay, cx - ax, cy - ay
+                d = 2 * (bx * cy - by * cx)
+                if abs(d) < 1e-12:
+                    continue
+                ux = (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d
+                uy = (bx * (cx * cx + cy * cy) - cx * (bx * bx + by * by)) / d
+                out.append(math.hypot(ux, uy))
+        else:
+            for i in range(x.GetGeometryCount()):
+                walk(x.GetGeometryRef(i))
+
+    walk(g)
+    return out
+
+
+def chord_deviation_m(radius: float, step_deg: float) -> float:
+    """Yay adımı θ ile en büyük kiriş-yay sapması (sagitta)."""
+    return radius * (1 - math.cos(math.radians(step_deg) / 2))
 
 
 def open_layer(path: Path | str, layer: str) -> tuple[ogr.DataSource, ogr.Layer]:
@@ -70,6 +101,7 @@ def read_features(path: Path | str, layer: str, fields: Sequence[str] | None = N
             f.linearization = {"step_deg": arc_step_deg, "ogr_curve_area_m2": g.GetArea(), "linear_area_m2": lin.GetArea(),
                                "error_estimate_m2": abs(lin.GetArea() - half.GetArea()),
                                "source_area_m2": f.attrs.get(source_area_field) if source_area_field else None}
+            f.curve_geom = g
             f.geom = lin
             f.notes.append("curve_linearized")
     return feats, wkt
@@ -182,10 +214,12 @@ def layer_qa(features: Sequence[Feature], *, id_field: str | None, stable_id_fie
 
 # --- onarım (yalnız çalışma kopyası) -------------------------------------------------------------------------------
 
-def repair_invalid(features: Sequence[Feature], max_rel_area_change: float = 1e-6) -> list[dict[str, Any]]:
+def repair_invalid(features: Sequence[Feature], max_rel_area_change: float = 1e-6,
+                   coordinate_resolution_m: float | None = None) -> list[dict[str, Any]]:
     """Geçersiz geometrileri GEOS ``MakeValid`` ile çalışma kopyasında onarır; kaynak nesneye dokunmaz.
 
-    Alan değişimi ``max_rel_area_change`` sınırını aşarsa onarım REDDEDİLİR (özellik geçersiz kalır, işaretlenir).
+    Özellik başına eşik = max(``max_rel_area_change``, P·δ/A): geçerli bir onarım alanı kaynak koordinat nicemlemesinin
+    (δ = koordinat çözünürlüğü, P çevre) ötesinde değiştirmemelidir. Eşiği aşan veya alanı tanımsız onarım REDDEDİLİR.
     """
     log = []
     for f in features:
@@ -197,12 +231,15 @@ def repair_invalid(features: Sequence[Feature], max_rel_area_change: float = 1e-
         polys = _polygonal_part(fixed)
         after = polys.GetArea() if polys is not None else 0.0
         rel = abs(after - before) / before if before else math.inf
-        accepted = polys is not None and polys.IsValid() and rel <= max_rel_area_change
+        quant = (g.Boundary().Length() * coordinate_resolution_m / before) if (coordinate_resolution_m and before) else 0.0
+        threshold = max(max_rel_area_change, quant)
+        accepted = polys is not None and polys.IsValid() and rel <= threshold
         entry = {"fid": f.fid, "analytical_id": f.analytical_id, "operation": "GEOS MakeValid (linework) + polygonal extraction",
                  "valid_before": False, "valid_after": bool(polys is not None and polys.IsValid()),
                  "type_before": g.GetGeometryName(), "type_after": polys.GetGeometryName() if polys is not None else None,
                  "area_before_m2": before, "area_after_m2": after, "relative_area_change": rel,
-                 "accepted": accepted, "threshold_relative_area_change": max_rel_area_change}
+                 "accepted": accepted, "threshold_relative_area_change": threshold,
+                 "threshold_rule": "max(policy_floor, perimeter*coordinate_resolution/area)"}
         if accepted:
             f.geom = polys
             f.repaired = True

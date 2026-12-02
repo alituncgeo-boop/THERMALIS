@@ -143,11 +143,28 @@ def semantic_form(s: osr.SpatialReference) -> dict[str, Any]:
         return node
 
     form = strip(pj, None)
+    canonicalize_base_axes(form)
     form = {"schema": SEMANTIC_SCHEMA, "definition": form}
     epoch = s.GetCoordinateEpoch()
     if epoch:
         form["coordinate_epoch"] = float(epoch)
     return form
+
+
+def canonicalize_base_axes(node: Any) -> None:
+    """Türetilmiş/izdüşümlü CRS'in TEMEL coğrafi CRS eksen sırası anlamsızdır (dönüşüm jeodezik enlem/boylam üzerinde
+    tanımlıdır; parametreler kendi birimlerini taşır). WKT1 içe aktarımı (doğu, kuzey), WKT2 (kuzey, doğu) yazar; bu
+    yalnız temel CRS'te yöne göre sıralanır. Bağımsız coğrafi CRS'in eksen sırası korunur (EPSG:4326 ≠ OGC:CRS84)."""
+    if isinstance(node, dict):
+        if node.get("type") in ("ProjectedCRS", "DerivedGeographicCRS", "DerivedProjectedCRS"):
+            cs = (node.get("base_crs") or {}).get("coordinate_system") or {}
+            if isinstance(cs.get("axis"), list):
+                cs["axis"] = sorted(cs["axis"], key=lambda a: json.dumps(a, sort_keys=True))
+        for v in node.values():
+            canonicalize_base_axes(v)
+    elif isinstance(node, list):
+        for v in node:
+            canonicalize_base_axes(v)
 
 
 def crs_id(s: osr.SpatialReference) -> str:
@@ -325,6 +342,26 @@ class Transformer:
                 raise CRSError("transformation_non_finite")
             out.append((r[0], r[1]))
         return out
+
+
+def epoch_sensitivity(source: str, target: str, lonlat: Sequence[float], epochs: Iterable[float]) -> list[dict[str, Any]]:
+    """Zamana bağlı çerçeve dönüşümünün varsayılan koordinat epokuna göre yatay kayması (ballpark YASAK).
+    Yalnız çerçeve (Helmert) bileşenidir; noktaların tektonik hareketi modellenmez."""
+    rows = []
+    for ep in epochs:
+        a, b = parse(source), parse(target)
+        a.SetCoordinateEpoch(float(ep)); b.SetCoordinateEpoch(float(ep))
+        try:
+            (x, y), = Transformer(a, b, allow_ballpark=False).forward([tuple(lonlat)])
+        except CRSError as exc:
+            rows.append({"epoch": ep, "error": str(exc)[:120]})
+            continue
+        line = ogr.Geometry(ogr.wkbLineString)
+        line.AddPoint_2D(*lonlat); line.AddPoint_2D(x, y)
+        g = parse("EPSG:4326"); g.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        line.AssignSpatialReference(g)
+        rows.append({"epoch": ep, "horizontal_shift_m": line.GeodesicLength()})
+    return rows
 
 
 def round_trip(t: Transformer, pts: Sequence[tuple[float, float]]) -> dict[str, Any]:

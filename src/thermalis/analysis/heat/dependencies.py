@@ -91,44 +91,91 @@ class Graph:
         return [e for e in self.edges if e.target == node]
 
     # --- engelleme ----------------------------------------------------------------------------------------------
-    def evaluate(self, source_available: Mapping[str, bool]) -> dict[str, dict[str, Any]]:
-        """Her düğüm için geliştirme ve çıktı hazırlığı. Eksik kaynak yalnız gerçekten ona bağlı düğümleri engeller."""
+    def evaluate(self, sources: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+        """Her düğüm için AYRI hazırlık boyutları. ``sources``: kaynak → durum (str) veya geriye uyum için bool.
+
+        Kaynak durumları: available | unreadable (mevcut, okuyucu yok) | inaccessible | semantics_unverified | missing.
+        - mandatory_input_readiness: READY | BLOCKED_MISSING_DATA | BLOCKED_READER_UNSUPPORTED | BLOCKED_ACCESS |
+          REQUIRES_SEMANTIC_VALIDATION (alternatif grupta biri yeterli; KOŞULLU üye, koşulu doğrulanmadıkça grubu
+          karşılamaz)
+        - upstream_result_readiness: NONE_REQUIRED | REQUIRES_DERIVATION | BLOCKED_UPSTREAM
+        - independent_validation_readiness: NOT_REQUIRED | AVAILABLE | BLOCKED_VALIDATION
+        - method_development: CAN_START (gerçek girdiyle) | SYNTHETIC_FIXTURES_ONLY (yöntem kodlanabilir, gerçek çıktı yok)
+        - development (geriye uyum): BLOCKED | CAN_START_METHOD_DEVELOPMENT
+        - output_status (yöntem sözlüğü): NOT_RUN | BLOCKED_MISSING_DATA | BLOCKED_VALIDATION; okuyucu engeli eksik veri
+          DEĞİLDİR (NOT_RUN + blocking_reasons=UNSUPPORTED_READER)
+        """
+        st = {k: (("available" if v else "missing") if isinstance(v, bool) else v) for k, v in sources.items()}
         state: dict[str, dict[str, Any]] = {}
         for n in self.order:
-            blockers, degraded, validation = [], [], []
-            groups: dict[str, list[tuple[Edge, bool]]] = defaultdict(list)
+            src_block, up_block, degraded, validation, reasons = [], [], [], [], set()
+            up_required = False
+            groups: dict[str, list[tuple[Edge, bool, str]]] = defaultdict(list)
             for e in self.inputs_of(n):
-                ok = self._available(e.ref, source_available, state)
+                ok, why = self._status(e.ref, st, state)
+                if e.ref.startswith("node:") and e.kind == "mandatory":
+                    up_required = True
                 if e.alt_group and e.kind in ("mandatory", "conditional"):
-                    groups[e.alt_group].append((e, ok))
+                    groups[e.alt_group].append((e, ok and e.kind == "mandatory",
+                                                why if e.kind == "mandatory" else "CONDITION_UNVERIFIED"))
                     continue
                 if e.kind == "mandatory" and not ok:
-                    blockers.append(e.ref)
+                    (up_block if e.ref.startswith("node:") else src_block).append(e.ref)
+                    reasons.add(why)
                 elif e.kind == "optional" and not ok:
                     degraded.append(e.ref)
                 elif e.kind == "validation" and not ok:
                     validation.append(e.ref)
             for g, members in sorted(groups.items()):
-                if not any(ok for _, ok in members):
-                    blockers.append(f"alternatives:{g}[" + "|".join(m.ref for m, _ in members) + "]")
+                if any(m.ref.startswith("node:") for m, _, _ in members):
+                    up_required = True
+                if not any(ok for _, ok, _ in members):
+                    tag = f"alternatives:{g}[" + "|".join(m.ref for m, _, _ in members) + "]"
+                    (src_block if all(m.ref.startswith("source:") for m, _, _ in members) else up_block).append(tag)
+                    reasons.update(why for m, _, why in members if m.kind == "mandatory")
                 else:
-                    degraded.extend(m.ref for m, ok in members if not ok and m.kind == "mandatory")
-            if blockers:
-                dev, out = "BLOCKED", "BLOCKED_MISSING_DATA"
-            elif validation:
-                dev, out = "CAN_START_METHOD_DEVELOPMENT", "BLOCKED_VALIDATION"
+                    degraded.extend(m.ref for m, ok, _ in members if not ok)
+            src_reasons = {r for r in reasons if not r.startswith("UPSTREAM")}
+            if not src_block:
+                mir = "READY"
+            elif "MISSING_SOURCE" in src_reasons:
+                mir = "BLOCKED_MISSING_DATA"
+            elif "UNSUPPORTED_READER" in src_reasons:
+                mir = "BLOCKED_READER_UNSUPPORTED"
+            elif "ACCESS" in src_reasons:
+                mir = "BLOCKED_ACCESS"
             else:
-                dev, out = "CAN_START_METHOD_DEVELOPMENT", "NOT_RUN"
-            state[n] = {"development": dev, "output_status": out, "blockers": blockers,
-                        "missing_optional_or_alternative": sorted(set(degraded)), "missing_validation": validation}
+                mir = "REQUIRES_SEMANTIC_VALIDATION"
+            urr = "BLOCKED_UPSTREAM" if up_block else ("REQUIRES_DERIVATION" if up_required else "NONE_REQUIRED")
+            has_val = any(e.kind == "validation" for e in self.inputs_of(n))
+            ivr = "BLOCKED_VALIDATION" if validation else ("AVAILABLE" if has_val else "NOT_REQUIRED")
+            blocked = bool(src_block or up_block)
+            if blocked:
+                out = "BLOCKED_MISSING_DATA" if any("MISSING_SOURCE" in r for r in reasons) else "NOT_RUN"
+            else:
+                out = "BLOCKED_VALIDATION" if validation else "NOT_RUN"
+            state[n] = {"development": "BLOCKED" if blocked else "CAN_START_METHOD_DEVELOPMENT",
+                        "method_development": "SYNTHETIC_FIXTURES_ONLY" if blocked else "CAN_START",
+                        "mandatory_input_readiness": mir, "upstream_result_readiness": urr,
+                        "independent_validation_readiness": ivr, "output_status": out,
+                        "blocking_reasons": sorted(reasons), "blockers": src_block + up_block,
+                        "missing_optional_or_alternative": sorted(set(degraded)), "missing_validation": validation,
+                        "cross_crs": bool(self.nodes[n].get("cross_crs"))}
         return state
 
-    @staticmethod
-    def _available(ref: str, src: Mapping[str, bool], state: Mapping[str, dict[str, Any]]) -> bool:
+    REASON = {"missing": "MISSING_SOURCE", "unreadable": "UNSUPPORTED_READER", "inaccessible": "ACCESS",
+              "semantics_unverified": "SEMANTICS_UNVERIFIED"}
+
+    def _status(self, ref: str, st: Mapping[str, str], state: Mapping[str, dict[str, Any]]) -> tuple[bool, str]:
         typ, rid = ref.split(":", 1)
         if typ == "source":
-            return bool(src.get(rid, False))
-        return state[rid]["development"] != "BLOCKED"
+            s = st.get(rid, "missing")
+            return s == "available", self.REASON.get(s, "AVAILABLE")
+        up = state[rid]
+        if up["development"] == "BLOCKED":
+            root = sorted({r.replace("UPSTREAM:", "") for r in up["blocking_reasons"]}) or ["UNKNOWN"]
+            return False, "UPSTREAM:" + "+".join(root)
+        return True, "AVAILABLE"
 
     # --- değişiklik etkisi ---------------------------------------------------------------------------------------
     def affected(self, seeds: Iterable[str]) -> dict[str, set[str]]:

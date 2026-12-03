@@ -269,6 +269,9 @@ def test_historical_run_preserved_and_restrictions_propagate(world, tmp_path):
     assert all(x["approval_status"] == "PENDING_OWNER_REVIEW" and x["publication_status"] == "NOT_PUBLISHED" for x in recs.values())
     acc = json.loads((r1.final / "acceptance.json").read_text(encoding="utf-8"))
     assert acc["implementation_acceptance"] == "TECHNICAL_PASS" and acc["scientific_owner_approval"] == "PENDING_OWNER_REVIEW"
+    chk = {c["test_id"]: c for c in acc["checks"]}
+    assert chk["GATE-01"]["result"] == "PASS" and chk["DOM-02"]["result"] == "PASS"  # karar kaydı olmayan şehir: kapılar yine zorlanır
+    assert acc["owner_decisions"]["decisions"] == {} and "Q3_configuration" in acc["quality_gates"]
     hand = json.loads((r1.final / "evidence" / "data_handoff.json").read_text(encoding="utf-8"))
     counts = [g["blocked_count"] for g in hand["source_gaps_prioritized"]]
     assert counts == sorted(counts, reverse=True)

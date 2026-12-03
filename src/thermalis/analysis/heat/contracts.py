@@ -33,7 +33,7 @@ CANONICAL_SCHEMA = "thermalis.analysis.canonical-json/1"
 STATUSES = ("NOT_RUN", "PASS", "PASS_WITH_LIMITATIONS", "EXPERIMENTAL", "INSUFFICIENT_EVIDENCE",
             "BLOCKED_MISSING_DATA", "BLOCKED_VALIDATION", "FAILED_QA", "NOT_APPLICABLE", "STALE")
 EVIDENCE_KINDS = ("observation", "derived", "model_estimate", "scenario", "experimental", "unsupported")
-APPROVAL_STATES = ("PENDING_OWNER_REVIEW", "OWNER_APPROVED", "OWNER_REJECTED")
+APPROVAL_STATES = ("PENDING_OWNER_REVIEW", "OWNER_ACCEPTED_WITH_CONDITIONS", "OWNER_APPROVED", "OWNER_REJECTED")
 PUBLICATION_STATES = ("NOT_PUBLISHED", "PUBLISHED")
 # Belirsizlik temsili (AGENTS.md): not_applicable ≠ missing ≠ 0.
 UNCERTAINTY_MARKERS = ("unknown", "unverified", "not_applicable", "missing", "pending_validation")
@@ -230,12 +230,21 @@ def result_record(spec: ResultSpec, *, run_id: str, status: str, approval: str =
                   publication: str = "NOT_PUBLISHED", outputs: Iterable[dict[str, Any]] = (),
                   coverage: dict[str, Any] | None = None, limitations: Iterable[str] = (),
                   validation: dict[str, Any] | None = None, license_note: str | None = None,
-                  authorization: str | None = None) -> dict[str, Any]:
-    """Kayıt: bilimsel statü, onay ve yayın ayrı alanlardır (tek statüye sıkıştırılmaz)."""
+                  authorization: str | None = None, gate: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Kayıt: bilimsel statü, onay ve yayın ayrı alanlardır (tek statüye sıkıştırılmaz).
+
+    ``gate``: ``acceptance.gates`` çıktısı. CP00 dışındaki her checkpoint için ZORUNLUDUR; tavanı aşan statü veya engelli
+    sonucun sahip onayı reddedilir, zorunlu sınırlamalar kayda eklenir.
+    """
+    from .acceptance import AcceptanceGateError, enforce
+
     if status not in STATUSES:
         raise ValueError(f"unknown_status:{status}")
     if approval not in APPROVAL_STATES or publication not in PUBLICATION_STATES:
         raise ValueError("unknown_approval_or_publication_state")
+    if gate is None and spec.checkpoint_id != "CP00":
+        raise AcceptanceGateError(f"acceptance_gate_required:{spec.checkpoint_id}")
+    limitations = enforce(gate, status, approval, list(limitations)) if gate is not None else list(limitations)
     return {
         "contract": CONTRACT,
         "result_id": spec.result_id(),
@@ -248,7 +257,9 @@ def result_record(spec: ResultSpec, *, run_id: str, status: str, approval: str =
         "approval_status": approval,
         "publication_status": publication,
         "coverage": coverage or {},
-        "limitations": list(limitations),
+        "limitations": limitations,
+        "acceptance_gate": ({"ceiling": gate["ceiling"], "approval_allowed": gate["approval_allowed"],
+                             "constraints": gate["constraints"]} if gate is not None else None),
         "validation": validation or {"independent_validation": "not_available"},
         "license": license_note,
         "authorization": authorization,

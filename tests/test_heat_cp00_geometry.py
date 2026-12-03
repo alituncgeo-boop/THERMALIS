@@ -212,6 +212,23 @@ def test_water_relationship_holes_and_beyond_boundary():
     assert all(abs(r["residual_m2"]) < 1e-6 for r in rel["water_bodies"]) and rel["union_holes"] == 1
 
 
+def test_water_relationship_separates_gross_duplicate_and_unique_area():
+    from thermalis.analysis.heat.cp00 import CP00Run
+    domain = G.polygon([(0, 0), (100, 0), (100, 100), (0, 100)], holes=[[(10, 10), (30, 10), (30, 30), (10, 30)]])
+    hole = F(1, sq(10, 10, 20), ADI="hole_lake")                # 400 m² delikte
+    edge = F(2, sq(90, 50, 20), ADI="edge_lake")                # 200 içeride + 200 sınır ötesinde
+    edge_dup = F(3, sq(90, 50, 20), ADI="edge_lake")            # birebir yinelenen poligon
+    rel = CP00Run._water_relationship(domain, [hole, edge, edge_dup], "ADI")
+    g, u, d = rel["gross_polygon_totals_m2"], rel["unique_union_totals_m2"], rel["duplicate_overlap_m2"]
+    assert g["area"] == pytest.approx(1200) and u["area"] == pytest.approx(800) and d["area"] == pytest.approx(400)
+    assert (u["inside_domain"], u["in_union_holes"], u["beyond_outer_boundary"]) == pytest.approx((200, 400, 200))
+    assert (d["inside_domain"], d["in_union_holes"], d["beyond_outer_boundary"]) == pytest.approx((200, 0, 200))
+    # yalnız tekil kategoriler eşleme alanını bölüntüler; brüt kategoriler birleşimi aşar
+    assert u["inside_domain"] + u["in_union_holes"] + u["beyond_outer_boundary"] == pytest.approx(u["area"])
+    assert g["inside_domain"] + g["in_union_holes"] + g["beyond_outer_boundary"] > u["area"]
+    assert rel["pairwise_overlap_sum_m2"] == pytest.approx(d["area"])
+
+
 def test_repair_threshold_is_per_feature_quantization_bound():
     spike = ogr.CreateGeometryFromWkt("POLYGON((0 0,10 0,10 10,5 10,5 5,5 10,0 10,0 0))")
     f = F(1, spike, ID=1)

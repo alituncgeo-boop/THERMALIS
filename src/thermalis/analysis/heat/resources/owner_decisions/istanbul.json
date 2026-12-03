@@ -1,0 +1,107 @@
+{
+ "schema": "thermalis.analysis.heat.owner-decisions/1",
+ "analysis_id": "HEAT",
+ "city_id": "istanbul",
+ "checkpoint": "CP00",
+ "decided_at": "2026-12-03",
+ "decided_by": "owner",
+ "basis": {
+  "report": "CP00 consolidated scientific and technical acceptance report (sections A-M)",
+  "reviewed_runs": [
+   "cp00-20261202T131851Z-5bc6f9",
+   "cp00-20261202T131947Z-7942d4"
+  ],
+  "reviewed_code_commit": "0b58cb2"
+ },
+ "scope_note": "These decisions do not constitute approval of any CP01-CP23 scientific result.",
+ "decisions": {
+  "OD-1": {
+   "status": "ACCEPTED",
+   "subject": "working CRS",
+   "decision": "native ITRF96 TM30 for appropriate vector operations; native EPSG:32635 for Landsat raster processing; no bulk reprojection",
+   "limitations": []
+  },
+  "OD-2": {
+   "status": "UNRESOLVED",
+   "subject": "datum transformation local TM30 <-> Landsat EPSG:32635",
+   "decision": "the ballpark transformation is not accepted as a scientifically validated transformation; transformation accuracy remains UNKNOWN",
+   "limitations": [
+    "scientific acceptance of cross-CRS result families is blocked until sufficient geodetic evidence (frame realization + coordinate epoch, or independent control points) exists"
+   ],
+   "gate": "cross_crs"
+  },
+  "OD-3": {
+   "status": "ACCEPTED_WITH_LIMITATIONS",
+   "subject": "grid lattice anchor and grid architecture",
+   "decision": "verified Landsat lattice anchor and proposed grid architecture accepted",
+   "limitations": [
+    "grid extents derived through the unresolved (ballpark) transformation remain provisional",
+    "method-specific suitability of the 120 m and 300 m grids is subject to future checkpoint validation"
+   ],
+   "gate": "grid_consumers"
+  },
+  "OD-4": {
+   "status": "ACCEPTED_WITH_LIMITATIONS",
+   "subject": "physical land/water classification",
+   "decision": "retain provisional land classification and explicit unknown areas",
+   "limitations": [
+    "land_provisional is not independently verified land and must not be interpreted as such"
+   ],
+   "gate": "land_classification_consumers"
+  },
+  "OD-5": {
+   "status": "ACCEPTED",
+   "subject": "administrative domain",
+   "decision": "official district union for administrative reporting; administrative domain, physical surface classification, method-specific analysis domain and sensor observation support kept distinct",
+   "limitations": []
+  },
+  "OD-6": {
+   "status": "ACCEPTED",
+   "subject": "repair tolerance and curve linearization",
+   "decision": "per-feature repair threshold max(1e-6, P*delta/A) and 0.0625 degree curve linearization for the current foundation configuration; source geometries preserved",
+   "limitations": [
+    "documented numerical limitations of linearization and coordinate quantization apply"
+   ]
+  },
+  "OD-7": {
+   "status": "ACCEPTED_WITH_LIMITATIONS",
+   "subject": "ADM-04 outside-parent findings",
+   "decision": "retain ADM-04 as a documented source-quality finding; no reassignment of disputed areas, no modification of original boundaries; the reconciliation failure stays visible",
+   "limitations": [
+    "neighborhood-level results inherit the documented ADM-04 source boundary discrepancies (34 findings outside the DATA register, 426 m2)"
+   ],
+   "gate": "admin_unit_consumers"
+  },
+  "OD-8": {
+   "status": "ACCEPTED",
+   "subject": "DATA requirements",
+   "decision": "prioritized DATA requirements approved; historical land cover is the first major source-acquisition priority",
+   "limitations": [
+    "reader support and independent validation requirements must be addressed before their affected scientific checkpoints"
+   ]
+  },
+  "OD-9": {
+   "status": "ACCEPTED",
+   "subject": "result and readiness contracts",
+   "decision": "result and readiness contracts approved, including semantic CRS identity v2, source version pinning, result-specific invalidation and access restriction propagation",
+   "limitations": []
+  }
+ },
+ "cp00_acceptance": {
+  "approval_status": "OWNER_ACCEPTED_WITH_CONDITIONS",
+  "scope": "CP00 as the HEAT scientific foundation",
+  "conditions": [
+   "final targeted reconciliations (readiness family count; inland-water area decomposition) completed",
+   "all required technical merge conditions for PR #21 passed (Windows + Ubuntu CI, no unresolved blocking review findings)"
+  ],
+  "dimensions": {
+   "technical_implementation": "ACCEPTED",
+   "scientific_foundation": "ACCEPTED_WITH_LIMITATIONS",
+   "geodetic_evidence": "UNRESOLVED",
+   "physical_land_classification": "PROVISIONAL",
+   "future_checkpoint_scientific_acceptance": "NOT_GRANTED",
+   "permanent_cloud_publication": "NOT_AUTHORIZED"
+  },
+  "q3_configuration": "INSUFFICIENT_EVIDENCE (not promoted; pending OD-2 geodetic evidence and an independent land/water classification)"
+ }
+}

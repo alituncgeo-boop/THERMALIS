@@ -141,6 +141,47 @@ def test_status_dimensions_are_separate():
         "BLOCKED_MISSING_DATA", "PENDING_OWNER_REVIEW", "NOT_PUBLISHED"}
 
 
+def test_acceptance_gate_is_enforced_not_displayed():
+    from thermalis.analysis.heat.acceptance import AcceptanceGateError, gates, load_owner_decisions
+    from thermalis.analysis.heat.dependencies import Graph, load_methodology
+    g = Graph(load_methodology())
+    dec = load_owner_decisions("istanbul")
+    assert dec["decisions"]["OD-2"]["status"] == "UNRESOLVED"
+    gt = gates(g, dec, cross_crs_unresolved=True)
+    cross = next(n for n, d in g.nodes.items() if d.get("cross_crs") and d["cp"] != "CP00")
+    assert gt[cross]["ceiling"] == "INSUFFICIENT_EVIDENCE" and not gt[cross]["approval_allowed"]
+    spec = _spec(checkpoint_id=g.nodes[cross]["cp"])
+    for status in ("PASS", "PASS_WITH_LIMITATIONS"):
+        with pytest.raises(AcceptanceGateError):
+            result_record(spec, run_id="r", status=status, gate=gt[cross])
+    with pytest.raises(AcceptanceGateError):  # engelli ailenin sahip onayı reddedilir
+        result_record(spec, run_id="r", status="INSUFFICIENT_EVIDENCE", approval="OWNER_APPROVED", gate=gt[cross])
+    rec = result_record(spec, run_id="r", status="INSUFFICIENT_EVIDENCE", gate=gt[cross])
+    assert any(x.startswith("OD-2:") for x in rec["limitations"]) and rec["acceptance_gate"]["ceiling"] == "INSUFFICIENT_EVIDENCE"
+    with pytest.raises(AcceptanceGateError):  # CP01+ için kapı zorunlu
+        result_record(_spec(checkpoint_id="CP01"), run_id="r", status="PASS")
+    # yerel Landsat CP01 sahne LST: çapraz-CRS engeli yok; grid kapsamı (OD-3) sınırlaması → en fazla PASS_WITH_LIMITATIONS
+    lst = gt["CP01.scene_lst"]
+    assert lst["ceiling"] == "PASS_WITH_LIMITATIONS" and lst["approval_allowed"]
+    assert [c["decision"] for c in lst["constraints"]] == ["OD-3"]
+    with pytest.raises(AcceptanceGateError):
+        result_record(_spec(checkpoint_id="CP01"), run_id="r", status="PASS", gate=lst)
+    # arazi sınıflamasını (CP00.domain) tüketen her aile OD-4 taşır
+    land = g.affected(["node:CP00.domain"])
+    assert all(any(c["decision"] == "OD-4" for c in gt[n]["constraints"]) for n in (land["definite"] | land["potential"]) - {"CP00.domain"})
+    # geodezik kanıt sağlanınca (çözülmüş) çapraz-CRS tavanı kalkar
+    assert gates(g, dec, cross_crs_unresolved=False)[cross]["ceiling"] != "INSUFFICIENT_EVIDENCE"
+
+
+def test_owner_decision_record_is_city_scoped(tmp_path):
+    from thermalis.analysis.heat.acceptance import AcceptanceGateError, load_owner_decisions
+    assert load_owner_decisions("nowhere")["decisions"] == {}
+    p = tmp_path / "x.json"
+    p.write_text('{"city_id": "other", "decisions": {}}', encoding="utf-8")
+    with pytest.raises(AcceptanceGateError):
+        load_owner_decisions("istanbul", p)
+
+
 def test_code_and_environment_fingerprints_are_stable_and_path_free():
     c1, c2 = code_fingerprint(), code_fingerprint()
     assert c1 == c2 and c1["files"] > 5

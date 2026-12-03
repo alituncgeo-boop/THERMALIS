@@ -27,6 +27,7 @@ from . import crs as crsmod
 from . import geometry as geo
 from .contracts import (InputPin, ResultSpec, code_fingerprint, environment_fingerprint, fingerprint, git_provenance,
                         result_record, sha256_file)
+from . import acceptance as gatemod
 from .data_client import DataAccessError, DataSource, resolve_pinned
 from .dependencies import Graph, load_methodology
 from .grids import GridError, GridRegistry, cell_overlap_areas, grid_from_extent, lattice_aligned, native_support_note
@@ -1087,6 +1088,20 @@ class CP00Run:
                          "max_pairwise_overlap_m2": part["max_pairwise_overlap_m2"], "tolerance_m2": budget.tolerance_m2},
                         part["conserved"], "evidence/domain_partition.json",
                         "land category is provisional (not verified); partition completeness ≠ thematic accuracy")
+        wr = self.ev["domain_partition"]["inland_water_relationship"]
+        uq, dup = wr["unique_union_totals_m2"], wr["duplicate_overlap_m2"]
+        dom_water = part["areas_m2"]["inland_water"] + part["areas_m2"]["unresolved"]
+        d_checks = {"unique_categories_residual_m2": uq["residual"],
+                    "unique_area_minus_domain_water_source_m2": uq["area"] - water_total,
+                    "unique_inside_minus_partition_water_m2": uq["inside_domain"] - dom_water,
+                    "gross_minus_unique_minus_pairwise_overlap_m2": dup["area"] - wr["pairwise_overlap_sum_m2"]}
+        self.checks.add("DOM-02", "Inland-water area decomposition (gross vs unique union)",
+                        "unique categories partition the union; union = partition water source; inside-domain unique water = "
+                        "partition inland_water + unresolved; gross − unique = Σ pairwise duplicate overlap (all within tolerance)",
+                        {"gross_m2": wr["gross_polygon_totals_m2"], "unique_m2": uq, "duplicate_m2": dup,
+                         "differences_m2": d_checks, "tolerance_m2": budget.tolerance_m2},
+                        all(abs(v) <= budget.tolerance_m2 for v in d_checks.values()), "evidence/domain_partition.json",
+                        "gross per-polygon totals double-count duplicated source polygons; use unique totals as denominators")
         self.checks.add("DOM-01", "Verified land area", "reported only with positive land evidence",
                         {"verified_land_area_m2": None, "land_provisional_m2": part["areas_m2"]["land_provisional"]},
                         True, "evidence/domain_partition.json", "no independent positive land/water evidence available through DATA")
@@ -1123,16 +1138,34 @@ class CP00Run:
             f.analytical_id = f"water:{f.fid}"
         ov = geo.pairwise_overlaps([f for f in feats if f.geom is not None], 1.0)
         names = {f.fid: (f.attrs.get(name_field) if name_field else None) for f in feats}
+        # Tekil (birleşim) ayrışımı: yinelenen poligon alanı bir kez sayılır. Kategoriler birleşimin bölüntüsüdür.
+        wat_u = geo.union_all([f.geom for f in feats if f.geom is not None and not f.geom.IsEmpty()])
+        u_area = geo.area(wat_u)
+        u_inside = geo.area(wat_u.Intersection(domain))
+        u_holes = geo.area(wat_u.Intersection(hole_u)) if not hole_u.IsEmpty() else 0.0
+        u_beyond = geo.area(wat_u.Difference(hull))
+        gross = {"area": tot, "inside_domain": math.fsum(r["inside_domain_m2"] for r in rows),
+                 "in_union_holes": math.fsum(r["in_union_holes_m2"] for r in rows),
+                 "beyond_outer_boundary": math.fsum(r["beyond_outer_boundary_m2"] for r in rows)}
+        unique = {"area": u_area, "inside_domain": u_inside, "in_union_holes": u_holes, "beyond_outer_boundary": u_beyond,
+                  "residual": u_area - u_inside - u_holes - u_beyond}
+        dup = {k: gross[k] - unique[k] for k in ("area", "inside_domain", "in_union_holes", "beyond_outer_boundary")}
         return {"water_bodies": sorted(rows, key=lambda r: -r["area_m2"]),
                 "overlapping_water_polygons": [{"fid_a": o["fid_a"], "fid_b": o["fid_b"], "name_a": names.get(o["fid_a"]),
                                                 "name_b": names.get(o["fid_b"]), "overlap_m2": o["area_m2"]} for o in ov],
-                "sum_vs_union_note": "per-polygon sum exceeds the union by the overlapping (duplicated) water area",
-                "totals_m2": {"area": tot, "inside_domain": math.fsum(r["inside_domain_m2"] for r in rows),
-                              "in_union_holes": math.fsum(r["in_union_holes_m2"] for r in rows),
-                              "beyond_outer_boundary": math.fsum(r["beyond_outer_boundary_m2"] for r in rows)},
+                "gross_polygon_totals_m2": gross,
+                "unique_union_totals_m2": unique,
+                "duplicate_overlap_m2": dup,
+                "pairwise_overlap_sum_m2": math.fsum(o["area_m2"] for o in ov),
+                "decomposition_note": ("gross = Σ per-polygon areas (duplicated polygons counted more than once); "
+                                       "unique = union of all water polygons (each m² once); duplicate = gross − unique "
+                                       "per category. Only the unique categories partition the mapped water area: "
+                                       "unique.area = inside_domain + in_union_holes + beyond_outer_boundary (+ residual ~0). "
+                                       "The domain partition uses the unique union."),
                 "union_holes": len(holes), "union_hole_area_m2": geo.area(hole_u) if holes else 0.0,
-                "rule": "area = inside_domain + in_union_holes + beyond_outer_boundary (+ residual ~0): holes are "
-                        "administrative exclusions; beyond_outer_boundary means the official boundary follows the shore"}
+                "union_hole_area_not_mapped_as_water_m2": (geo.area(hole_u) - u_holes) if holes else 0.0,
+                "rule": "per polygon: area = inside_domain + in_union_holes + beyond_outer_boundary (+ residual ~0): holes "
+                        "are administrative exclusions; beyond_outer_boundary means the official boundary follows the shore"}
 
     @staticmethod
     def _layer_resolution(path: str, layer: str) -> float | None:
@@ -1309,6 +1342,10 @@ class CP00Run:
         avail = {sid: c.get("available_for_development", False) for sid, c in self.source_classes.items()}
         state = self.graph.evaluate({sid: c["state"] for sid, c in self.source_classes.items()})
         self.node_state = state
+        # Sahip kararlarından türetilen kabul kapıları (result_record tarafından ZORLANIR)
+        self.owner_decisions = gatemod.load_owner_decisions(self.city["city_id"])
+        self.gates = gatemod.gates(self.graph, self.owner_decisions, cross_crs_unresolved=self.cross_crs_unresolved)
+        cp00_approval = self.owner_decisions.get("cp00_acceptance", {}).get("approval_status", "PENDING_OWNER_REVIEW")
         rows = []
         for nid in self.graph.order:
             node = self.graph.nodes[nid]
@@ -1347,7 +1384,10 @@ class CP00Run:
                     if st["cross_crs"] else "NOT_REQUIRED",
                     "blocking_reasons": ";".join(st["blocking_reasons"]),
                     "development_readiness": st["development"],
-                    "scientific_output_acceptance": "PENDING_OWNER_REVIEW" if node["cp"] == "CP00" else st["output_status"],
+                    "scientific_output_acceptance": cp00_approval if node["cp"] == "CP00" else st["output_status"],
+                    "acceptance_ceiling": self.gates[nid]["ceiling"],
+                    "owner_approval_allowed": str(self.gates[nid]["approval_allowed"]).lower(),
+                    "acceptance_constraints": ";".join(f"{c['decision']}:{c['gate']}" for c in self.gates[nid]["constraints"]),
                     "output_status": "PASS_WITH_LIMITATIONS" if node["cp"] == "CP00" and st["development"] != "BLOCKED" else st["output_status"],
                     "node_blockers": ";".join(st["blockers"]), "missing_optional": ";".join(st["missing_optional_or_alternative"]),
                     "missing_validation": ";".join(st["missing_validation"]),
@@ -1463,11 +1503,14 @@ class CP00Run:
 
     def _result_records(self, implementation_failed: bool) -> list[dict[str, Any]]:
         status = "FAILED_QA" if implementation_failed else "PASS_WITH_LIMITATIONS"
+        approval = ("PENDING_OWNER_REVIEW" if implementation_failed else
+                    self.owner_decisions.get("cp00_acceptance", {}).get("approval_status", "PENDING_OWNER_REVIEW"))
         out = []
         for k, spec in self.specs.items():
-            rec = result_record(spec, run_id=self.run_id, status=status, limitations=self.result_limitations[k],
+            rec = result_record(spec, run_id=self.run_id, status=status, approval=approval,
+                                limitations=self.result_limitations[k],
                                 license_note="source access classes apply; RESTRICTED sources: redistribution not permitted",
-                                authorization="local component token; outputs local only")
+                                authorization="local component token; outputs local only", gate=self.gates[k])
             rec["derived_access"] = derived_access({p.dataset_id: (self.desc.get(p.dataset_id, {}).get("access") or {}).get("classification")
                                                     for p in spec.inputs})
             out.append(rec)
@@ -1520,6 +1563,7 @@ class CP00Run:
         fps = {k: s.computation_fingerprint() for k, s in self.specs.items()}
         fps2 = {k: ResultSpec(**s.__dict__).computation_fingerprint() for k, s in self.specs.items()}
         self.checks.add("REP-02", "Deterministic computation identity (re-derived)", "identical", fps == fps2, fps == fps2, "evidence/results.json")
+        self._gate_enforcement_check()
         rows = self.checks.rows
         failed = [r for r in rows if r["result"] == "FAIL" and r["kind"] == "implementation"]
         data_findings = [r for r in rows if r["result"] == "FAIL" and r["kind"] == "data_reconciliation"]
@@ -1542,10 +1586,14 @@ class CP00Run:
             "quality_gates": {
                 "Q1_input": "PASS_WITH_LIMITATIONS" if not failed else "FAILED_QA",
                 "Q2_algorithm": "see synthetic test suite (tests/test_heat_cp00_*.py) + REP/GRD checks",
-                "Q3_configuration": "INSUFFICIENT_EVIDENCE: working CRS / datum transformation / land mask require owner decision",
+                "Q3_configuration": ("INSUFFICIENT_EVIDENCE: datum transformation accuracy unknown (geodetic evidence) and "
+                                     "physical land classification provisional; enforced via acceptance_gates"),
                 "Q4_actual_data": "PASS_WITH_LIMITATIONS" if not failed else "FAILED_QA"},
             "implementation_acceptance": "TECHNICAL_PASS" if not failed else "TECHNICAL_FAIL",
-            "scientific_owner_approval": "PENDING_OWNER_REVIEW",
+            "scientific_owner_approval": (self.owner_decisions.get("cp00_acceptance", {}).get("approval_status", "PENDING_OWNER_REVIEW")
+                                          if not failed else "PENDING_OWNER_REVIEW"),
+            "owner_decisions": self._owner_decision_summary(),
+            "acceptance_gates": self._gate_summary(),
             "permanent_cloud_publication": "NOT_EXECUTED",
             "pending_owner_decisions": list(self.city.get("pending_owner_decisions", [])) + [
                 f"data finding {r['test_id']}: {r['description']}" for r in data_findings] + [
@@ -1556,6 +1604,51 @@ class CP00Run:
         _write_json(w / "acceptance.json", acceptance)
         return {"run_id": self.run_id, "computation_fingerprints": fps, "summary": acceptance["summary"],
                 "implementation_acceptance": acceptance["implementation_acceptance"]}
+
+    def _owner_decision_summary(self) -> dict[str, Any]:
+        od = self.owner_decisions
+        return {"schema": od.get("schema"), "decided_at": od.get("decided_at"), "basis": od.get("basis"),
+                "record_sha256": fingerprint(od), "scope_note": od.get("scope_note"),
+                "decisions": {k: v.get("status") for k, v in sorted(od.get("decisions", {}).items())},
+                "cp00_acceptance": od.get("cp00_acceptance", {})}
+
+    def _gate_summary(self) -> dict[str, Any]:
+        by: dict[str, list[str]] = {}
+        for n, g in self.gates.items():
+            by.setdefault(g["ceiling"], []).append(n)
+        return {"schema": gatemod.SCHEMA, "enforced_by": "contracts.result_record (gate required for CP01-CP23)",
+                "families_by_ceiling": {k: sorted(v) for k, v in sorted(by.items())},
+                "owner_approval_blocked": sorted(n for n, g in self.gates.items() if not g["approval_allowed"])}
+
+    def _gate_enforcement_check(self) -> None:
+        """GATE-01: kapı gerçekten zorlanıyor mu (gösterim değil). Engelli bir aile için PASS kaydı reddedilmeli."""
+        blocked = sorted(n for n, g in self.gates.items() if g["ceiling"] == "INSUFFICIENT_EVIDENCE")
+        limited = sorted(n for n, g in self.gates.items() if g["ceiling"] == "PASS_WITH_LIMITATIONS" and g["constraints"])
+        probe = blocked[:1] + limited[:1]
+        outcomes = {}
+        for n in probe:
+            spec = ResultSpec(analysis_id=ANALYSIS_ID, checkpoint_id=self.graph.nodes[n]["cp"], subtask_id=n.split(".", 1)[1],
+                              metric_id="gate_probe", city_id=self.city["city_id"], quantity="probe", unit=None,
+                              spatial_support="not_applicable", evidence_kind="derived")
+            try:
+                result_record(spec, run_id=self.run_id, status="PASS", gate=self.gates[n])
+                outcomes[n] = "ACCEPTED"
+            except gatemod.AcceptanceGateError as exc:
+                outcomes[n] = str(exc).split(":", 1)[0]
+        try:
+            spec = ResultSpec(analysis_id=ANALYSIS_ID, checkpoint_id="CP01", subtask_id="probe", metric_id="gate_probe",
+                              city_id=self.city["city_id"], quantity="probe", unit=None, spatial_support="not_applicable",
+                              evidence_kind="derived")
+            result_record(spec, run_id=self.run_id, status="PASS")
+            outcomes["<no gate>"] = "ACCEPTED"
+        except gatemod.AcceptanceGateError as exc:
+            outcomes["<no gate>"] = str(exc).split(":", 1)[0]
+        ok = all(v != "ACCEPTED" for v in outcomes.values())
+        self.checks.add("GATE-01", "Owner-decision acceptance gates are enforced",
+                        "PASS refused for gated families and for records without a gate",
+                        {"probes": outcomes, "families_ceiling_insufficient_evidence": len(blocked),
+                         "families_ceiling_pass_with_limitations": len(limited)},
+                        ok, "acceptance.json#acceptance_gates")
 
     def _data_handoff(self) -> dict[str, Any]:
         """DATA iş akışına makine-okur devir (KISITLI yerel kanıt; DATA kayıtları değiştirilmez)."""

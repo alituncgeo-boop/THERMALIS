@@ -41,7 +41,14 @@ MapSpec'te **kabul edilmez**.
 pixi run python -m thermalis analysis carto render --spec <mapspec.json> [--out <kök>] [--api http://127.0.0.1:8765]
 pixi run python -m thermalis analysis carto fixtures [--out <kök>]     # sentetik kabul seti (12 vaka)
 pixi run python -m thermalis analysis carto validate <bundle dizini>
+pixi run python -m thermalis analysis carto context prepare [--root <kök>]   # Natural Earth bağlamını indir + SHA doğrula
+pixi run python -m thermalis analysis carto context verify  [--root <kök>]   # yerel bağlam kopyasını çevrimdışı doğrula
 ```
+
+Coğrafi bağlam (CE06-A): ülke konum haritası ve EN deniz adları, `resources/context_registry.json` içinde sürüm ve
+SHA-256 ile kayıtlı Natural Earth katmanlarından gelir. Ağ erişimi yalnız `context prepare` komutundadır; render
+çevrimdışıdır ve bağlam yoksa engelleyici üretir. Bağlam yalnız kartografik bağlamdır (maske, analiz alanı veya
+HD01/HD10 yerine geçmez; DATA koleksiyonu değildir; R2'ye gitmez). Ayrıntı: ADR-CE-002.
 
 (`src` dizininden çalıştırılır.) Varsayılan çıktı kökü `<veri kökü>/analysis_lab/cartography`'dir; **repoya yazılmaz**.
 Çıkış kodu: 0 = QA PASS/WARN, 1 = QA FAIL (bundle yine yazılır, engeller manifestte), 2 = MapSpec geçersiz veya girdi

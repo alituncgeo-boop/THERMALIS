@@ -15,7 +15,7 @@ import numpy as np
 from matplotlib.figure import Figure
 from matplotlib.font_manager import FontProperties
 from matplotlib.backends.backend_agg import FigureCanvasAgg
-from matplotlib.patches import PathPatch, Polygon as MplPolygon, Rectangle
+from matplotlib.patches import Circle, PathPatch, Polygon as MplPolygon, Rectangle
 from matplotlib.path import Path as MplPath
 from matplotlib import patheffects
 from osgeo import gdal, ogr, osr
@@ -79,6 +79,11 @@ def geom_path(g: ogr.Geometry) -> MplPath:
     if not verts:
         return MplPath(np.zeros((0, 2)))
     return MplPath(np.asarray(verts), codes)
+
+
+def _valid(g: ogr.Geometry) -> ogr.Geometry:
+    """Geçersiz geometri için GEOS onarımı (yalnız görüntü hesabı; kaynak geometri değişmez)."""
+    return g if g.IsValid() else g.MakeValid()
 
 
 def display_simplify(g: ogr.Geometry, tol: float) -> tuple[ogr.Geometry, dict[str, int]]:
@@ -245,6 +250,7 @@ class Composer:
 
     # --- ana akış ---------------------------------------------------------------------------------------------------
     def compose(self) -> Sheet:
+        self.sheet.blockers.extend(dict(b) for b in getattr(self.res, "blockers", []) or [])
         self._frames()
         self._map()
         self._place_title()     # veri üstünde olmayan iç konum yoksa RelayoutForTitle
@@ -336,12 +342,17 @@ class Composer:
         # 3) tematik
         self._thematic()
         # 4) iç su dolgusu (yalnız çalışma alanı DIŞINDA; alan içindeki su değerleri water_policy'ye göre gösterilir)
+        self.inland_water_outside_drawn = False
+        frame_poly = self._rect_display(self.map_box)
         for lid in by_role.get("inland_water", []):
             for g, _ in self._vec(lid).features:
                 if g is None or g.IsEmpty():
                     continue
                 outside = g.Difference(self.study_union)
                 if outside is not None and not outside.IsEmpty():
+                    vis = outside.Intersection(frame_poly)
+                    if vis is not None and not vis.IsEmpty() and vis.GetArea() * self.mm_per_unit ** 2 > 0.05:
+                        self.inland_water_outside_drawn = True
                     s, _q = display_simplify(outside, self.simplify_tol)
                     self.ax.add_patch(PathPatch(geom_path(s), fc=self.C["inland_water"], ec="none", zorder=4))
         self.context_visible = self._context_outside_visible()
@@ -379,14 +390,23 @@ class Composer:
 
     def _context_outside_visible(self) -> bool:
         """Çerçevede çalışma alanı, deniz, bağlam karası veya iç su ile örtülmeyen alan var mı (lejant dürüstlüğü)."""
-        fr = self._rect_display(self.map_box)
-        cover = self.study_union.Clone()
-        for role in ("sea", "context_land", "inland_water"):
-            for lid in self.by_role.get(role, []):
-                cover = cover.Union(self._vec(lid).union())
-        rest = fr.Difference(cover)
-        area_mm2 = 0.0 if rest is None or rest.IsEmpty() else rest.GetArea() * self.mm_per_unit ** 2
+        # rasterleştirilmiş sayım (0,25 mm hücre): neredeyse çakışan kıyı çizgilerinde GEOS topoloji hatalarına dayanıklı
+        mb = self.map_box
+        res_mm = 0.25
+        nx = max(1, int(round((mb[2] - mb[0]) / res_mm))); ny = max(1, int(round((mb[3] - mb[1]) / res_mm)))
+        ds = gdal.GetDriverByName("MEM").Create("", nx, ny, 1, gdal.GDT_Byte)
+        fx0, fy0, fx1, fy1 = self.frame
+        ds.SetGeoTransform((fx0, (fx1 - fx0) / nx, 0, fy1, 0, -(fy1 - fy0) / ny))
+        ds.SetProjection(self.res.display_crs.ExportToWkt())
+        geoms = [self.study_union] + [g for role in ("sea", "context_land", "inland_water")
+                                      for lid in self.by_role.get(role, []) for g, _ in self._vec(lid).features
+                                      if g is not None and not g.IsEmpty()]
+        _ds, lyr = _mem_layer(geoms, self.res.display_crs)
+        gdal.RasterizeLayer(ds, [1], lyr, burn_values=[1])
+        uncovered = int((ds.ReadAsArray() == 0).sum())
+        area_mm2 = uncovered * res_mm * res_mm * ((mb[2] - mb[0]) / (nx * res_mm)) * ((mb[3] - mb[1]) / (ny * res_mm))
         self.sheet.record["context_outside_visible_mm2"] = round(area_mm2, 3)
+        self.sheet.record["context_outside_visible_method"] = f"rasterized coverage count at {res_mm} mm"
         return area_mm2 > 0.5
 
     def _vec(self, lid: str) -> VectorLayer:
@@ -521,6 +541,10 @@ class Composer:
             state = np.where(np.isfinite(arr), sym.VALID, sym.NODATA).astype(np.uint8)
             idx, state = self.mapping.classify(arr, state)
             rgba = self.mapping.colorize(idx, state)
+            self.class_area: dict[str, float] = {}
+            for g, i in zip(geoms, idx):
+                if int(i) >= 0 and ogr.GT_Flatten(g.GetGeometryType()) != ogr.wkbPoint:
+                    self.class_area[str(int(i))] = self.class_area.get(str(int(i)), 0.0) + g.GetArea()
             for g, c in zip(geoms, rgba):
                 s, _ = display_simplify(g, self.simplify_tol)
                 if th_lay["kind"] == "point":
@@ -542,34 +566,43 @@ class Composer:
 
     # --- panel: konum haritası, lejant, bilgi ---------------------------------------------------------------------------
     def _panel(self) -> None:
+        """Sağ panel: üstte konum haritası, altında lejant, en altta kısa kaynak/izdüşüm. Kutu yükseklikleri
+        içerikten gelir (boş çerçeve yok); artan yer lejant ile bilgi bloğu arasında çerçevesiz kalır."""
         px0, py0, px1, py1 = self.panel_box
         pad = self.SP["panel_padding"]
         y = py1
-        # konum haritası
-        loc_h = (px1 - px0) * self.lay.get("locator_height_fraction", 0.62)
-        loc_box = [px0, y - loc_h, px1, y]
-        ok = self._locator(loc_box)
-        if ok:  # konum haritası yoksa yer bırakılmaz; engelleyici kaydedilir (sahte öğe çizilmez)
+        plan = self._locator_plan(px1 - px0)
+        if plan is not None:
+            loc_box = [px0, y - plan["height"], px1, y]
+            self._country_locator(loc_box, plan)
             self.sheet.boxes["locator"] = loc_box
             y = loc_box[1] - self.SP["block_gap"]
-        # bilgi kutusu (alttan)
-        info_lines = self._info_lines(px1 - px0 - 2 * pad)
-        info_h = pad * 2 + sum(self.line_h(e) for _, e in info_lines) + 1.5
+        else:
+            loc_h = (px1 - px0) * self.lay.get("locator_height_fraction", 0.62)
+            loc_box = [px0, y - loc_h, px1, y]
+            if self._locator(loc_box):  # yoksa yer bırakılmaz; engelleyici kaydedilir (sahte öğe çizilmez)
+                self.sheet.boxes["locator"] = loc_box
+                y = loc_box[1] - self.SP["block_gap"]
+        # bilgi bloğu (alttan): çerçevesiz, ince ayırıcı çizgiyle; yükseklik içerikten
+        info_lines = self._info_lines(px1 - px0)
+        info_h = sum(self.line_h(e) for _, e in info_lines) + 1.2
         info_box = [px0, py0, px1, py0 + info_h]
         self.sheet.boxes["info"] = info_box
-        self.page.add_patch(Rectangle((info_box[0], info_box[1]), px1 - px0, info_h, fill=False, ec=self.C["frame"],
-                                      lw=lw(self.L["panel_frame"]), zorder=20))
-        ty = info_box[3] - pad
+        self.page.plot([px0, px1], [info_box[3] + 0.6] * 2, color=self.C["frame"], lw=lw(self.L["panel_rule"]),
+                       zorder=20, solid_capstyle="butt")
+        ty = info_box[3]
         for s, el in info_lines:
             ty -= self.line_h(el)
-            self.text(px0 + pad, ty + 0.25 * self.line_h(el), s, el, container="info",
+            self.text(px0, ty + 0.25 * self.line_h(el), s, el, container="info",
                       color=self.C["primary_ink"] if el == "panel_heading" else self.C["secondary_ink"])
-        # lejant (arada kalan alan)
-        leg_box = [px0, info_box[3] + self.SP["block_gap"], px1, y]
+        # lejant: üstten, içerik yüksekliğinde
+        limit = info_box[3] + self.SP["block_gap"]
+        bottom = self._legend([px0, limit, px1, y])
+        leg_box = [px0, bottom, px1, y]
         self.sheet.boxes["legend"] = leg_box
         self.page.add_patch(Rectangle((leg_box[0], leg_box[1]), px1 - px0, leg_box[3] - leg_box[1], fill=False,
                                       ec=self.C["frame"], lw=lw(self.L["panel_frame"]), zorder=20))
-        self._legend(leg_box)
+        self.sheet.record["panel_layout"] = {"policy": "content_height", "free_mm": round(bottom - limit, 3)}
 
     def _info_lines(self, width: float) -> list[tuple[str, str]]:
         out: list[tuple[str, str]] = []
@@ -587,32 +620,26 @@ class Composer:
         self.sheet.record["projection_text"] = {"method": method, "datum": datum, "authority_code": code,
                                                 "central_meridian": cm}
         key = "tr" if self.locale.startswith("tr") else "en"
+        # paftada kısa metin: izdüşüm + datum (+ yalnız doğrulanmış yetkili kod); ayrıntı manifest ve altyazıdadır.
+        # graticule koordinatları görüntü CRS'inin KENDİ coğrafi tabanındadır (datum dönüşümü yok).
+        dshort = self.tr.t(f"datum.{datum}") if datum and self.tr.has(f"datum.{datum}") else datum
+        proj = ", ".join(parts) + (f" · {dshort}" if dshort else "") + (f" · {code}" if code else "")
+        self.sheet.record["projection_text"]["on_sheet"] = proj
+        self.sheet.record["projection_text"]["authority_code_policy"] = \
+            "shown only when the display CRS carries a verified authority code; otherwise omitted on the sheet"
+        src = "; ".join(a[key] for a in self.res.attribution)
         if self.lay.get("info_style") == "compact":
-            # küçük paftalar: aynı bilgiler başlıksız; koordinat datumu görüntü CRS'inin datumu ile aynıdır
-            for ln in self.wrap(", ".join(parts) + " · " + datum + " · " +
-                                (self.tr.t("panel.authority_code", code=code) if code else self.tr.t("panel.no_authority_code")),
-                                "panel_text", width):
+            for ln in self.wrap(self.tr.t("panel.projection") + ": " + proj, "panel_text", width):
                 out.append((ln, "panel_text"))
-            src = self.tr.t("panel.source") + ": " + "; ".join(a[key] for a in self.res.attribution)
-            for ln in self.wrap(src, "panel_text", width):
+            for ln in self.wrap(self.tr.t("panel.source") + ": " + src, "panel_text", width):
                 out.append((ln, "panel_text"))
             return out
         out.append((self.tr.t("panel.projection"), "panel_heading"))
-        for ln in self.wrap(", ".join(parts), "panel_text", width):
-            out.append((ln, "panel_text"))
-        for ln in self.wrap(f"{datum} · " + (self.tr.t("panel.authority_code", code=code) if code
-                                             else self.tr.t("panel.no_authority_code")), "panel_text", width):
-            out.append((ln, "panel_text"))
-        out.append((self.tr.t("panel.coordinates"), "panel_heading"))
-        # graticule koordinatları görüntü CRS'inin KENDİ coğrafi tabanındadır (datum dönüşümü yok): datum adı görüntü
-        # CRS kaydından alınır; GDAL'ın kopyalanan coğrafi CS için ürettiği "Unknown datum based upon…" adı kullanılmaz
-        for ln in self.wrap(self.tr.t("panel.coordinates_value", datum=datum or self.gf.geog.GetName()),
-                            "panel_text", width):
+        for ln in self.wrap(proj, "panel_text", width):
             out.append((ln, "panel_text"))
         out.append((self.tr.t("panel.source"), "panel_heading"))
-        for a in self.res.attribution:
-            for ln in self.wrap(a[key], "panel_text", width):
-                out.append((ln, "panel_text"))
+        for ln in self.wrap(src, "panel_text", width):
+            out.append((ln, "panel_text"))
         return out
 
     # --- lejant ---------------------------------------------------------------------------------------------------------
@@ -653,20 +680,40 @@ class Composer:
                 items.append({"type": "swatch", "rgba": list(m.special[code]), "label": self.tr.t(key),
                               "state": sym.STATE_NAMES[code]})
         if self.by_role.get("sea"):
-            items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["sea"])), "label": self.tr.t("fill.sea"),
-                          "state": "context_sea"})
-        if self.by_role.get("inland_water"):
+            items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["sea"])),
+                          "label": self.tr.t("fill.sea_context"), "state": "context_sea"})
+        if self.by_role.get("inland_water") and getattr(self, "inland_water_outside_drawn", True):
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["inland_water"])),
-                          "label": self.tr.t("line.inland_water"), "state": "context_inland_water"})
+                          "label": self.tr.t("fill.inland_water_context"), "state": "context_inland_water"})
         if self.context_visible:
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_outside"])),
                           "label": self.tr.t("fill.context_outside"), "state": "context_outside"})
         items.append({"type": "line", "role": "study_area", "label": self.tr.t("line.study_area")})
+        backing, basis = self._representative_rgba()
         if self.by_role.get("admin_district"):
-            items.append({"type": "line", "role": "district", "label": self.tr.t("line.district")})
+            items.append({"type": "line", "role": "district", "label": self.tr.t("line.district"),
+                          "backing_rgba": backing, "backing_basis": basis})
         if self.by_role.get("admin_neighborhood"):
-            items.append({"type": "line", "role": "neighborhood", "label": self.tr.t("line.neighborhood")})
+            items.append({"type": "line", "role": "neighborhood", "label": self.tr.t("line.neighborhood"),
+                          "backing_rgba": backing, "backing_basis": basis})
         return items
+
+    def _representative_rgba(self) -> tuple[list[int], str]:
+        """İç sınır çizgilerinin haritada üstüne çizildiği tematik yüzeyin temsilî rengi: görüntüde en çok hücre
+        kaplayan sınıf (yoksa orta sınıf / renk ölçeğinin ortası). Çizgi örneği bu zemin üstünde gösterilir."""
+        m = self.mapping
+        counts = ((getattr(self, "display", None) and self.display.stats.get("class_counts"))
+                  or getattr(self, "class_area", None) or {})
+        if m.kind in ("classified", "categorical") and m.classes:
+            if counts:
+                k = max(sorted(counts), key=lambda c: counts[c])
+                c = next((c for c in m.classes if str(c.index) == str(k)), None)
+                if c is not None:
+                    return [int(v) for v in c.rgba], f"dominant displayed class by area (index {c.index})"
+            c = m.classes[len(m.classes) // 2]
+            return [int(v) for v in c.rgba], f"middle class (index {c.index})"
+        row = m.lut[len(m.lut) // 2]
+        return [int(v) for v in row], "colour-scale midpoint"
 
     def _closed_label(self, a: float, b: float, d: int) -> str:
         # alt sınırı kapalı ilk sınıf: [a, b] → "≥ a ve ≤ b" / "≥ a and ≤ b"
@@ -680,7 +727,8 @@ class Composer:
               "inland_water": (self.C["water_outline"], self.L["water_outline"], 1.0)}[role]
         return {"color": st[0], "lw": lw(st[1]), "alpha": st[2]}
 
-    def _legend(self, box: list[float]) -> None:
+    def _legend(self, box: list[float]) -> float:
+        """Lejant içeriğini ``box`` üst kenarından çizer; ``box[1]`` alt sınırdır. Döner: içeriğin alt kenarı."""
         pad = self.SP["panel_padding"]
         x0, y0, x1, y1 = box
         q = self.spec["semantics"]
@@ -697,10 +745,10 @@ class Composer:
         row = sh + gap
         avail = y - (y0 + pad)
         full_w = x1 - x0 - 2 * pad
-        if self.tp["choice"] is None and self.tp["block_w"] <= full_w:
+        reserve_tools = self.tp["choice"] is None and self.tp["block_w"] <= full_w
+        if reserve_tools:
             # kuzey oku + ölçek için lejant çerçevesinin altında yer ayrılır (çerçevede veri örtmeyen yer yok)
             avail -= self.tp["block_h"] + 2.0
-            self.tp["panel_box"] = [x0 + pad, y0 + pad, x0 + pad + self.tp["block_w"], y0 + pad + self.tp["block_h"]]
         has_cbar = any(it["type"] == "colorbar" for it in items)
         n_rows = sum(1 for it in items if it["type"] != "colorbar")
         cbar_h = row * 6.5 if has_cbar else 0.0
@@ -728,6 +776,7 @@ class Composer:
         self.sheet.record["legend"] = {"items": items, "columns": cols, "layout_mode": mode,
                                        "row_height_mm": round(row, 3), "mapping_id": self.mapping.mapping_id()}
         start_y = y
+        lowest = y
         for n, it in enumerate(items):
             c = n // per_col if cols == 2 else 0
             if cols == 2 and n % per_col == 0:
@@ -735,6 +784,7 @@ class Composer:
             xs = x0 + pad + c * col_w
             if it["type"] == "colorbar":
                 y = self._colorbar(xs, y, sw, row * 6.5 - gap)
+                lowest = min(lowest, y)
                 continue
             y -= row
             if it["type"] == "swatch":
@@ -743,14 +793,25 @@ class Composer:
                                               lw=lw(0.08), zorder=22))
             else:
                 ls = self._line_style(it["role"])
-                if it["role"] in ("district", "neighborhood"):
-                    self.page.add_patch(Rectangle((xs, y + gap / 2), sw, sh, fc=self.C["legend_line_sample_background"],
+                if it.get("backing_rgba") is not None:
+                    # haritadaki çizgi tematik yüzey üstünde çizilir: örnek aynı çizgiyi temsilî tematik renk üstünde
+                    # gösterir (kalınlık, renk, saydamlık haritayla birebir)
+                    self.page.add_patch(Rectangle((xs, y + gap / 2), sw, sh, fc=np.asarray(it["backing_rgba"]) / 255.0,
                                                   ec="none", zorder=22))
-                self.page.plot([xs + 0.6, xs + sw - 0.6], [y + gap / 2 + sh / 2] * 2, color=ls["color"], lw=ls["lw"],
+                self.page.plot([xs, xs + sw], [y + gap / 2 + sh / 2] * 2, color=ls["color"], lw=ls["lw"],
                                alpha=ls["alpha"], zorder=23, solid_capstyle="butt")
+                it["line_style"] = {"color": ls["color"], "width_mm": round(ls["lw"] / PT_PER_MM, 4),
+                                    "alpha": ls["alpha"]}
             self.text(xs + sw + self.SP["legend_label_gap"], y + gap / 2 + sh / 2, it["label"], "legend_label",
                       va="center_baseline", container="legend")
             it["swatch_box_mm"] = [round(xs, 3), round(y + gap / 2, 3), round(xs + sw, 3), round(y + gap / 2 + sh, 3)]
+            lowest = min(lowest, y)
+        y = lowest
+        if reserve_tools:
+            ty = y - 2.0 - self.tp["block_h"]
+            self.tp["panel_box"] = [x0 + pad, ty, x0 + pad + self.tp["block_w"], ty + self.tp["block_h"]]
+            y = ty
+        return y - pad
 
     def _colorbar(self, x: float, ytop: float, w: float, h: float) -> float:
         m = self.mapping
@@ -799,6 +860,141 @@ class Composer:
         return ticks
 
     # --- konum haritası -------------------------------------------------------------------------------------------------
+    def _locator_plan(self, width: float) -> dict[str, Any] | None:
+        """Bağlam kaydından ülke konum haritası (WGS 84 → ülke merkezli LAEA, yalnız dönüşümsüz izdüşüm).
+        Kısıtlı geometriler (çalışma alanı, ilçe) bu haritaya hiç taşınmaz; şehir konumu kaynağı belli bir yer
+        noktasıdır (sınır değildir). Görüntü datumu bağlam datumuyla aynıysa ana harita çerçevesi de çizilir."""
+        L = (self.res.context or {}).get("locator")
+        if not L:
+            return None
+        wgs = L["crs"].Clone(); wgs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        c = L["country"].Centroid()
+        lcrs = osr.SpatialReference(); lcrs.CopyGeogCSFrom(wgs)
+        lcrs.SetLAEA(round(c.GetY(), 1), round(c.GetX(), 1), 0, 0)
+        lcrs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        ct = osr.CoordinateTransformation(wgs, lcrs)
+
+        def tf(g: ogr.Geometry) -> ogr.Geometry:
+            g = g.Clone(); g.Transform(ct)
+            return g
+        country = tf(L["country"])
+        x0, x1, y0, y1 = country.GetEnvelope()
+        pad = 0.07 * max(x1 - x0, y1 - y0)
+        b = [x0 - pad, y0 - pad, x1 + pad, y1 + pad]
+        aspect = (b[2] - b[0]) / (b[3] - b[1])
+        hmax = width * float(self.lay.get("locator_height_fraction", 0.62))
+        h = min(max(width / aspect, width * 0.3), hmax)
+        ext = geo.expand_to_aspect(b, width / h)
+        pt = ogr.Geometry(ogr.wkbPoint); pt.AddPoint_2D(L["place"]["lon"], L["place"]["lat"]); pt.Transform(ct)
+        # ana çerçeve çizimi yalnız aynı datumda (yalnız dönüşüm/izdüşüm, datum dönüşümü YOK)
+        dgeog = osr.SpatialReference(); dgeog.CopyGeogCSFrom(self.res.display_crs)
+        cgeog = osr.SpatialReference(); cgeog.CopyGeogCSFrom(wgs)
+        same = bool(hcrs.equivalent(dgeog, cgeog))
+        frame_geom = None
+        if same:
+            d2 = self.res.display_crs.Clone(); d2.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+            ct2 = osr.CoordinateTransformation(d2, lcrs)
+            frame_geom = self._frame_ring_display(); frame_geom.Transform(ct2)
+        return {"L": L, "lcrs": lcrs, "country": country, "others": [tf(g) for g in L["land_others"]],
+                "ocean": [tf(g) for g in L["ocean"]], "lakes": [tf(g) for g in L["lakes"]], "place": pt,
+                "ext": ext, "height": h, "same_datum": same, "frame": frame_geom,
+                "lon0": round(c.GetX(), 1), "lat0": round(c.GetY(), 1)}
+
+    def _frame_ring_display(self) -> ogr.Geometry:
+        fx0, fy0, fx1, fy1 = self.frame
+        ring = ogr.Geometry(ogr.wkbLinearRing)
+        pts = [(fx0 + (fx1 - fx0) * t, fy0) for t in np.linspace(0, 1, 20)] + \
+              [(fx1, fy0 + (fy1 - fy0) * t) for t in np.linspace(0, 1, 20)] + \
+              [(fx1 - (fx1 - fx0) * t, fy1) for t in np.linspace(0, 1, 20)] + \
+              [(fx0, fy1 - (fy1 - fy0) * t) for t in np.linspace(0, 1, 21)]
+        for x, y in pts:
+            ring.AddPoint_2D(x, y)
+        p = ogr.Geometry(ogr.wkbPolygon); p.AddGeometry(ring)
+        return p
+
+    def _frame_geographic_bounds(self) -> list[float]:
+        """Ana harita çerçevesinin, görüntü CRS'inin KENDİ coğrafi tabanındaki sınırları (datum dönüşümü yok)."""
+        r = self._frame_ring_display().GetGeometryRef(0)
+        ll = self.gf.to_geo([(r.GetX(i), r.GetY(i)) for i in range(r.GetPointCount())])
+        return [min(p[0] for p in ll), min(p[1] for p in ll), max(p[0] for p in ll), max(p[1] for p in ll)]
+
+    def _country_locator(self, box: list[float], P: dict[str, Any]) -> None:
+        C = self.C
+        ext = P["ext"]
+        bw, bh = box[2] - box[0], box[3] - box[1]
+        ax = self.fig.add_axes((box[0] / self.W, box[1] / self.H, bw / self.W, bh / self.H))
+        ax.set_xlim(ext[0], ext[2]); ax.set_ylim(ext[1], ext[3]); ax.set_axis_off(); ax.set_zorder(2)
+        ax.add_patch(Rectangle((ext[0], ext[1]), ext[2] - ext[0], ext[3] - ext[1], fc=C["locator_background"],
+                               ec="none", zorder=0))
+        for g in P["ocean"]:
+            ax.add_patch(PathPatch(geom_path(g), fc=C["locator_water"], ec="none", zorder=1))
+        for g in P["others"]:  # komşu kara: nötr, sınır çizgisi YOK (sınır görüş açısı kararı açık)
+            ax.add_patch(PathPatch(geom_path(g), fc=C["locator_neighbour_land"], ec=C["locator_neighbour_land"],
+                                   lw=lw(0.05), zorder=2))
+        ax.add_patch(PathPatch(geom_path(P["country"]), fc=C["locator_land"], ec=C["locator_line"],
+                               lw=lw(self.L["locator_country"]), zorder=3, joinstyle="round"))
+        for g in P["lakes"]:
+            ax.add_patch(PathPatch(geom_path(g), fc=C["locator_water"], ec="none", zorder=4))
+        if P["frame"] is not None:
+            ax.add_patch(PathPatch(geom_path(P["frame"]), fc="none", ec=C["locator_highlight"],
+                                   lw=lw(self.L["locator_highlight"]), zorder=5))
+        self.page.add_patch(Rectangle((box[0], box[1]), bw, bh, fill=False, ec=self.C["frame"],
+                                      lw=lw(self.L["panel_frame"]), zorder=20))
+
+        def mm(x: float, y: float) -> tuple[float, float]:
+            return (box[0] + (x - ext[0]) / (ext[2] - ext[0]) * bw, box[1] + (y - ext[1]) / (ext[3] - ext[1]) * bh)
+        mx, my = mm(P["place"].GetX(), P["place"].GetY())
+        r = self.SP.get("locator_marker_radius", 0.9)
+        self.page.add_patch(Circle((mx, my), r + 0.35, fc=C["page_background"], ec="none", zorder=24))
+        self.page.add_patch(Circle((mx, my), r, fc=C["locator_highlight"], ec="none", zorder=25))
+        mbox = [mx - r - 0.35, my - r - 0.35, mx + r + 0.35, my + r + 0.35]
+        key = "tr" if self.locale.startswith("tr") else "en"
+        name = P["L"]["country_names"].get(key)
+        label = None
+        if name:
+            pc = P["country"].PointOnSurface()
+            lx, ly = mm(pc.GetX(), pc.GetY())
+            s = upper(name, self.locale)
+            w, h, _ = self.measure(s, "locator_label")
+            for dy in (0.0, -2.5, 2.5, -4.5):
+                lb = [lx - w / 2, ly + dy - h / 2, lx + w / 2, ly + dy + h / 2]
+                if not _box_overlap(lb, mbox, 1.0) and lb[0] > box[0] + 1 and lb[2] < box[2] - 1:
+                    self.text(lx, ly + dy, s, "locator_label", ha="center", va="center", container="locator",
+                              color=C["secondary_ink"])
+                    label = {"text": s, "offset_mm": dy}
+                    break
+        # tutarlılık QA: yer noktası ana harita çerçevesinin coğrafi sınırları içinde mi? (dönüşüm uygulanmaz;
+        # görüntü datumu ≠ WGS 84 ise fark metre mertebesinde, 1:50M bağlam genelleştirmesinin (km) çok altında)
+        gb = self._frame_geographic_bounds()
+        tol = float(self.style.get("locator_consistency_tolerance_deg", 0.1))
+        lon, lat = P["L"]["place"]["lon"], P["L"]["place"]["lat"]
+        inside = gb[0] - tol <= lon <= gb[2] + tol and gb[1] - tol <= lat <= gb[3] + tol
+        if not inside:
+            self.sheet.blockers.append({"code": "locator_marker_outside_map_extent", "element": "locator",
+                                        "detail": {"place": P["L"]["place"]["name"], "lonlat": [lon, lat],
+                                                   "frame_geographic_bounds": gb}})
+        self.sheet.record["locator"] = {
+            "mode": "country_context", "country_code": P["L"]["country_code"],
+            "resources": P["L"]["resources"],
+            "projection": {"method": "Lambert Azimuthal Equal Area", "lat0": P["lat0"], "lon0": P["lon0"],
+                           "datum": "WGS 84 (context source datum; conversion only)"},
+            "window_lonlat": P["L"]["window_lonlat"],
+            "neighbour_land": "neutral fill, no neighbour boundaries drawn (boundary point-of-view decision open)",
+            "marker": {"source": "natural_earth.populated_places_50m", "name": P["L"]["place"]["name"],
+                       "featurecla": P["L"]["place"]["featurecla"], "lonlat_wgs84": [lon, lat],
+                       "positional_semantics": P["L"]["place"]["semantics"],
+                       "meaning": "representative city location; not a boundary or the study area",
+                       "box_mm": [round(v, 3) for v in mbox]},
+            "main_frame_outline": ("drawn: display datum equals context datum (conversion only)" if P["same_datum"]
+                                   else "not drawn: display datum differs from WGS 84 and no verified datum "
+                                        "transformation is authorized (OD-2); restricted geometries are not transformed"),
+            "restricted_geometry_transformed": False,
+            "consistency_check": {"method": "marker lon/lat compared with main-frame bounds in the display CRS's own "
+                                            "geographic base, without datum transformation",
+                                  "frame_geographic_bounds": [round(v, 6) for v in gb], "tolerance_deg": tol,
+                                  "status": "PASS" if inside else "FAIL"},
+            "country_label": label, "box_mm": [round(v, 3) for v in box]}
+
     def _locator(self, box: list[float]) -> bool:
         lids = self.by_role.get("locator_country", [])
         if not lids:
@@ -1106,7 +1302,75 @@ class Composer:
                     p = g if ogr.GT_Flatten(g.GetGeometryType()) == ogr.wkbPoint else g.PointOnSurface()
                     try_place(name, p.GetX(), p.GetY(), "place_label", self.C["secondary_ink"], None, None,
                               f"{lid}:{name}")
+        self._water_labels(rec, obstacles, placed)
         self.sheet.record["labels"] = rec
+
+    def _water_labels(self, rec: dict[str, Any], obstacles: list[list[float]], placed: list[list[float]]) -> None:
+        """Deniz/su adları: yalnız ``label_field`` taşıyan bağlam katmanlarından; etiket kutusu tamamen görünür su
+        alanında (çalışma alanı dışında) olmalı, veri/başlık/araçlarla çakışmamalı. Kaynak ad özgün dilde (TR) kalır;
+        diğer dilde yalnız doğrulanmış tekil karşılık varsa yazılır, yoksa etiket atlanır (çeviri uydurulmaz)."""
+        lays = [lay for lay in self.spec["spatial"]["reference_layers"]
+                if lay.get("label_field") and lay["role"] in ("sea", "inland_water")]
+        if not lays or self.spec["presentation"].get("annotation_policy") == "none":
+            return
+        ex = (self.res.context or {}).get("exonyms", {})
+        mb = self.map_box
+        fr = self._rect_display(mb)
+        tr_loc = self.locale.startswith("tr")
+        cands = []
+        for lay in lays:
+            for g, a in self._vec(lay["layer_id"]).features:
+                n = a.get(lay["label_field"])
+                if g is None or not n:
+                    continue
+                vis = _valid(g).Intersection(fr)
+                if vis is None or vis.IsEmpty():
+                    continue
+                try:
+                    vis = vis.Difference(_valid(self.study_union))
+                except RuntimeError:  # kıyı topolojisi çakışması: kutu-veri örtüşme denetimi yine uygulanır
+                    pass
+                if vis is None or vis.IsEmpty():
+                    continue
+                parts = polygons_of(vis)
+                if not parts:
+                    continue
+                part = max(parts, key=lambda p: p.GetArea())
+                cands.append((-part.GetArea(), str(n), part, lay["layer_id"]))
+        step = (self.frame[2] - self.frame[0]) / 24
+        for neg, n, part, lid in sorted(cands, key=lambda t: (t[0], t[1])):
+            fid = f"{lid}:{n}"
+            name = n if tr_loc else (ex.get(n) or {}).get("en")
+            if not name:
+                rec["unplaced"].append({"feature": fid, "reason": "no_verified_exonym"}); continue
+            s = upper(name, self.locale)
+            w, h, _ = self.measure(s, "water_label")
+            if -neg * self.mm_per_unit ** 2 < w * h * 2.0:
+                rec["unplaced"].append({"feature": fid, "reason": "feature_too_small_at_scale"}); continue
+            c = part.Centroid()
+            x0, x1, y0, y1 = part.GetEnvelope()
+            pts = [(x0 + step * (i + 0.5), y0 + step * (j + 0.5))
+                   for i in range(int((x1 - x0) / step) + 1) for j in range(int((y1 - y0) / step) + 1)]
+            pts.sort(key=lambda p: ((p[0] - c.GetX()) ** 2 + (p[1] - c.GetY()) ** 2, p))
+            ok = False
+            for x, y in pts:
+                mx, my = self._to_mm(x, y)
+                box = [mx - w / 2 - 0.8, my - h / 2 - 0.6, mx + w / 2 + 0.8, my + h / 2 + 0.6]
+                if box[0] < mb[0] + 1 or box[2] > mb[2] - 1 or box[1] < mb[1] + 1 or box[3] > mb[3] - 1:
+                    continue
+                if any(_box_overlap(box, o, 0.8) for o in obstacles + placed):
+                    continue
+                if not self._rect_display(box).Within(part) or self._overlap_area(box) > 0.0:
+                    continue
+                self.text(mx, my, s, "water_label", ha="center", va="center", color=self.C["water_label"],
+                          container="map_frame")
+                placed.append(box)
+                rec["placed"].append({"feature": fid, "text": s, "rule": "label box entirely on visible water "
+                                                                         "outside the study area"})
+                ok = True
+                break
+            if not ok:
+                rec["unplaced"].append({"feature": fid, "reason": "no_position_entirely_on_water"})
 
     def _north_arrow(self, cx: float, cy: float, w: float, h: float, ang: float) -> None:
         a = math.radians(-ang)
@@ -1123,25 +1387,26 @@ class Composer:
 
     def _scale_bar(self, x: float, y: float, sb: dict[str, Any]) -> None:
         L = sb["display_length_mm"]
-        n = sb["segments"]
-        h = 1.6
-        for i in range(n):
+        ticks = sb["ticks_m"]
+        h = 1.1
+        fr = [t / sb["length_m"] for t in ticks]
+        for i in range(len(ticks) - 1):
             fc = self.C["scale_fill_dark"] if i % 2 == 0 else self.C["scale_fill_light"]
-            self.page.add_patch(Rectangle((x + L * i / n, y), L / n, h, fc=fc, ec=self.C["primary_ink"],
-                                          lw=lw(self.L["scale_bar_outline"]), zorder=24))
+            self.page.add_patch(Rectangle((x + L * fr[i], y), L * (fr[i + 1] - fr[i]), h, fc=fc, ec=self.C["primary_ink"],
+                                          lw=lw(self.L["scale_bar_outline"]), zorder=24, joinstyle="miter"))
         labels, unit, _ = self._scale_texts(sb)
-        for i, s in enumerate(labels):
-            self.text(x + L * i / n, y + h + 0.9, s, "scale_label", ha="center", va="bottom", container="map_frame")
+        for f, s in zip(fr, labels):
+            self.text(x + L * f, y + h + 0.9, s, "scale_label", ha="center", va="bottom", container="map_frame")
         last_w = self.measure(labels[-1], "scale_label")[0]
         self.text(x + L + last_w / 2 + 1.2, y + h + 0.9, unit, "scale_label", va="bottom", container="map_frame")
         sb["bar_box_mm"] = [x, y, x + L, y + h]
         sb["labels"] = labels
 
     def _scale_texts(self, sb: dict[str, Any]) -> tuple[list[str], str, list[float]]:
-        """Ölçek etiketleri: her değer kendi gereken ondalığıyla (0, 2,5, 5, 7,5, 10); birim ayrı."""
-        n = sb["segments"]
+        """Ölçek etiketleri: yuvarlak bölüm sınırları (ör. 0, 5, 10, 20, 30), her değer kendi gereken ondalığıyla;
+        birim ayrı."""
         unit_km = sb["label_unit"] == "km"
-        vals = [sb["length_m"] * i / n / (1000 if unit_km else 1) for i in range(n + 1)]
+        vals = [t / (1000 if unit_km else 1) for t in sb["ticks_m"]]
         labels = [self.tr.number(v, decimals_for([v])) for v in vals]
         return labels, self.tr.t("unit.km" if unit_km else "unit.m"), vals
 

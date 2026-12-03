@@ -14,7 +14,7 @@
     "subtle_line": "#89929A",
     "context_outside": "#EDECE6",
     "sea": "#C4DAEC",
-    "inland_water": "#9DBDD9",
+    "inland_water": "#C4F2FA",
     "water_outline": "#7E98AB",
     "nodata": "#B4B4B4",
     "quality_excluded": "#7C7C7C",
@@ -27,11 +27,14 @@
     "neighborhood_line": "#FFFFFF",
     "context_line": "#9AA2A9",
     "graticule_line": "#89929A",
-    "locator_land": "#E4E4DA",
-    "locator_line": "#89929A",
+    "locator_background": "#F8F7F3",
+    "locator_water": "#D6E3EE",
+    "locator_neighbour_land": "#ECEBE5",
+    "locator_land": "#D3D1C6",
+    "locator_line": "#6F7A84",
     "locator_highlight": "#A8322D",
     "label_halo": "#F8F7F3",
-    "legend_line_sample_background": "#7F8C99",
+    "water_label": "#3B5F80",
     "scale_fill_dark": "#142B43",
     "scale_fill_light": "#FFFFFF"
   },
@@ -58,7 +61,7 @@
     "font_id": "stix_general",
     "faces": {"title": "bold", "subtitle": "italic", "legend_title": "bold", "legend_label": "regular",
               "panel_text": "regular", "panel_heading": "bold", "graticule_label": "regular", "scale_label": "regular",
-              "north_label": "bold", "place_label": "italic", "marker": "bold", "locator_label": "bold"},
+              "north_label": "bold", "place_label": "italic", "marker": "bold", "locator_label": "bold", "water_label": "italic"},
     "letter_spacing_note": "matplotlib has no tracking control; sea names use plain italic"
   },
   "spacing_mm": {
@@ -76,8 +79,9 @@
              "policy": "context only: hillshade is never multiplied into thematic colours; thematic layer is drawn opaque above it"},
   "graticule": {"target_lines": [3, 6], "candidate_steps_deg": [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 15, 30],
                 "densify_points": 256},
-  "scale_bar": {"target_fraction_of_frame": [0.14, 0.24], "segments": 4,
-                "nice_lengths_m": [1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000,
-                                   20000, 25000, 50000, 100000, 200000, 250000, 500000, 1000000]},
-  "north_arrow": {"height_mm": 9.0, "width_mm": 5.0}
+  "scale_bar": {"target_fraction_of_frame": [0.14, 0.24], "segments": 5,
+                "segments_note": "maximum number of main segments; intervals are always 1/2/5 x 10^k (see geo.scale_ticks)",
+                "nice_lengths_m": [1, 2, 3, 5, 10, 20, 30, 50, 100, 200, 300, 500, 1000, 2000, 3000, 5000, 10000,
+                                   20000, 30000, 50000, 100000, 200000, 300000, 500000, 1000000]},
+  "north_arrow": {"height_mm": 10.0, "width_mm": 4.2}
 }

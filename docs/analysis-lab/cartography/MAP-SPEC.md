@@ -125,6 +125,7 @@ Bu tablo `spec.field_table()` çıktısıdır; `tests/test_cartography_docs.py` 
 | presentation | `annotation_policy` | enum | evet | none\|names_from_context |
 | presentation | `temporal_display_policy` | enum | evet | undated_caption_required\|undated_not_time_dependent |
 | presentation | `district_labels` | bool | hayır | label district polygons (collision-aware) |
+| presentation | `locator` | object\|null | hayır | {'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name} — country locator from the Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed) |
 | governance | `output_class` | enum | evet | production\|synthetic_fixture\|local_preview |
 | governance | `source_restrictions` | 'inherit' | evet | restrictions are always inherited from inputs |
 | governance | `derived_access_class` | 'inherit'\|PUBLIC\|RESTRICTED\|UNKNOWN | evet | explicit value must equal the inherited class |

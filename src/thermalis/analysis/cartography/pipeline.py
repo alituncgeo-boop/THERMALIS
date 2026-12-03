@@ -238,6 +238,11 @@ def render_map(spec: dict[str, Any], ctx: ResolveContext | None, out_root: Path,
                   "font": registry.font_ref(style["typography"]["font_id"]),
                   "operations": [{k: o.get(k) for k in ("layer_id", "kind", "authorized")} for o in res.operations],
                   "locales": locales_of(spec)}
+    if res.context:
+        pres_basis["context_resources"] = (res.context.get("locator") or {}).get("resources", []) + \
+            ([res.context["exonym_resource"]] if res.context.get("exonym_resource") else [])
+        if res.context.get("exonyms"):
+            pres_basis["exonyms"] = res.context["exonyms"]
     if group is not None:
         pres_basis["comparison_group"] = group
     pres_id = "pres:" + fingerprint(pres_basis)[:24]

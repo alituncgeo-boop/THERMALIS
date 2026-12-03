@@ -52,6 +52,7 @@ DOMAIN_CODES = {"domain_land_provisional": 1, "domain_sea": 2, "domain_inland_wa
 class ResolveContext:
     data_source: Any = None            # thermalis.analysis.heat.data_client.DataSource
     analysis_root: Path | None = None  # <veri kökü>/analysis_lab
+    context_root: Path | None = None   # <veri kökü>/analysis_lab/cartography/context (yalnız kartografik bağlam)
 
 
 @dataclass
@@ -70,6 +71,8 @@ class Resolved:
     scientific_identity: dict[str, Any]
     gates: list[dict[str, Any]] = field(default_factory=list)
     blockers: list[dict[str, Any]] = field(default_factory=list)
+    # kartografik bağlam (Natural Earth vb.): bilimsel kimliğe, maskelere ve erişim sınıfına GİRMEZ
+    context: dict[str, Any] | None = None
 
 
 # --- HEAT sonuç adaptörü -------------------------------------------------------------------------------------------
@@ -172,6 +175,18 @@ def source_limitations(raw: Any) -> list[str]:
     return out
 
 
+def source_attribution(desc: dict[str, Any]) -> dict[str, str]:
+    """Paftadaki kaynak satırı: gerçek sağlayıcı (DATA tanımlayıcısındaki ``provenance.owner``). Sağlayıcı DATA'da
+    doğrulanmamışsa bu açıkça yazılır; katalog/ürün adı (marka) sağlayıcı yerine kullanılmaz."""
+    owner = str(((desc.get("provenance") or {}).get("owner")) or "").strip()
+    verified = bool(owner) and not owner.upper().startswith("UNVERIFIED")
+    if verified:
+        return {"tr": owner, "en": owner}
+    did = str(desc.get("dataset_id") or "")
+    code = did.split("/")[1].split("_")[0] if did.count("/") >= 1 else did
+    return {"tr": f"{code}: sağlayıcı doğrulanmamış", "en": f"{code}: provider unverified"}
+
+
 def data_source_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str, role: str, kind: str, band: int
                       ) -> RasterLayer | VectorLayer:
     if ctx.data_source is None:
@@ -185,9 +200,7 @@ def data_source_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str
         raise CartographyError("data_access_denied" if exc.status in (401, 403) else "data_access_error", exc.code)
     access = ((desc.get("access") or {}).get("classification") or (acc.get("conditions") or {}).get("classification")
               or (acc.get("access") or {}).get("classification") or "UNKNOWN")
-    title = desc.get("title") if isinstance(desc.get("title"), dict) else {}
-    attribution = {"tr": f"{title.get('tr') or ref['dataset_id'].split('/')[1]} (THERMALIS DATA, {pin.dataset_version})",
-                   "en": f"{title.get('en') or ref['dataset_id'].split('/')[1]} (THERMALIS DATA, {pin.dataset_version})"}
+    attribution = source_attribution(desc)
     prov = Provenance(kind="data_source", ident=pin.as_dict(), access=access,
                       license=str((desc.get("license") or {}).get("name") if isinstance(desc.get("license"), dict)
                                   else desc.get("license") or "unknown: not recorded in DATA descriptor"),
@@ -219,12 +232,32 @@ def load_layer(ctx: ResolveContext, lay: dict[str, Any]) -> RasterLayer | Vector
     ref = lay["ref"]
     args = dict(layer_id=lay["layer_id"], role=lay["role"], kind=lay.get("kind", "polygon_outline"))
     if ref["kind"] == "fixture":
-        return fixtures.load(ref["fixture_id"], band=lay.get("band", 1), **args)
-    if ref["kind"] == "heat_result":
-        return heat_result_layer(ctx, ref, **args)
-    if ref["kind"] == "data_source":
-        return data_source_layer(ctx, ref, band=lay.get("band", 1), **args)
-    raise CartographyError("unauthorized_ref_kind", ref["kind"])
+        out = fixtures.load(ref["fixture_id"], band=lay.get("band", 1), **args)
+    elif ref["kind"] == "heat_result":
+        out = heat_result_layer(ctx, ref, **args)
+    elif ref["kind"] == "data_source":
+        out = data_source_layer(ctx, ref, band=lay.get("band", 1), **args)
+    else:
+        raise CartographyError("unauthorized_ref_kind", ref["kind"])
+    if isinstance(out, VectorLayer):
+        out = linearize_curves(out)
+    return out
+
+
+def linearize_curves(v: VectorLayer) -> VectorLayer:
+    """Eğrisel geometriler (CurvePolygon, MultiSurface …) çizim, rasterleştirme ve kesişim için doğrusal halkalara
+    çevrilir (GDAL varsayılan yay adımı). Kaynak dosya değişmez; sayı geometri kalite kaydına yazılır."""
+    n = 0
+    feats = []
+    for g, a in v.features:
+        if g is not None and g.HasCurveGeometry():
+            g = g.GetLinearGeometry(); n += 1
+        feats.append((g, a))
+    if not n:
+        return v
+    v.features = feats
+    v.curved_features_linearized = n  # type: ignore[attr-defined]
+    return v
 
 
 # --- CRS işlemleri ----------------------------------------------------------------------------------------------------
@@ -466,6 +499,50 @@ def resolve_map_inputs(spec: dict[str, Any], ctx: ResolveContext | None = None) 
         if lay.prov.attribution and lay.prov.attribution not in attribution:
             attribution.append(lay.prov.attribution)
 
+    # konum haritası bağlamı (yalnız kartografik; bilimsel kimlik ve erişim sınıfı dışında)
+    context = None
+    lspec = spec["presentation"].get("locator")
+    if lspec:
+        from . import context as gctx
+        try:
+            context = {"locator": gctx.locator_context(ctx.context_root, lspec)}
+        except CartographyError as exc:
+            blockers.append({"code": "locator_context_missing", "element": "locator",
+                             "detail": {"error": exc.code, "info": exc.detail}})
+        if context:
+            for r in context["locator"]["resources"]:
+                lic = f"{r['provider']}: {r['license']}"
+                if lic not in licenses:
+                    licenses.append(lic)
+            ne = {"tr": "Natural Earth", "en": "Natural Earth"}
+            if ne not in attribution:
+                attribution.append(ne)
+    # su alanı adlarının dil karşılıkları (yalnız ad sözlüğü; Natural Earth geometrisi ana haritada kullanılmaz).
+    # Kaynak ad (ör. HD10 ADI) özgün dilde kalır; başka dilde etiket yalnız tekil ve doğrulanmış eşleşmeyle yazılır.
+    labelled = {}
+    for lay in spec["spatial"]["reference_layers"]:
+        lf = lay.get("label_field")
+        if lf and lay["role"] in ("sea", "inland_water"):
+            for _g, a in loaded[lay["layer_id"]].features:
+                if a.get(lf):
+                    labelled[str(a[lf])] = None
+    if labelled:
+        from . import context as gctx
+        ex = {}
+        for n in sorted(labelled):
+            try:
+                ex[n] = {"en": gctx.exonym(ctx.context_root, n, "en-US"),
+                         "source": "natural_earth.marine_polys_10m (name dictionary only)"}
+            except CartographyError as exc:
+                ex[n] = {"en": None, "source": exc.code}
+        context = dict(context or {})
+        context["exonyms"] = ex
+        if any(v["en"] for v in ex.values()):
+            context["exonym_resource"] = gctx.resource_ref("natural_earth.marine_polys_10m")
+            ne = {"tr": "Natural Earth", "en": "Natural Earth"}
+            if ne not in attribution:
+                attribution.append(ne)
+
     gate_blocks_approval = any(g.get("approval_allowed") is False for g in gates)
     statuses = {
         "scientific_input_status": sci_status,
@@ -494,4 +571,4 @@ def resolve_map_inputs(spec: dict[str, Any], ctx: ResolveContext | None = None) 
     return Resolved(spec=spec, layers=loaded, display_crs=display, operations=ops, provisional_overlay=provisional,
                     statuses=statuses, access=access, limitations=inherited, licenses=licenses,
                     attribution=attribution, inputs=inputs, scientific_identity=sci_identity, gates=gates,
-                    blockers=blockers)
+                    blockers=blockers, context=context)

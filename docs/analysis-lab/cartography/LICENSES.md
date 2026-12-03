@@ -37,7 +37,9 @@ PDF'lere TrueType (Type 42) alt küme olarak gömülür (OFL buna izin verir). D
 
 ## Kullanılmayan / onay bekleyen
 
-- **Konum haritası ülke geometrisi** (ör. Natural Earth, kamu malı): eklenmedi. Sahip onayı + DATA kabulü gerekir
+- **Konum haritası ülke geometrisi — Natural Earth** (kamu malı, <https://www.naturalearthdata.com/about/terms-of-use/>):
+  CE06-A ile `resources/context_registry.json` içinde kayıtlıdır (sürüm + SHA-256). Arşivler repoya **eklenmez**;
+  `context prepare` ile veri köküne indirilir. Paftada atıf: "Natural Earth". Kaynağın nihai onayı sahip kararıdır
   (ADR-CE-002).
 - **Source Serif 4 / Source Sans 3 / STIX Two Text / Noto Serif** (OFL): sabitlenmiş conda-forge paketi yok; sahip onayı
   gerekir.

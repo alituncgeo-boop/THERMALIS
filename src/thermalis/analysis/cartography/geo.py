@@ -267,13 +267,40 @@ def scale_bar(gf: GeoFrame, frame: Sequence[float], frame_width_mm: float, ref: 
             p = (frame[0] + width * (0.1 + 0.2 * i), frame[1] + (frame[3] - frame[1]) * (0.1 + 0.2 * j))
             ks.append(ground_per_display_unit(gf, p, width * 0.02))
     var = (max(ks) - min(ks)) / k
-    seg_len = best / segments
+    ticks = scale_ticks(best, segments)
     unit = "km" if best >= 1000 else "m"
     return {"length_m": float(best), "display_length": disp, "display_length_mm": disp / width * frame_width_mm,
             "reference_location_display": list(ref), "reference_location_geographic": list(gf.to_geo([ref])[0]),
             "measured_geodesic_m": measured, "relative_error": abs(measured - best) / best,
-            "segments": segments, "segment_m": seg_len, "label_unit": unit,
+            "segments": len(ticks) - 1, "segment_m": ticks[-1] - ticks[-2], "ticks_m": ticks, "label_unit": unit,
             "scale_variation_within_frame": var}
+
+
+def _is_round(v: float) -> bool:
+    """1, 2 veya 5 × 10^k (yuvarlak bölüm aralığı)."""
+    if v <= 0:
+        return False
+    e = math.floor(math.log10(v) + 1e-12)
+    m = v / 10 ** e
+    return any(abs(m - c) < 1e-9 for c in (1.0, 2.0, 5.0, 10.0))
+
+
+def scale_ticks(length: float, max_segments: int = 5) -> list[float]:
+    """Ölçek çubuğu bölüm sınırları: ana aralık yuvarlak (1/2/5 × 10^k) ve uzunluğu tam böler; 2–``max_segments``
+    bölüm, 4'e en yakın tercih (eşitlikte büyük aralık). Üç veya daha az ana bölümde ilk bölüm, yarısı da yuvarlaksa
+    ikiye ayrılır (ör. 0, 5, 10, 20, 30 km). 6,25 / 18,75 gibi aralıklar oluşmaz; yuvarlak aralık yoksa tek bölüm."""
+    cands = []
+    for n in range(2, max(2, max_segments) + 1):
+        s = length / n
+        if _is_round(s):
+            cands.append((abs(n - 4), -s, n, s))
+    if not cands:
+        return [0.0, float(length)]
+    _, _, n, s = min(cands)
+    ticks = [round(s * i, 9) for i in range(n + 1)]
+    if n <= 3 and _is_round(s / 2):
+        ticks = [0.0, round(s / 2, 9)] + ticks[1:]
+    return ticks
 
 
 def scale_denominator(gf: GeoFrame, frame: Sequence[float], frame_width_mm: float) -> float | None:

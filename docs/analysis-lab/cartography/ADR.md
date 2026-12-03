@@ -36,6 +36,19 @@ ancak sahip onayı ve DATA kabulü (ikinci veri havuzu değil) ile eklenebilir.
 
 **Sonuçlar.** İstanbul pilotları şu an locator engelleyicisi taşır; bu bilinçli ve dürüsttür (bkz. LIMITATIONS).
 
+**Güncelleme (CE06-A) — Coğrafi Bağlam Kaydı.** Ülke konum haritası artık sürümlü bir **Coğrafi Bağlam Kaydı**
+(`resources/context_registry.json`, `context.py`) üzerinden Natural Earth (kamu malı) kullanır. Her kaynak için URL,
+sürüm, nominal ölçek, CRS, arşiv SHA-256, lisans, atıf, kapsam, sınır politikası, amaçlanan kullanım ve bilimsel
+kısıt kaydedilir. Ağ erişimi yalnız açık `thermalis analysis carto context prepare` komutundadır (https, varsayılan
+TLS, SHA ve `VERSION` denetimi, atomik açma, makbuz); render yalnız doğrulanmış yerel kopyayı okur (çevrimdışı), kopya
+yoksa engelleyici üretir, indirmez. Kopya veri kökündedir (`<veri kökü>/analysis_lab/cartography/context/`); DATA
+koleksiyonu değildir, R2'ye gitmez, analiz girdisi, maske veya HD01/HD10 yerine geçmez. MapSpec
+`presentation.locator = {"country_code": "<ADM0_A3>", "place": "<Natural Earth yer adı>"}` ile istenir.
+Konum haritası yalnız WGS 84 bağlam geometrisinden LAEA ile çizilir. **Kısıtlı (ör. ITRF96) geometriler hiçbir zaman
+dönüştürülmez:** ana pafta çerçevesinin dış hattı yalnız görüntü datumu WGS 84 olduğunda çizilir; aksi hâlde yalnız
+doğrulanmış yer işareti çizilir ve tutarlılık, işaretin enlem/boylamının çerçevenin kendi coğrafi tabanındaki
+sınırlarıyla (dönüşümsüz, 0,1° tolerans) karşılaştırılmasıyla denetlenir (OD-2 açık kalır).
+
 ---
 
 ## ADR-CE-003 — Çizim arka ucu: matplotlib nesne API'si + Agg, GDAL/OGR

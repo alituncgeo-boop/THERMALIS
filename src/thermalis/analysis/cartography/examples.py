@@ -11,7 +11,8 @@ from typing import Any
 from .spec import SCHEMA
 
 SYN_LIMITATION = "synthetic test data; not a scientific observation"
-SYN_ATTRIBUTION = [{"tr": "THERMALIS sentetik test verisi (CC0)", "en": "THERMALIS synthetic test data (CC0)"}]
+SYN_ATTRIBUTION = [{"tr": "Sentetik test verisi (CC0; gerçek gözlem değildir)",
+                    "en": "Synthetic test data (CC0; not real observations)"}]
 
 VARIABLES: dict[str, dict[str, Any]] = {
     "lst": {

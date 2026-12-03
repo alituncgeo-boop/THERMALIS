@@ -172,6 +172,7 @@ def classify_to_codes(th: RasterLayer, mapping: sym.ColorMapping, masks: dict[st
     step = max(1, 4_000_000 // max(1, W))
     smin, smax, nonfinite = math.inf, -math.inf, 0
     classes: set[int] = set()
+    state_counts: dict[str, int] = {}
     for r in range(0, H, step):
         n = min(step, H - r)
         vals = band.ReadAsArray(0, r, W, n).astype(np.float64)
@@ -189,9 +190,13 @@ def classify_to_codes(th: RasterLayer, mapping: sym.ColorMapping, masks: dict[st
             smin, smax = min(smin, float(vals[ok].min())), max(smax, float(vals[ok].max()))
         idx, state = mapping.classify(vals, state)
         classes.update(int(x) for x in np.unique(idx[idx >= 0]))
+        for s_, c_ in zip(*np.unique(state, return_counts=True)):
+            nm = sym.STATE_NAMES[int(s_)]
+            state_counts[nm] = state_counts.get(nm, 0) + int(c_)
         ob.WriteArray((state.astype(np.int64) * CODE_BASE + (idx.astype(np.int64) + 1)).astype(np.int32), 0, r)
     stats = {"source_min": smin if math.isfinite(smin) else None, "source_max": smax if math.isfinite(smax) else None,
              "non_finite_source_cells": nonfinite, "source_classes": sorted(classes),
+             "source_grid_state_counts": dict(sorted(state_counts.items())),
              "classification_grid": th.grid_record()}
     return RasterLayer(th.layer_id, th.role, th.kind, out, 1, th.crs, th.prov), stats
 
@@ -339,12 +344,15 @@ def display_raster(th: RasterLayer, frame: tuple[float, float, float, float], ta
         "display_max": float(np.nanmax(out_val[disp_valid])) if (not classify_at_source and disp_valid.any()) else None,
         "source_classes": sorted(src_classes) if classify_at_source else None,
         "display_classes": sorted(int(x) for x in np.unique(out_idx[out_idx >= 0])),
+        "class_counts": {str(int(c)): int(n) for c, n in zip(*np.unique(out_idx[(out_idx >= 0) & disp_valid],
+                                                                         return_counts=True))},
         "resampling": ("source-resolution classification + k×k majority" if classify_at_source
                        else "k×k mean of VALID cells (mask-aware) then classification"),
         "non_finite_source_cells": nonfinite,
     }
     if precoded is not None:
         stats.update({k: precoded[k] for k in ("source_min", "source_max", "non_finite_source_cells", "source_classes")})
+        stats["source_grid_state_counts"] = precoded.get("source_grid_state_counts", {})
         stats["classification_grid"] = precoded["classification_grid"]
         stats["source_counts_grid"] = "display reprojection grid (after mode reprojection of source classes)"
         stats["resampling"] = ("source-grid classification (raster masks applied at source) + mode reprojection of "

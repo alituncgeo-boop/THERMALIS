@@ -119,6 +119,9 @@ FIELDS: list[tuple[str, str, str, bool, str]] = [
     ("presentation", "annotation_policy", "enum", True, "|".join(ANNOTATION_POLICIES)),
     ("presentation", "temporal_display_policy", "enum", True, "|".join(TEMPORAL_POLICIES)),
     ("presentation", "district_labels", "bool", False, "label district polygons (collision-aware)"),
+    ("presentation", "locator", "object|null", False,
+     "{'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name} — country locator from the "
+     "Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed)"),
     ("governance", "output_class", "enum", True, "|".join(OUTPUT_CLASSES)),
     ("governance", "source_restrictions", "'inherit'", True, "restrictions are always inherited from inputs"),
     ("governance", "derived_access_class", "'inherit'|PUBLIC|RESTRICTED|UNKNOWN", True, "explicit value must equal the inherited class"),
@@ -458,6 +461,12 @@ def validate_map_spec(spec: Any) -> dict[str, Any]:
                 v.err(exc.code, "presentation.export_profiles", e)
     if PR.get("annotation_policy") not in ANNOTATION_POLICIES:
         v.err("invalid_annotation_policy", "presentation.annotation_policy")
+    loc = PR.get("locator")
+    if loc is not None:
+        if not (isinstance(loc, dict) and set(loc) == {"country_code", "place"}
+                and isinstance(loc.get("country_code"), str) and re.fullmatch(r"[A-Z]{3}", loc["country_code"])
+                and isinstance(loc.get("place"), str) and 0 < len(loc["place"]) <= 80):
+            v.err("invalid_locator", "presentation.locator", loc)
     tp = PR.get("temporal_display_policy")
     if tp not in TEMPORAL_POLICIES:
         v.err("invalid_temporal_display_policy", "presentation.temporal_display_policy")

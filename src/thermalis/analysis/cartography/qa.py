@@ -17,7 +17,7 @@ GROUPS = ("spatial", "scientific_representation", "cartographic", "localization"
           "reproducibility_governance")
 REQUIRED_ELEMENTS = ("outer_frame", "map_frame", "title", "legend", "north_scale", "info", "locator")
 DATE_PATTERN = re.compile(r"\b(19|20)\d{2}-\d{2}-\d{2}\b|\b\d{1,2}[./]\d{1,2}[./](19|20)\d{2}\b")
-FORBIDDEN_SHEET_TERMS = re.compile(r"(?i)\b(logo|watermark|filigran|draft|taslak|beta|slogan|©)\b")
+FORBIDDEN_SHEET_TERMS = re.compile(r"(?i)\b(logo|watermark|filigran|draft|taslak|beta|slogan|©|thermalis)\b")
 
 
 class Collector:
@@ -97,6 +97,18 @@ def sheet_checks(q: Collector, sheet: Any, res: Any, mapping: sym.ColorMapping) 
         shown = set(disp.get("display_classes", th.get("display_classes", [])))
         q.add("scientific_representation", f"{loc}.displayed_classes_in_legend", shown <= legend_classes,
               value=sorted(shown - legend_classes))
+        # mod/çoğunluk yeniden örneklemesi kategori korunumunu GARANTİ ETMEZ: kaynakta olup görüntüde kaybolan
+        # sınıf veya durum sessizce geçmez (uyarı + kanıt; kaynak raster değiştirilmez)
+        lost_cls, lost_states = lost_categories(disp)
+        if disp.get("source_classes") is not None:
+            q.add("scientific_representation", f"{loc}.source_classes_visible_at_display_resolution", not lost_cls,
+                  value=lost_cls, blocking=False,
+                  note="classes present in the source but absent after mode reprojection / k×k majority "
+                       "(too small or narrow at this scale); category preservation is not claimed")
+        if lost_states:
+            q.add("scientific_representation", f"{loc}.source_states_visible_at_display_resolution", False,
+                  value=lost_states, blocking=False,
+                  note="NoData / quality-excluded / unknown cells present in the source vanish at display resolution")
     legend_states = {it.get("state") for it in leg.get("items", []) if it.get("state")}
     # outside_domain saydam çizilir (bağlam katmanları görünür); lejantta bağlam dolgusu olarak açıklanır
     shown_states = set(disp.get("display_counts", {})) - {"valid", "outside_domain"}
@@ -158,7 +170,16 @@ def sheet_checks(q: Collector, sheet: Any, res: Any, mapping: sym.ColorMapping) 
     q.add("cartographic", f"{loc}.title_not_over_data", tp.get("choice") == "outside_top_band"
           or tp.get("data_overlap_mm2") == 0.0, value=tp.get("choice"))
     loc_rec = rec.get("locator")
-    if loc_rec:
+    if loc_rec and loc_rec.get("mode") == "country_context":
+        cc = loc_rec["consistency_check"]
+        q.add("cartographic", f"{loc}.locator_marker_within_map_extent", cc["status"] == "PASS",
+              value=loc_rec["marker"]["lonlat_wgs84"], threshold=cc["tolerance_deg"], note=cc["method"])
+        q.add("cartographic", f"{loc}.locator_no_restricted_geometry_transformed",
+              loc_rec["restricted_geometry_transformed"] is False)
+        q.add("cartographic", f"{loc}.locator_marker_inside_frame",
+              all(a >= b - 0.01 for a, b in zip(loc_rec["marker"]["box_mm"][:2], loc_rec["box_mm"][:2]))
+              and all(a <= b + 0.01 for a, b in zip(loc_rec["marker"]["box_mm"][2:], loc_rec["box_mm"][2:])))
+    elif loc_rec:
         q.add("cartographic", f"{loc}.locator_study_area_inside_country", loc_rec["study_area_inside_country"],
               blocking=False)
     unplaced = rec.get("labels", {}).get("unplaced", [])
@@ -186,6 +207,19 @@ def sheet_checks(q: Collector, sheet: Any, res: Any, mapping: sym.ColorMapping) 
     num_texts = [t.text for t in texts if t.element in ("graticule_label", "scale_label", "legend_label")
                  and re.search(r"\d" + re.escape(wrong) + r"\d", t.text)]
     q.add("localization", f"{loc}.decimal_separator", not num_texts, value=num_texts[:5], threshold=dec)
+
+
+def lost_categories(disp: dict[str, Any]) -> tuple[list[int], list[str]]:
+    """Kaynakta bulunup görüntü çözünürlüğünde kaybolan sınıflar ve durumlar (mod/çoğunluk yeniden örneklemesi
+    kategori korunumunu garanti etmez; kayıp sessizce geçmez)."""
+    shown = {int(c) for c in disp.get("display_classes", [])}
+    src = disp.get("source_classes")
+    lost_cls = sorted({int(c) for c in src} - shown) if src is not None else []
+    ignore = {"valid", "outside_domain"}
+    # yeniden izdüşümlü yolda kaynak KAFES sayımları kullanılır (mod taşımada kaybolan durum da yakalanır)
+    src_states = disp.get("source_grid_state_counts") or disp.get("source_counts", {})
+    lost_states = sorted((set(src_states) - ignore) - (set(disp.get("display_counts", {})) - ignore))
+    return lost_cls, lost_states
 
 
 def mapping_checks(q: Collector, res: Any, mapping: sym.ColorMapping, palette_report: dict[str, Any],

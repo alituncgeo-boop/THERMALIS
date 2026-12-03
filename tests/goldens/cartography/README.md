@@ -19,3 +19,9 @@ $env:THERMALIS_UPDATE_GOLDENS = "1"; pixi run pytest tests/test_cartography_visu
 ```
 
 Owner visual acceptance (CE06) may promote these to approved goldens; until then they are regression anchors only.
+
+## History
+
+- Current files: **CE06-A candidates** (content-height right panel, country locator, legend line symbols on
+  representative backing, round scale intervals, unbranded attribution). Not approved.
+- `history/ce05/` — the previous CE05 candidates, kept unchanged for before/after comparison. Not read by tests.

@@ -24,7 +24,8 @@ from .layers import Provenance, RasterLayer, VectorLayer
 gdal.UseExceptions(); ogr.UseExceptions(); osr.UseExceptions()
 
 LICENSE = "CC0-1.0 (THERMALIS synthetic test data)"
-ATTRIBUTION = {"tr": "THERMALIS sentetik test verisi (CC0)", "en": "THERMALIS synthetic test data (CC0)"}
+ATTRIBUTION = {"tr": "Sentetik test verisi (CC0; gerçek gözlem değildir)",
+               "en": "Synthetic test data (CC0; not real observations)"}
 
 ELONGATE_WKT = ('PROJCRS["Synthetic Transverse Mercator (test)",BASEGEOGCRS["Synthetic International 1924",'
                 'DATUM["Synthetic datum (test)",ELLIPSOID["International 1924",6378388,297,LENGTHUNIT["metre",1]]],'

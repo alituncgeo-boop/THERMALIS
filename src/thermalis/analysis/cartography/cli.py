@@ -28,6 +28,50 @@ def register(analysis_sub: argparse._SubParsersAction) -> None:
     v = cs.add_parser("validate", help="Bir bundle'ı bağımsız doğrula")
     v.add_argument("bundle")
     v.set_defaults(func=_validate)
+    x = cs.add_parser("context", help="Coğrafi bağlam kaynakları (Natural Earth): hazırla / doğrula")
+    xs = x.add_subparsers(dest="context_command", required=True)
+    xp = xs.add_parser("prepare", help="Kayıtlı arşivleri indir, SHA-256 doğrula, yerel kopyayı hazırla (tek ağ adımı)")
+    xp.add_argument("--resource", action="append", default=None, help="Yalnız bu kaynak(lar)")
+    xp.add_argument("--root", default=None, help="Varsayılan: <veri kökü>/analysis_lab/cartography/context")
+    xp.set_defaults(func=_context_prepare)
+    xv = xs.add_parser("verify", help="Yerel bağlam kopyalarını çevrimdışı doğrula")
+    xv.add_argument("--root", default=None)
+    xv.set_defaults(func=_context_verify)
+
+
+def default_context_root() -> Path:
+    return default_out_root() / "context"
+
+
+def _context_prepare(args: argparse.Namespace) -> int:
+    from . import context
+    from .errors import CartographyError
+
+    root = Path(args.root) if args.root else default_context_root()
+    try:
+        recs = context.prepare(root, args.resource)
+    except CartographyError as exc:
+        print(json.dumps({"status": "blocked", "error": exc.code, "detail": exc.detail}, ensure_ascii=False,
+                         default=str))
+        return 2
+    print(json.dumps({"status": "prepared", "root": str(root),
+                      "resources": {r["resource"]: r["version"] for r in recs}}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _context_verify(args: argparse.Namespace) -> int:
+    from . import context
+    from .errors import CartographyError
+
+    root = Path(args.root) if args.root else default_context_root()
+    out, rc = {}, 0
+    for rid in sorted(context.registry()["resources"]):
+        try:
+            out[rid] = context.verify(root, rid)["version"]
+        except CartographyError as exc:
+            out[rid] = exc.code; rc = 1
+    print(json.dumps({"root": str(root), "resources": out}, ensure_ascii=False, indent=2))
+    return rc
 
 
 def default_out_root() -> Path:
@@ -56,7 +100,8 @@ def _render(args: argparse.Namespace) -> int:
     try:
         out = Path(args.out) if args.out else default_out_root()
         group = [json.loads(Path(p).read_text(encoding="utf-8")) for p in args.group_spec] or None
-        res = render_map(spec, ResolveContext(data_source=src, analysis_root=_analysis_root()), out,
+        res = render_map(spec, ResolveContext(data_source=src, analysis_root=_analysis_root(),
+                                                context_root=default_context_root()), out,
                          comparison_group=group)
     except SpecValidationError as exc:
         print(json.dumps({"status": "invalid_map_spec", "issues": exc.issues}, ensure_ascii=False, indent=2))

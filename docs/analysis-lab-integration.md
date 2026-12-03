@@ -87,13 +87,19 @@ ayrıştırılarak doğrulanır: yalnız `http` ve tam olarak `127.0.0.1` / `loc
 
 Hazırlık sözleşmesi (`data_readiness.csv`): kaynak durumu `available | unreadable | inaccessible | semantics_unverified |
 missing` — **desteklenmeyen okuyucu eksik veri değildir**; yöntem geliştirme, zorunlu girdi, üst sonuç, bağımsız doğrulama,
-çapraz-CRS işlemi ve bilimsel çıktı kabulü ayrı sütunlardır.
+çapraz-CRS işlemi, bilimsel çıktı kabulü ve kabul tavanı (`acceptance_ceiling`, `owner_approval_allowed`,
+`acceptance_constraints`) ayrı sütunlardır.
+
+Kabul kapıları (`thermalis.analysis.heat.acceptance-gate/1`, `acceptance.py`): şehir kapsamlı sahip kararı kaydından
+(`resources/owner_decisions/<şehir>.json`) ve bağımlılık grafiğinden türetilir. `result_record` CP01–CP23 için kapıyı zorunlu
+tutar; tavanı aşan statüyü ve engelli ailenin sahip onayını reddeder, kararın sınırlamalarını kayda ekler. Onay durumları:
+`PENDING_OWNER_REVIEW | OWNER_ACCEPTED_WITH_CONDITIONS | OWNER_APPROVED | OWNER_REJECTED`.
 
 **Uygulanmadı:** türetilmiş ürünlerin kalıcı R2 yayın protokolü ve yerleşimi (sahip onayı ve ayrı tasarım gerekir).
 Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
 
 ### DATA'ya iletilen CP00 bulguları (DATA sorumluluğu; ANALYSIS LAB değiştirmez)
-Tam liste ve öncelik: [analysis-lab/HEAT-CP00-DATA-HANDOFF.md](analysis-lab/HEAT-CP00-DATA-HANDOFF.md) (HD21 zaman
+Tam liste ve öncelik (sahip kararı OD-8 ile onaylı): [analysis-lab/HEAT-CP00-DATA-HANDOFF.md](analysis-lab/HEAT-CP00-DATA-HANDOFF.md) (HD21 zaman
 sürekliliği ve boş tablolar, HD12 karışık referans tarihi, HD08 tanımlayıcı CRS'i, HD10 yinelenen göller, HD01 kayıt dışı
 ebeveyn dışı alanlar, HD04/ERA5 okuyucu gereksinimleri, eksik kaynak öncelikleri, jeodezik kanıt talebi).
 

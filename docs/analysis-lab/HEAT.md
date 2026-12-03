@@ -2,7 +2,7 @@
 
 > Sahibi: ANALYSIS LAB oturumu. Yöntem operatör tarafından verildikçe bu belge aşama aşama genişler.
 > Durum (2026-12-02): yöntem verildi — *THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY* (30.11.2026, CP00–CP23).
-> **CP00 uygulandı, sahip onayı bekliyor** ([HEAT-CP00.md](HEAT-CP00.md)); CP01–CP23 bilimsel kodu yok.
+> **CP00 kapatıldı — sahip koşullu kabulü (2026-12-03)** ([HEAT-CP00.md](HEAT-CP00.md) §6); CP01–CP23 bilimsel kodu yok.
 
 ## Onaylanmış kararlar
 
@@ -28,8 +28,8 @@ sırası numaraya değil bağımlılığa göredir (`src/thermalis/analysis/heat
 
 | Checkpoint | Durum | Belge |
 | --- | --- | --- |
-| CP00 Scientific Foundation | Uygulandı + konsolide sonlandırma (13 koleksiyon); gerçek İstanbul yürütmesi TECHNICAL_PASS; **sahip onayı bekliyor**; yayın yok | [HEAT-CP00.md](HEAT-CP00.md), [DATA devri](HEAT-CP00-DATA-HANDOFF.md) |
-| CP01–CP23 | Uygulanmadı (NOT_RUN); hazırlık matrisi CP00 `data_readiness.csv` | — |
+| CP00 Scientific Foundation | Kapatıldı: TECHNICAL_PASS; **sahip koşullu kabulü** (OD-1…OD-9; OD-2 çözülmemiş, Q3 `INSUFFICIENT_EVIDENCE`); yayın yok | [HEAT-CP00.md](HEAT-CP00.md), [DATA devri](HEAT-CP00-DATA-HANDOFF.md) |
+| CP01–CP23 | Uygulanmadı (NOT_RUN); hazırlık ve kabul tavanları CP00 `data_readiness.csv`; kabul kapıları `result_record` tarafından zorlanır | — |
 
 Her yeni checkpoint için eklenecek: amaç, girdi bileşenleri (kimlik + sürüm), yönteme özgü veri gereklilikleri,
 parametreler, doğrulama ölçütleri, çıktılar (TR/EN), gerçek veri çalıştırma kaydı, operatör onayı.

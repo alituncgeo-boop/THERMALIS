@@ -960,6 +960,10 @@ def main(argv: list[str] | None = None) -> int:
     ls = storage_sub.add_parser("ledger-sync", help="Bulut defterini eşitle (it + çek + yerel günlükleri geri kur)")
     ls.set_defaults(func=_storage_ledger_sync)
 
+    from .analysis.heat.cli import register as _register_analysis
+
+    _register_analysis(sub)
+
     args = parser.parse_args(argv)
     return args.func(args)
 

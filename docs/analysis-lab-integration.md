@@ -53,16 +53,55 @@ sorumluluğundadır; ANALYSIS LAB yeni bir girdi ihtiyacını DATA'ya bildirir.
 Ayrıntı ve hata kodları: [data-architecture.md](data-architecture.md) §6–7, [raster-collections.md](raster-collections.md),
 [source-bundles.md](source-bundles.md).
 
-## 4. İz sürülebilirlik (ANALYSIS LAB gerekliliği — uygulanmadı)
+## 4. İz sürülebilirlik ve sonuç sözleşmesi (ANALYSIS LAB — yerel kısım uygulandı)
 
-Her analiz çalıştırması ve türetilmiş ürün en az şunları kaydetmelidir (HEAT kararları bunu zorunlu kılar):
+Her analiz çalıştırması ve türetilmiş ürün en az şunları kaydeder (HEAT kararları bunu zorunlu kılar):
 
 - Her girdi için `dataset_id`, paket sürümü, `dataset_version`, `content_id`; raster üyeleri için `item_id`, üye adı ve
   SHA-256 (DATA yanıtlarında hazır).
 - Yöntem sürümü, parametreler, kod commit'i, çalıştırma zamanı ve operatör onayı.
 
-Çalıştırma kaydı şeması, türetilmiş ürün yayın protokolü ve bunların R2 yerleşimi **henüz tasarlanmadı**; ANALYSIS LAB
-tasarladığında bu belgeye eklenir. Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
+**Uygulandı (yerel, HEAT CP00 ile):** `thermalis.analysis.heat.result/1` (`src/thermalis/analysis/heat/contracts.py`).
+
+| Kimlik | Tanım |
+| --- | --- |
+| hesap kimliği (`computation_fingerprint`, `result_id`) | Kanonik JSON (UTF-8, NFC, sıralı anahtar, NaN/±Inf red, `-0.0→0.0`) üzerinden SHA-256: sabitlenmiş girdiler (`InputPin`), üst sonuç kimlikleri, yöntem ve parametreler, grid/CRS/sınır referansları, zaman tanımı, kod parmak izi (`thermalis/analysis/heat` paketindeki `.py/.json` içerikleri) ve ortam parmak izi (Python, GDAL, PROJ, GEOS, numpy, OS ailesi). Zaman damgası, yol, sunum dili ve çalıştırma kimliği GİRMEZ (girmeye çalışırsa reddedilir). |
+| çalıştırma kimliği (`run_id`) | Tek yürütme; zaman damgası içerir. |
+| çıktı içerik kimliği | `manifest.json`: her dosyanın SHA-256'sı. |
+| yayın kimliği | `publication_id`; kalıcı yayın yapılana kadar `null`. |
+
+Sabitleme: ANALYSIS LAB her bileşeni envanterdeki **kendi `dataset_version`'ı** ile (paket `current_version`'ı ile değil;
+değişmeyen bileşen yeni pakette eski mantıksal sürümünü korur) **açık sürüm isteyerek** çözer; tanımlayıcı başka sürüm
+döndürürse `pinned_version_mismatch` ile durur (sessiz ikame yok); `content_id` yoksa girdi reddedilir. Sonucu üreten
+her kaynak (CRS kaydı ve grid tanımı dahil) sonucun `inputs` alanında sabitlenir. CRS referansı (`crs_ref`)
+`thermalis.analysis.heat.crs-semantic/2` kayıpsız anlamsal biçimin özetidir: yalnız görüntü etiketleri atılır; datum
+ensemble, dinamik çerçeve, epoklar, eksen, düşey/bileşik ve bound semantiği korunur; ham tanım kimliği ve PROJ eşdeğerlik /
+yetkili kimlik tespiti ayrı kaydedilir; yetkili kodlar PROJ veritabanından çözülür (GDAL süreç durumundan bağımsız).
+Bilimsel statü (`STATUSES`), sahip onayı ve yayın durumu ayrı alanlardır; statü kontrol sonuçlarından türetilir
+(uygulama kontrolü başarısızsa `FAILED_QA`). Türetilmiş erişim (`derived_access`) girdilerin en kısıtlayıcı sınıfıdır;
+RESTRICTED/UNKNOWN girdi varsa yeniden dağıtım `not_permitted`. Tam git commit'i ve kirli çalışma ağacı bayrağı iz
+kaydıdır, hesap kimliğine girmez. Yeni/ilgisiz koleksiyonlar mevcut sonuç kimliklerini değiştirmez (envanter
+uzlaştırması ayrı kaydedilir); etkilenen sonuçlar yalnız fiilî etkin bağımlılıklar üzerinden `STALE` olur, tarihsel
+yürütmeler değiştirilmez. Yerel yerleşim: `<veri kökü>/analysis_lab/HEAT/<şehir>/CP00/runs/`. Veri API'si adresi
+ayrıştırılarak doğrulanır: yalnız `http` ve tam olarak `127.0.0.1` / `localhost` / `::1`.
+
+Hazırlık sözleşmesi (`data_readiness.csv`): kaynak durumu `available | unreadable | inaccessible | semantics_unverified |
+missing` — **desteklenmeyen okuyucu eksik veri değildir**; yöntem geliştirme, zorunlu girdi, üst sonuç, bağımsız doğrulama,
+çapraz-CRS işlemi, bilimsel çıktı kabulü ve kabul tavanı (`acceptance_ceiling`, `owner_approval_allowed`,
+`acceptance_constraints`) ayrı sütunlardır.
+
+Kabul kapıları (`thermalis.analysis.heat.acceptance-gate/1`, `acceptance.py`): şehir kapsamlı sahip kararı kaydından
+(`resources/owner_decisions/<şehir>.json`) ve bağımlılık grafiğinden türetilir. `result_record` CP01–CP23 için kapıyı zorunlu
+tutar; tavanı aşan statüyü ve engelli ailenin sahip onayını reddeder, kararın sınırlamalarını kayda ekler. Onay durumları:
+`PENDING_OWNER_REVIEW | OWNER_ACCEPTED_WITH_CONDITIONS | OWNER_APPROVED | OWNER_REJECTED`.
+
+**Uygulanmadı:** türetilmiş ürünlerin kalıcı R2 yayın protokolü ve yerleşimi (sahip onayı ve ayrı tasarım gerekir).
+Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
+
+### DATA'ya iletilen CP00 bulguları (DATA sorumluluğu; ANALYSIS LAB değiştirmez)
+Tam liste ve öncelik (sahip kararı OD-8 ile onaylı): [analysis-lab/HEAT-CP00-DATA-HANDOFF.md](analysis-lab/HEAT-CP00-DATA-HANDOFF.md) (HD21 zaman
+sürekliliği ve boş tablolar, HD12 karışık referans tarihi, HD08 tanımlayıcı CRS'i, HD10 yinelenen göller, HD01 kayıt dışı
+ebeveyn dışı alanlar, HD04/ERA5 okuyucu gereksinimleri, eksik kaynak öncelikleri, jeodezik kanıt talebi).
 
 ## 5. DATA'nın garanti ettiği / etmediği
 

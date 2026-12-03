@@ -1,0 +1,594 @@
+{
+ "schema": "thermalis.analysis.heat.city-config/1",
+ "city_id": "istanbul",
+ "analysis_id": "HEAT",
+ "parameter_status_legend": {
+  "FIXED_BY_METHODOLOGY": "stated as fixed in the methodology (still subject to owner method lock)",
+  "PROPOSED": "proposed engineering/scientific choice; requires owner approval",
+  "PILOT_CANDIDATE": "candidate to be decided by pilot calibration in its checkpoint (not decided in CP00)"
+ },
+ "temporal_references": [
+  {
+   "id": "historical_jja",
+   "start": 2013,
+   "end": 2026,
+   "season": "JJA",
+   "status": "FIXED_BY_METHODOLOGY",
+   "note": "partial seasons separate; new years may be added"
+  },
+  {
+   "id": "protect_baseline",
+   "start": 2015,
+   "end": 2024,
+   "status": "FIXED_BY_METHODOLOGY",
+   "note": "adequacy and coverage assessed independently"
+  },
+  {
+   "id": "fixed_recent",
+   "start": 2022,
+   "end": 2026,
+   "status": "FIXED_BY_METHODOLOGY",
+   "note": "frozen local planning baseline; moving last-5-years separate"
+  },
+  {
+   "id": "latest_summer",
+   "start": 2026,
+   "end": 2026,
+   "status": "FIXED_BY_METHODOLOGY",
+   "note": "not the date of social data"
+  },
+  {
+   "id": "population_reference",
+   "start": 2021,
+   "end": 2021,
+   "status": "FIXED_BY_METHODOLOGY",
+   "note": "IPA population/demography; difference to current geometry reported"
+  }
+ ],
+ "policies": {
+  "area_unit": {
+   "value": "m2",
+   "status": "FIXED_BY_METHODOLOGY"
+  },
+  "season": {
+   "value": "JJA",
+   "status": "FIXED_BY_METHODOLOGY"
+  },
+  "admin_overlap_min_area_m2": {
+   "value": 1.0,
+   "status": "FIXED_BY_METHODOLOGY",
+   "note": "methodology counting convention: intersection area > 1 m2"
+  },
+  "repair_max_relative_area_change": {
+   "value": 1e-06,
+   "status": "PROPOSED",
+   "note": "policy FLOOR; per-feature threshold = max(1e-6, perimeter*coordinate_resolution/area). Evidence (2026-12-02): quantization bound P*delta/A ranges 1.9e-8..2.6e-6 (median 4.4e-7) over HD01, so a flat 1e-6 could reject legitimate repairs of small features; no repairs were needed"
+  },
+  "arc_linearization_step_deg": {
+   "value": 0.0625,
+   "status": "PROPOSED",
+   "note": "criterion: maximum chord-to-arc deviation <= source XY tolerance (0.001 m). Evidence: max arc radius 2666 m; deviation 6.3 mm at 0.25 deg, 1.6 mm at 0.125, 0.40 mm at 0.0625; aggregate |A - Shape_Area| 3.87 / 0.96 / 0.25 m2; ADM-04 findings unchanged under finer steps"
+  },
+  "external_aoi_buffer": {
+   "value": null,
+   "status": "FIXED_BY_METHODOLOGY",
+   "note": "no fixed buffer; reference domains defined in SUHI/park/neighbourhood checkpoints"
+  }
+ },
+ "sources": {
+  "admin_boundaries": {
+   "datasets": [
+    "THERMALIS_DATA/HD01_ADMIN_BOUNDARIES/ISTANBUL/DISTRICTS",
+    "THERMALIS_DATA/HD01_ADMIN_BOUNDARIES/ISTANBUL/NEIGHBORHOODS"
+   ]
+  },
+  "landsat_l2sp_st": {
+   "datasets": [
+    "THERMALIS_DATA/HD02_LANDSAT_LST/ISTANBUL_180031/SCENES"
+   ]
+  },
+  "landsat_l2sp_sr": {
+   "datasets": [
+    "THERMALIS_DATA/HD02_LANDSAT_LST/ISTANBUL_180031/SCENES"
+   ],
+   "note": "SR bands are members of the same HD02 L2SP archives (HD03 needs no separate physical archive)"
+  },
+  "modis_lst_8day": {
+   "datasets": [
+    "THERMALIS_DATA/HD04_ADVANCED_CLIMATE_PRODUCTS/ISTANBUL/SOURCE_FILES"
+   ]
+  },
+  "s3_slstr_lst_modern": {
+   "datasets": [
+    "THERMALIS_DATA/HD04_ADVANCED_CLIMATE_PRODUCTS/ISTANBUL/SOURCE_FILES"
+   ]
+  },
+  "s3_slstr_lst_historical": {
+   "datasets": [
+    "THERMALIS_DATA/HD04_ADVANCED_CLIMATE_PRODUCTS/ISTANBUL/SOURCE_FILES"
+   ],
+   "limitations": [
+    "13 selected historical products, sub-products incomplete (methodology CP05)"
+   ]
+  },
+  "met_reanalysis_hourly": {
+   "datasets": [
+    "THERMALIS_DATA/HD06_ERA5_METEOROLOGY/ISTANBUL/ISTANBUL_ERA5_7LOC_HOURLY_2013_2026",
+    "THERMALIS_DATA/HD06_ERA5_METEOROLOGY/ISTANBUL/ISTANBUL_ERA5_HOURLY_2013_2026"
+   ],
+   "limitations": [
+    "upstream model and version unverified (Open-Meteo API evidence only)",
+    "model output, not station observation"
+   ]
+  },
+  "dsm": {
+   "datasets": [
+    "THERMALIS_DATA/HD08_COPERNICUS_DSM/ISTANBUL/ISTANBUL_TERRAIN_30M"
+   ],
+   "limitations": [
+    "DSM is not DTM",
+    "vertical accuracy not independently verified"
+   ]
+  },
+  "green_inventory": {
+   "datasets": [
+    "THERMALIS_DATA/HD10_GREEN_INFRASTRUCTURE/ISTANBUL/YAYSIS_GREEN_AREAS"
+   ],
+   "limitations": [
+    "registered inventory, not observed vegetation; coverage/date open"
+   ]
+  },
+  "tree_inventory": {
+   "datasets": [
+    "THERMALIS_DATA/HD10_GREEN_INFRASTRUCTURE/ISTANBUL/YAYSIS_TREES"
+   ],
+   "limitations": [
+    "points are not canopy"
+   ]
+  },
+  "forest_areas": {
+   "datasets": [
+    "THERMALIS_DATA/HD10_GREEN_INFRASTRUCTURE/ISTANBUL/FOREST_ANATOLIA",
+    "THERMALIS_DATA/HD10_GREEN_INFRASTRUCTURE/ISTANBUL/FOREST_EUROPE",
+    "THERMALIS_DATA/HD10_GREEN_INFRASTRUCTURE/ISTANBUL/FOREST_2B"
+   ]
+  },
+  "sea_areas": {
+   "datasets": [
+    "THERMALIS_DATA/HD10_GREEN_INFRASTRUCTURE/ISTANBUL/SEA_AREAS"
+   ]
+  },
+  "inland_water_bodies": {
+   "datasets": [
+    "THERMALIS_DATA/HD10_GREEN_INFRASTRUCTURE/ISTANBUL/WATER_BODIES"
+   ]
+  },
+  "population_demographics_2021": {
+   "datasets": [
+    "THERMALIS_DATA/HD12_POPULATION_DEMOGRAPHICS/ISTANBUL/IPA_DEMOGRAFIK_VERILER"
+   ]
+  },
+  "population_boundaries_gdb": {
+   "datasets": [
+    "THERMALIS_DATA/HD12_POPULATION_DEMOGRAPHICS/ISTANBUL/POPULATION_DISTRICT",
+    "THERMALIS_DATA/HD12_POPULATION_DEMOGRAPHICS/ISTANBUL/POPULATION_NEIGHBORHOOD"
+   ],
+   "limitations": [
+    "reference year of neighborhood population unverified; secondary source"
+   ]
+  },
+  "social_ses_semantics": {
+   "datasets": [],
+   "evidence": "SES field present in HD12 IPA table but direction/composition unknown (methodology CP13); semantics not verified",
+   "classification": "PRESENT_SEMANTICS_UNVERIFIED"
+  },
+  "facilities": {
+   "datasets": [
+    "THERMALIS_DATA/HD14_SOCIAL_VULNERABILITY_FACILITIES/ISTANBUL/EDUCATION_FACILITIES",
+    "THERMALIS_DATA/HD14_SOCIAL_VULNERABILITY_FACILITIES/ISTANBUL/HEALTH_FACILITIES",
+    "THERMALIS_DATA/HD14_SOCIAL_VULNERABILITY_FACILITIES/ISTANBUL/PUBLIC_FACILITIES",
+    "THERMALIS_DATA/HD14_SOCIAL_VULNERABILITY_FACILITIES/ISTANBUL/SOCIAL_FACILITIES"
+   ],
+   "limitations": [
+    "activity, capacity and service continuity not verified"
+   ]
+  },
+  "air_quality": {
+   "collection": "THERMALIS_DATA/HD21_AIR_QUALITY/ISTANBUL",
+   "limitations": [
+    "auxiliary temperature records are not validated 2 m observations"
+   ]
+  },
+  "buildings": {
+   "datasets": [
+    "THERMALIS_DATA/HD26_URBAN_MORPHOLOGY/ISTANBUL/BUILDINGS"
+   ],
+   "limitations": [
+    "heights are modelled, not measured"
+   ]
+  },
+  "land_use": {
+   "datasets": [
+    "THERMALIS_DATA/HD26_URBAN_MORPHOLOGY/ISTANBUL/LAND_USE"
+   ],
+   "limitations": [
+    "planned/actual use ambiguous; not physical land cover"
+   ]
+  },
+  "validated_park_identity": {
+   "datasets": [],
+   "evidence": "HD10 green areas exist; validated park class/boundaries not established (methodology CP15)",
+   "classification": "PRESENT_SEMANTICS_UNVERIFIED"
+  },
+  "s2_l2a_2026": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology §02 and inventory §13 (20 tile-scenes, 140 JP2, MTD XML missing)",
+   "catalog_keywords": [
+    "SENTINEL2",
+    "SENTINEL-2",
+    "S2_"
+   ]
+  },
+  "landcover_glc_fcs30d": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology CP07 (HD09 GLC_FCS30D V1.1 2013-2022)",
+   "catalog_keywords": [
+    "GLC",
+    "FCS30",
+    "HD09",
+    "LAND_COVER"
+   ]
+  },
+  "landcover_esri_io": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology CP07 (Esri/IO 10 m 2017-2025)",
+   "catalog_keywords": [
+    "ESRI",
+    "IMPACT",
+    "HD09",
+    "LULC"
+   ]
+  },
+  "roads": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology §02/CP08/CP12 (363,643 features)",
+   "catalog_keywords": [
+    "ROAD",
+    "YOL"
+   ]
+  },
+  "hard_surfaces": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology CP08 and inventory §13 (32,699 YAYSIS records; absent from HD10)",
+   "catalog_keywords": [
+    "HARD",
+    "SERT"
+   ]
+  },
+  "watersheds": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "inventory §13 (previously mentioned; release content unverified)",
+   "catalog_keywords": [
+    "WATERSHED",
+    "HAVZA",
+    "BASIN"
+   ]
+  },
+  "independent_met_stations": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology CP22 (none available)",
+   "catalog_keywords": [
+    "STATION",
+    "MGM",
+    "ISTASYON"
+   ]
+  },
+  "independent_fine_thermal": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology CP21 (no field/drone thermal reference)",
+   "catalog_keywords": [
+    "DRONE",
+    "THERMAL_FIELD"
+   ]
+  },
+  "tmrt_radiation": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology CP23 (Tmrt, long-wave/direct-diffuse radiation missing)",
+   "catalog_keywords": [
+    "TMRT",
+    "RADIATION"
+   ]
+  },
+  "health_activity_operations": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology Annex D (PROTECT T2.4/T4.4)",
+   "catalog_keywords": [
+    "HEALTH",
+    "EMS",
+    "ACTIVITY"
+   ]
+  },
+  "consortium_schema": {
+   "datasets": [],
+   "candidate": true,
+   "reported_by": "methodology CP19 (external PROTECT consumer schema)",
+   "catalog_keywords": []
+  },
+  "met_station_observations": {
+   "datasets": [
+    "THERMALIS_DATA/HD05_IEM_ASOS/ISTANBUL/IEM_ASOS_AWOS_ISTANBUL_METAR_20130101_20260831"
+   ],
+   "limitations": [
+    "4 airport stations only (LTBA, LTFJ, LTFM; LTBX 19 reports): airport siting, not urban-canopy representative",
+    "METAR temperatures are whole degC reported as degF (1 degC resolution); units: tmpf/dwpf degF, sknt knots, alti inHg, p01i inch",
+    "missing coded 'M' (mslp missing in all rows); irregular special reports (LTBA ~2.9k off-schedule)",
+    "sensor height, shielding, instrument and relocation history not in source",
+    "airport SYNOP/METAR may be assimilated by ERA5: not independent of HD06/ERA5 without evidence",
+    "source observations, NOT independently validated reference measurements"
+   ]
+  },
+  "reanalysis_heat_indices": {
+   "datasets": [
+    "THERMALIS_DATA/HD06_ERA5_HEAT/ISTANBUL/SOURCE_FILES"
+   ],
+   "limitations": [
+    "ERA5-HEAT (C3S derived-utci-historical-timeseries, v1.1 intermediate stream per file history): reanalysis-derived, not observations",
+    "0.25 deg grid (6x11, ~20-28 km): no urban heat island, no neighborhood/building scale",
+    "units K; UTCI 786 missing (FillValue -9e33); latitude rows 40.75 and 41.00 bit-identical (DATA QA)",
+    "NetCDF-4: no structured reader in DATA nor in the ANALYSIS LAB environment; variable-level claims are DATA-declared, not independently re-verified",
+    "shares the ERA5 atmospheric source with HD06_ERA5_RADIATION (not mutually independent)"
+   ]
+  },
+  "reanalysis_radiation": {
+   "datasets": [
+    "THERMALIS_DATA/HD06_ERA5_RADIATION/ISTANBUL/SOURCE_FILES"
+   ],
+   "limitations": [
+    "ERA5 single-levels SSRD/STRD/FDIR: hourly ACCUMULATIONS (J m-2) over the hour ending at valid_time; W m-2 = J m-2 / 3600 (not instantaneous)",
+    "diffuse not provided (ssrd - fdir is a derivation); night-time negative ssrd / fdir > ssrd artefacts (DATA QA)",
+    "two spatial parts WEST/EAST; 29.00E column duplicated (bit-identical); no merged input",
+    "ERA5 vs ERA5T status of latest months not encoded",
+    "regional 0.25 deg forcing only: no local radiant environment, shading or surface reflection",
+    "NetCDF in ZIP: no structured reader (DATA-declared values, not independently re-verified)"
+   ]
+  }
+ },
+ "admin": {
+  "districts": {
+   "dataset_id": "THERMALIS_DATA/HD01_ADMIN_BOUNDARIES/ISTANBUL/DISTRICTS",
+   "unit_type": "district",
+   "id_field": "KIMLIKNO",
+   "stable_id_field": "GLOBALID",
+   "name_field": "AD",
+   "source_area_field": "Shape_Area"
+  },
+  "neighborhoods": {
+   "dataset_id": "THERMALIS_DATA/HD01_ADMIN_BOUNDARIES/ISTANBUL/NEIGHBORHOODS",
+   "unit_type": "neighborhood",
+   "id_field": "KIMLIKNO",
+   "stable_id_field": "GLOBALID",
+   "name_field": "AD",
+   "parent_field": "ILCEKN",
+   "parent_target_field": "KIMLIKNO",
+   "source_area_field": "Shape_Area",
+   "special_area_rule": {
+    "when_id_null": true,
+    "unit_type": "special_area",
+    "identity_field": "GLOBALID",
+    "evidence": "HD01 QA special_records: 6 DOCUMENTED_INTENTIONAL null KIMLIKNO (forest/military)"
+   }
+  },
+  "expected": {
+   "districts": 39,
+   "neighborhood_records": 979,
+   "unique_non_null_ids": 973,
+   "null_ids": 6,
+   "source": "methodology CP00 / inventory HD01 (expected values; recomputed, not assumed)"
+  }
+ },
+ "domain": {
+  "sea": [
+   "THERMALIS_DATA/HD10_GREEN_INFRASTRUCTURE/ISTANBUL/SEA_AREAS"
+  ],
+  "inland_water": [
+   "THERMALIS_DATA/HD10_GREEN_INFRASTRUCTURE/ISTANBUL/WATER_BODIES"
+  ],
+  "stable_id_field": "GLOBALID",
+  "domain_basis": "union of district polygons",
+  "name_field": "ADI"
+ },
+ "result_limitations": {
+  "CP00.crs_registry": [
+   "ITRF96 coordinate epoch of the TM30 sources is not documented"
+  ],
+  "CP00.admin_units": [
+   "documented administrative overlaps and outside-parent areas remain (owner review)"
+  ],
+  "CP00.domain": [
+   "sea/coastline accuracy not independently verified"
+  ]
+ },
+ "pending_owner_decisions": [
+  "working CRS: vectors in native ITRF96 TM30 + raster working grid on the Landsat EPSG:32635 lattice (proposed)",
+  "datum transformation ITRF96(TM30) <-> WGS84: only a ballpark operation exists; accept as a documented sub-pixel assumption for 30 m work or supply control points",
+  "grid origin/alignment (Landsat lattice anchor 15 m) and 30/300/120 m roles (proposed)",
+  "land/water domain: land is provisional; accept, or provide independent land/water evidence (e.g. publish the HD08 WBM mask as a DATA component)",
+  "analysis domain definition: district union (excludes ~99% of mapped inland water, i.e. the large lakes/reservoirs) vs district union plus enclosed inland water",
+  "geometry repair tolerance and arc-linearization step (proposed values)",
+  "treatment of documented administrative overlaps / outside-parent areas",
+  "HD04 structured reader (blocks CP04/CP05 and all coarse-sensor branches)",
+  "HD08 descriptor lacks CRS (GeoTIFF header has ITRF96 TM30) — report to DATA"
+ ],
+ "crs": {
+  "landsat_dataset": "THERMALIS_DATA/HD02_LANDSAT_LST/ISTANBUL_180031/SCENES",
+  "raster_working_crs": "EPSG:32635",
+  "compare_epsg": [
+   5254
+  ],
+  "compare_note": "projection parameters equal EPSG:5254 (TUREF / TM30) but the datum is ITRF96 (unknown epoch) not TUREF; equivalence NOT established",
+  "expectations": {
+   "admin_equivalent_to_raster_crs": false,
+   "only_ballpark_admin_to_raster": true,
+   "admin_label_note": "source label 'ITRF_96_UTM_Zone_35N' but parameters are TM CM30 k=1 (not UTM 35N)"
+  },
+  "expected_admin_parameters": {
+   "ellipsoid": "GRS 1980",
+   "method": "Transverse Mercator",
+   "parameters": {
+    "Latitude of natural origin": 0.0,
+    "Longitude of natural origin": 30.0,
+    "Scale factor at natural origin": 1.0,
+    "False easting": 500000.0,
+    "False northing": 0.0
+   },
+   "source": "methodology CP00 (expected, verified against source WKT)"
+  },
+  "reference_meridian_test_latitudes": [
+   40.8,
+   41.0,
+   41.2,
+   41.6
+  ],
+  "operation_studies": [
+   {
+    "source": "EPSG:7907",
+    "target": "EPSG:9755",
+    "purpose": "IF the source datum is the registered ITRF96 frame (WKT datum resolves to EPSG datum 6654): time-dependent chain to WGS 84 (G2139); requires the undocumented source coordinate epoch"
+   },
+   {
+    "source": "EPSG:7907",
+    "target": "EPSG:32635",
+    "purpose": "same, to the Landsat CRS (WGS 84 datum ensemble, realization unspecified)"
+   },
+   {
+    "source": "EPSG:5252",
+    "target": "EPSG:4326",
+    "purpose": "TUREF path exists (EPSG:5261) but the source does NOT declare TUREF; not applicable without evidence"
+   }
+  ],
+  "epoch_sensitivity": {
+   "source": "EPSG:7907",
+   "target": "EPSG:9755",
+   "lonlat": [
+    28.98,
+    41.01
+   ],
+   "epochs": [
+    1997.0,
+    2005.0,
+    2010.0,
+    2015.0,
+    2020.0,
+    2026.0
+   ]
+  },
+  "required_geodetic_evidence": [
+   "municipal (IBB CBS/MAKS) documentation of the reference-frame realization and coordinate epoch of the ITRF96 TM30 data",
+   "or independent control points with coordinates in both the source CRS and a WGS 84 / ITRF realization at a documented epoch",
+   "a velocity / deformation model if the source epoch differs from Landsat acquisition epochs"
+  ]
+ },
+ "grids": {
+  "lattice_source": "HD02 ST_B10 geotransforms (all scenes; verified at run time)",
+  "lattice_band_code": "ST_B10",
+  "primary": "istanbul_g30_epsg32635",
+  "nesting_checks": [
+   [
+    "istanbul_g30_epsg32635",
+    "istanbul_g300_epsg32635",
+    true
+   ],
+   [
+    "istanbul_g30_epsg32635",
+    "istanbul_g120_epsg32635",
+    true
+   ],
+   [
+    "istanbul_g120_epsg32635",
+    "istanbul_g300_epsg32635",
+    false
+   ]
+  ],
+  "proposed": [
+   {
+    "alias": "istanbul_g30_epsg32635",
+    "role": "working_grid_candidate_30m",
+    "crs": "EPSG:32635",
+    "cell": 30.0,
+    "status": "PROPOSED",
+    "support": {
+     "sensor": "Landsat 8/9 TIRS/TIRS-2 (ST_B10)",
+     "distributed_spacing_m": 30.0,
+     "physical_support_m": 100.0,
+     "evidence": "methodology CP01 / R04: thermal support ~100 m, distributed 30 m"
+    }
+   },
+   {
+    "alias": "istanbul_g300_epsg32635",
+    "role": "statistical_grid_candidate_300m",
+    "crs": "EPSG:32635",
+    "cell": 300.0,
+    "status": "PROPOSED",
+    "support": {
+     "sensor": "aggregation grid",
+     "distributed_spacing_m": 300.0,
+     "physical_support_m": null,
+     "evidence": "methodology CP00/CP08/CP10 (300 m primary candidate)"
+    }
+   },
+   {
+    "alias": "istanbul_g120_epsg32635",
+    "role": "conditional_grid_120m",
+    "crs": "EPSG:32635",
+    "cell": 120.0,
+    "status": "CONDITIONAL",
+    "support": {
+     "sensor": "conditional analysis grid (CP15/CP21 sensitivity)",
+     "distributed_spacing_m": 120.0,
+     "physical_support_m": null,
+     "evidence": "methodology CP00: 120 m only when needed; not nested with 300 m"
+    }
+   }
+  ],
+  "native_references": [
+   {
+    "id": "landsat_tirs_support",
+    "status": "metadata_only",
+    "note": "~100 m physical thermal support; not an output grid"
+   },
+   {
+    "id": "modis_native_sinusoidal",
+    "status": "UNRESOLVED",
+    "note": "native ~926.63 m sinusoidal grid reported by methodology; HD04 has no structured reader (FILE_ARCHIVE) — definition deferred to CP04"
+   },
+   {
+    "id": "s3_swath",
+    "status": "UNRESOLVED",
+    "note": "native geolocated swath; no grid; definition deferred to CP05"
+   },
+   {
+    "id": "s2_10_20m",
+    "status": "NOT_DEFINED",
+    "note": "Sentinel-2 2026 not in authoritative inventory; no grid defined"
+   }
+  ]
+ },
+ "second_city_note": "Shared CP00 code reads ALL city-specific values (ids, fields, CRS, grids, sources) from this file.",
+ "excluded_components": {
+  "THERMALIS_DATA/HD08_COPERNICUS_DSM/ISTANBUL/ISTANBUL_COPDEM_GLO30_MOSAIC": "published lineage intermediate (catalog_role lineage_intermediate_mosaic); prepared product ISTANBUL_TERRAIN_30M is the configured DSM input",
+  "THERMALIS_DATA/HD08_COPERNICUS_DSM/ISTANBUL/ISTANBUL_COPDEM_GLO30_UTM35N": "published lineage intermediate (catalog_role lineage_intermediate_projected); name says UTM35N but CRS not in descriptor",
+  "THERMALIS_DATA/HD01_ADMIN_BOUNDARIES/ISTANBUL/ISTANBUL_APPEEARS_BOUNDARY": "unpublished auxiliary layer (not a scientific component)",
+  "THERMALIS_DATA/HD01_ADMIN_BOUNDARIES/ISTANBUL/ISTANBUL_APPEEARS_BOUNDARY_FIXED": "unpublished auxiliary layer (not a scientific component)",
+  "THERMALIS_DATA/HD01_ADMIN_BOUNDARIES/ISTANBUL/ISTANBUL_APPEEARS_GEOMETRY_CHECK": "unpublished auxiliary layer (not a scientific component)"
+ }
+}

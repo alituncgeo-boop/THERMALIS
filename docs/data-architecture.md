@@ -146,8 +146,8 @@ başına zincir başı; içerik özeti tutmayan girdi uygulanmaz. Fonksiyonlar: 
 - Paket hazırlık beyanları `NOT_READY`/`NOT_DECLARED`; THERMALIS bunları yükseltmez.
 - HD08 düşey doğruluğu bağımsız doğrulanmadı; birçok vektör koleksiyonunda zaman kapsamı bilinmiyor.
 - Ortak mekânsal uyumlaştırma (ortak ızgara/CRS) **yok** ve ayrı proje olarak yapılmayacak.
-- Uygulanmadı: Metric Catalog (`contracts/`), analiz çalıştırma/yürütme kaydı, türetilmiş ürün yayını, RISK ENGINE,
-  3D CITY ENGINE, INTELLIGENCE.
+- Uygulanmadı: Metric Catalog (`contracts/`), türetilmiş ürün yayını, RISK ENGINE, 3D CITY ENGINE, INTELLIGENCE.
+  Analiz yürütme kaydı yalnız yerel olarak HEAT CP00 ile uygulandı ([analysis-lab-integration.md](analysis-lab-integration.md) §4).
 
 ## 11. Test ve CI taban çizgisi (00520ab)
 

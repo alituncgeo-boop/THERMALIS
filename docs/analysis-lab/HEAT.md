@@ -1,8 +1,8 @@
 # ANALYSIS LAB — HEAT: operatör kararları
 
 > Sahibi: ANALYSIS LAB oturumu. Yöntem operatör tarafından verildikçe bu belge aşama aşama genişler.
-> Durum (2026-11-30): **yöntem verilmedi; bilimsel kod yok.** Yalnız DATA tarafında HEAT analiz etiketi ve 10 koleksiyonluk
-> girdi envanteri vardır (`GET /api/data/v1/analyses/HEAT/collections`).
+> Durum (2026-12-02): yöntem verildi — *THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY* (30.11.2026, CP00–CP23).
+> **CP00 kapatıldı — sahip koşullu kabulü (2026-12-03)** ([HEAT-CP00.md](HEAT-CP00.md) §6); CP01–CP23 bilimsel kodu yok.
 
 ## Onaylanmış kararlar
 
@@ -23,5 +23,13 @@
 
 ## Aşamalar
 
-Henüz tanımlanmadı. Her aşama için eklenecek: amaç, girdi koleksiyonları ve bileşenler (kimlik + sürüm), yönteme özgü
-veri gereklilikleri, parametreler, doğrulama ölçütleri, çıktılar (TR/EN), gerçek veri çalıştırma kaydı, operatör onayı.
+Yöntem 24 checkpoint tanımlar (CP00–CP19 ana hat; CP20–CP23 ileri araştırma; CP16 bağımsız; CP15 koşullu). Yürütme
+sırası numaraya değil bağımlılığa göredir (`src/thermalis/analysis/heat/resources/methodology.json`).
+
+| Checkpoint | Durum | Belge |
+| --- | --- | --- |
+| CP00 Scientific Foundation | Kapatıldı: TECHNICAL_PASS; **sahip koşullu kabulü** (OD-1…OD-9; OD-2 çözülmemiş, Q3 `INSUFFICIENT_EVIDENCE`); yayın yok | [HEAT-CP00.md](HEAT-CP00.md), [DATA devri](HEAT-CP00-DATA-HANDOFF.md) |
+| CP01–CP23 | Uygulanmadı (NOT_RUN); hazırlık ve kabul tavanları CP00 `data_readiness.csv`; kabul kapıları `result_record` tarafından zorlanır | — |
+
+Her yeni checkpoint için eklenecek: amaç, girdi bileşenleri (kimlik + sürüm), yönteme özgü veri gereklilikleri,
+parametreler, doğrulama ölçütleri, çıktılar (TR/EN), gerçek veri çalıştırma kaydı, operatör onayı.

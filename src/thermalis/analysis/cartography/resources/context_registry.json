@@ -26,6 +26,12 @@
       "fields": ["ADM0_A3", "NAME", "NAME_EN", "NAME_TR", "TYPE"],
       "key_field": "ADM0_A3",
       "name_fields": {"tr-TR": "NAME_TR", "en-US": "NAME_EN"},
+      "name_overrides": {
+        "TUR": {"tr-TR": "Türkiye", "en-US": "Türkiye", "case_locale": "tr-TR",
+                "basis": "owner decision CE06-B: 'Türkiye' in both Turkish and English locator maps (Natural Earth NAME_EN is 'Turkey'); uppercase follows Turkish casing (TÜRKİYE)",
+                "scope": "display name only; geometry and archive unchanged"}
+      },
+      "boundary_representation": "Focal country drawn with its Natural Earth default outline; neighbouring land is a neutral fill with NO neighbour or disputed boundary lines; no claims about boundary status are made. Point-of-view variants are not used.",
       "nominal_scale": "1:50,000,000",
       "crs": "EPSG:4326 (WGS 84, geographic)",
       "coverage": "global",

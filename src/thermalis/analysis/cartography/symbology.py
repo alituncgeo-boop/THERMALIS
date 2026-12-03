@@ -86,6 +86,8 @@ class ColorMapping:
     special: dict[int, tuple[int, int, int, int]] = field(default_factory=dict)
     under_over_policy: str = "not_applicable"
     derivation: dict[str, Any] | None = None
+    color_mode: str = "colour"     # colour | monochrome (açıkça seçilen sunum politikası)
+    redundant_encoding: dict[str, Any] | None = None  # monokrom: işaret taraması gibi rengin yerine geçen kodlama
 
     # --- değer → sınıf/renk --------------------------------------------------------------------------------------
     def classify(self, values: np.ndarray, state: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -214,7 +216,14 @@ class ColorMapping:
             "special": {STATE_NAMES[k]: list(v) for k, v in sorted(self.special.items())},
             "under_over_policy": self.under_over_policy,
             "derivation": self.derivation,
+            # renkli eşleme kaydı (ve kimliği) CE06-B öncesiyle aynı kalır; yalnız monokromda alan eklenir
+            **({"color_mode": self.color_mode, "redundant_encoding": self.redundant_encoding}
+               if self.color_mode != "colour" else {}),
         }
+
+    def hatched_classes(self) -> set[int]:
+        enc = self.redundant_encoding or {}
+        return {int(i) for i in enc.get("class_indices", [])}
 
     def mapping_id(self) -> str:
         return fingerprint(self.as_record())
@@ -334,6 +343,55 @@ def attach_special_colors(m: ColorMapping, colors: dict[str, str]) -> ColorMappi
     for code, token in STATE_TOKENS.items():
         m.special[code] = hex_rgba(colors[token])
     return m
+
+
+def gray_rgba(rgba: Sequence[int]) -> tuple[int, int, int, int]:
+    """sRGB rengi aynı CIE L*'li nötr griye çevirir (monokrom sunum; açıklık sırası korunur)."""
+    g = cs.neutral_gray_same_lightness(np.asarray(rgba[:3], dtype=float) / 255.0)
+    v = int(round(float(g[0]) * 255))
+    return (v, v, v, int(rgba[3]) if len(rgba) > 3 else 255)
+
+
+def gray_hex(h: str) -> str:
+    r, g, b, _ = gray_rgba(hex_rgba(h))
+    return f"#{r:02X}{g:02X}{b:02X}"
+
+
+def monochrome_mapping(m: ColorMapping) -> ColorMapping:
+    """Açıkça seçilen monokrom sunum: aynı sınıflar/sınırlar/normalizasyon, renkler aynı L*'li griler.
+
+    Simetrik ıraksak işaret yalnız açıklıktan okunamaz (iki kol aynı L* aralığını paylaşır). Sınıflı ıraksak
+    haritada merkezin altındaki sınıflara ek (yedek) bir tarama kodlaması verilir; sürekli ıraksak harita monokromda
+    temsil edilemez (QA engelleyici). Değerler, sınıflar ve alanlar değiştirilmez."""
+    from dataclasses import replace
+
+    classes = [replace(c, rgba=gray_rgba(c.rgba)) for c in m.classes]
+    lut = None if m.lut is None else np.asarray([gray_rgba(r) for r in m.lut], dtype=np.uint8)
+    special = {k: gray_rgba(v) for k, v in m.special.items()}
+    enc: dict[str, Any] | None = None
+    if m.kind == "classified" and m.palette.get("semantic_type") == "diverging":
+        c = m.norm.get("center")
+        idx = [k.index for k in m.classes if k.upper is not None and c is not None and k.upper <= c]
+        enc = {"kind": "sign_hatch", "side": "below_center", "center": c, "class_indices": idx,
+               "pattern": "-45° lines (display only)",
+               "note": "classes at or below the diverging centre carry a hatch; sign is not encoded by lightness alone"}
+    elif m.kind == "continuous" and m.norm.get("type") == "diverging":
+        enc = {"kind": "none", "unsupported": "continuous_diverging_sign_not_encodable_in_monochrome"}
+    return replace(m, classes=classes, lut=lut, special=special, color_mode="monochrome", redundant_encoding=enc)
+
+
+def monochrome_categorical_separation(m: ColorMapping, min_delta_l: float) -> dict[str, Any]:
+    """Monokrom kategorik uygunluk: görüntülenen kategoriler arasındaki en küçük L* farkı."""
+    labs = [float(cs.srgb_to_lab(np.asarray(c.rgba[:3], dtype=float) / 255.0)[0]) for c in m.classes]
+    rows = []
+    for i in range(len(labs)):
+        for j in range(i + 1, len(labs)):
+            rows.append({"a": m.classes[i].code, "b": m.classes[j].code, "delta_l": round(abs(labs[i] - labs[j]), 2)})
+    worst = min(rows, key=lambda r: r["delta_l"], default=None)
+    ok = worst is None or worst["delta_l"] >= min_delta_l
+    return {"threshold": min_delta_l, "min_pair": worst, "lightness": [round(x, 2) for x in labs],
+            "status": "PASS" if ok else "FAIL",
+            "verdict": "suitable" if ok else "profile_unsuitable_for_monochrome"}
 
 
 # --- veri bağımlı (yalnız sunum) sınıf sınırları ---------------------------------------------------------------------

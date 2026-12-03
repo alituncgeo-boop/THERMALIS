@@ -99,6 +99,9 @@ class VectorLayer:
     features: list[tuple[ogr.Geometry, dict[str, Any]]]
     crs: osr.SpatialReference
     prov: Provenance
+    # kaynağın BİLDİRDİĞİ kapsam (ör. DATA tanımlayıcısı spatial_extent): bu alan dışında katman "bilgi yok" demektir,
+    # "deniz/su yok" değil. {"geometry": ogr.Geometry (katman CRS'inde), "record": {...}} veya None (bilinmiyor)
+    coverage: dict[str, Any] | None = None
 
     def union(self) -> ogr.Geometry:
         geoms = [g for g, _ in self.features if g is not None and not g.IsEmpty()]

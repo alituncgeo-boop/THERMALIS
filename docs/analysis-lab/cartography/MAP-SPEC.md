@@ -114,6 +114,7 @@ Bu tablo `spec.field_table()` çıktısıdır; `tests/test_cartography_docs.py` 
 | symbology | `categories` | list\|null | hayır | categorical: [{'code','label_key','color_index'}] |
 | symbology | `comparison_color_policy` | enum | evet | not_applicable\|shared_group |
 | symbology | `comparison_extent_policy` | enum | evet | not_applicable\|shared_group |
+| symbology | `critical` | object\|null | hayır | {'classes': [kategori kodları (kategorik) veya sınıf indeksleri (sınıflı)], 'states': [nodata\|quality_excluded\|unknown_surface\|water\|out_of_range_low\|out_of_range_high]} — görüntü çözünürlüğünde görünür kalması gereken sınıf/kalite durumları; kaynakta bulunup görüntüde kaybolmaları **engelleyici** QA bulgusudur (alan büyütülmez, değer değiştirilmez; onaylı alternatif temsil gerekir) |
 | presentation | `title_tr` | string | evet | 1-160 chars; never auto title-cased |
 | presentation | `title_en` | string | evet | 1-160 chars; title case applied by the author, documented |
 | presentation | `subtitle_tr` | string\|null | hayır | optional |
@@ -125,6 +126,7 @@ Bu tablo `spec.field_table()` çıktısıdır; `tests/test_cartography_docs.py` 
 | presentation | `annotation_policy` | enum | evet | none\|names_from_context |
 | presentation | `temporal_display_policy` | enum | evet | undated_caption_required\|undated_not_time_dependent |
 | presentation | `district_labels` | bool | hayır | label district polygons (collision-aware) |
+| presentation | `color_mode` | enum | hayır | colour\|monochrome (varsayılan colour). monochrome: açıkça seçilen gri tonlu sunum; tüm renkler aynı CIE L*'li nötr gri. Simetrik ıraksak işaret yalnız açıklıktan okunamaz: sınıflı ıraksak haritada merkez altı sınıflar −45° tarama ile yedek kodlanır; sürekli ıraksak harita ve kategoriler arası en küçük ΔL* < 15 olan kategorik harita QA'da **engelleyici** (profil uygun değil) |
 | presentation | `locator` | object\|null | hayır | {'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name} — country locator from the Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed) |
 | governance | `output_class` | enum | evet | production\|synthetic_fixture\|local_preview |
 | governance | `source_restrictions` | 'inherit' | evet | restrictions are always inherited from inputs |

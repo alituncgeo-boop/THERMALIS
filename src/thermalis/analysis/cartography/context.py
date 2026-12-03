@@ -220,12 +220,21 @@ def locator_context(root: Path | None, spec: dict[str, Any]) -> dict[str, Any]:
     pg, pa = hits[0]
     refs = [country.ref(), resource_ref(LOCATOR_RESOURCES["ocean"]), resource_ref(LOCATOR_RESOURCES["lakes"]),
             pl.ref()]
-    return {"country_code": code, "country": cg, "country_names": {"tr": country.features[0][1].get("NAME_TR"),
-                                                                    "en": country.features[0][1].get("NAME_EN")},
+    a0 = country.features[0][1]
+    ov = (country.record.get("name_overrides") or {}).get(code)
+    if ov:
+        names = {"tr": ov["tr-TR"], "en": ov["en-US"], "case_locale": ov.get("case_locale"),
+                 "source": "context registry name_overrides (owner decision)", "basis": ov.get("basis"),
+                 "natural_earth": {"tr": a0.get("NAME_TR"), "en": a0.get("NAME_EN")}}
+    else:
+        names = {"tr": a0.get("NAME_TR"), "en": a0.get("NAME_EN"), "case_locale": None,
+                 "source": "Natural Earth NAME_TR / NAME_EN"}
+    return {"country_code": code, "country": cg, "country_names": names,
             "window_lonlat": list(win), "land_others": land_others, "ocean": ocean, "lakes": lakes,
             "place": {"name": pa.get("name"), "lon": pg.GetX(), "lat": pg.GetY(),
                       "semantics": pl.record.get("positional_semantics"), "featurecla": pa.get("featurecla")},
-            "crs": country.crs, "resources": refs}
+            "crs": country.crs, "resources": refs,
+            "boundary_representation": country.record.get("boundary_representation")}
 
 
 def resource_ref(rid: str) -> dict[str, Any]:

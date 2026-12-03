@@ -144,13 +144,34 @@ class Stage:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
+def source_control() -> dict[str, Any]:
+    """Motor kodunun Git kaynağı: commit ve izlenen dosyaların temiz/kirli durumu (yalnız kayıt; sunum kimliğine
+    girmez — kimlik zaten motor kodunun içerik parmak izini taşır). Zaman damgası, yol, uzak adres kaydedilmez."""
+    import subprocess
+
+    here = Path(__file__).resolve().parent
+    rec: dict[str, Any] = {"commit": None, "tree_state": "unknown",
+                           "basis": "git rev-parse HEAD; git status --porcelain --untracked-files=no (tracked files)"}
+    try:
+        def run(*args: str) -> str:
+            return subprocess.run(["git", *args], cwd=here, capture_output=True, text=True, encoding="utf-8",
+                                  timeout=20, check=True).stdout
+        head = run("rev-parse", "HEAD").strip()
+        if re.fullmatch(r"[0-9a-f]{40}", head):
+            rec["commit"] = head
+            rec["tree_state"] = "dirty" if run("status", "--porcelain", "--untracked-files=no").strip() else "clean"
+    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+        rec["note"] = "git not available or engine not inside a git checkout"
+    return rec
+
+
 def manifest(*, spec: dict[str, Any], res: Any, mapping: Any, palette: dict[str, Any], palette_qa: dict[str, Any],
              special_sep: dict[str, Any], sheets: list[Any], artifacts: list[dict[str, Any]],
              captions: dict[str, Any], qa_summary: dict[str, Any], statuses: dict[str, Any], sci_id: str,
              pres_id: str, pres_basis: dict[str, Any], backend: dict[str, Any]) -> dict[str, Any]:
     return {
         "schema": SCHEMA,
-        "engine": {"id": ENGINE_ID, "version": ENGINE_VERSION, "backend": backend},
+        "engine": {"id": ENGINE_ID, "version": ENGINE_VERSION, "backend": backend, "source_control": source_control()},
         "identity": {
             "scientific": {"id": sci_id, **res.scientific_identity,
                            "note": "independent of style, layout, language and export format"},

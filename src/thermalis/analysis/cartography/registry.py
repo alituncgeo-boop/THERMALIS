@@ -88,7 +88,13 @@ def translations() -> tuple[dict[str, Any], dict[str, Any]]:
 
 # --- yazı tipleri ---------------------------------------------------------------------------------------------------
 
-def _font_roots() -> list[Path]:
+def _font_roots(source: dict[str, Any]) -> list[Path]:
+    """Yalnız sabitlenmiş kökler: paket kaynakları (resources/fonts/...) veya matplotlib-base veri dizini."""
+    if source.get("kind") == "package_resources":
+        rel = Path(source["path_in_package"])
+        if rel.is_absolute() or ".." in rel.parts:
+            raise CartographyError("font_path_outside_package", str(rel))
+        return [Path(__file__).resolve().parent / rel]
     import matplotlib
 
     return [Path(matplotlib.get_data_path()) / "fonts" / "ttf"]
@@ -97,15 +103,18 @@ def _font_roots() -> list[Path]:
 @lru_cache(maxsize=None)
 def font_files(font_id: str) -> dict[str, Any]:
     """Kayıtlı yazı tipi dosyalarını yalnız denetlenen köklerde arar ve SHA-256 doğrular. Sistem yazı tiplerine veya
-    sessiz yedeğe başvurulmaz; eksik/uyumsuz dosya engelleyici hatadır."""
+    sessiz yedeğe başvurulmaz; eksik/uyumsuz dosya engelleyici hatadır. ``symbol_fallback``: yalnız ana yazı tipinde
+    olmayan glifler için açıkça bildirilmiş TEK yedek yazı tipi (o da sabitlenmiş ve SHA'lı)."""
     data, sha = load("fonts.json")
     spec = data["fonts"].get(font_id)
     if spec is None:
         raise CartographyError("unknown_font", font_id)
     out: dict[str, Any] = {"font_id": font_id, "family": spec["family"], "license": spec["license"],
-                           "source": spec["source"], "registry_sha256": sha, "faces": {}}
+                           "source": spec["source"], "registry_sha256": sha, "faces": {},
+                           "symbol_fallback": spec.get("symbol_fallback")}
+    roots = _font_roots(spec["source"])
     for face, f in spec["faces"].items():
-        path = next((r / f["file"] for r in _font_roots() if (r / f["file"]).is_file()), None)
+        path = next((r / f["file"] for r in roots if (r / f["file"]).is_file()), None)
         if path is None:
             raise CartographyError("font_file_missing", f"{font_id}:{face}")
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -117,8 +126,14 @@ def font_files(font_id: str) -> dict[str, Any]:
 
 def font_ref(font_id: str) -> dict[str, Any]:
     ff = font_files(font_id)
-    return {"font_id": font_id, "family": ff["family"], "registry_sha256": ff["registry_sha256"],
-            "faces": {k: {"file": v["file"], "sha256": v["sha256"]} for k, v in sorted(ff["faces"].items())}}
+    out = {"font_id": font_id, "family": ff["family"], "registry_sha256": ff["registry_sha256"],
+           "faces": {k: {"file": v["file"], "sha256": v["sha256"]} for k, v in sorted(ff["faces"].items())}}
+    if ff.get("symbol_fallback"):
+        fb = font_files(ff["symbol_fallback"])
+        out["symbol_fallback"] = {"font_id": fb["font_id"], "family": fb["family"],
+                                  "faces": {k: {"file": v["file"], "sha256": v["sha256"]}
+                                            for k, v in sorted(fb["faces"].items())}}
+    return out
 
 
 # --- paletler -------------------------------------------------------------------------------------------------------

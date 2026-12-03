@@ -188,7 +188,7 @@ def test_country_locator_second_country_same_datum(synthetic_context, tmp_path):
         assert loc["consistency_check"]["status"] == "PASS"
         assert loc["main_frame_outline"].startswith("drawn")  # WGS 84 UTM: yalnız dönüşüm (conversion)
         assert loc["restricted_geometry_transformed"] is False
-        assert "no neighbour boundaries" in loc["neighbour_land"]
+        assert "no neighbour or disputed boundary lines" in loc["neighbour_land"]
         b, mb = loc["box_mm"], loc["marker"]["box_mm"]
         assert b[0] <= mb[0] and mb[2] <= b[2] and b[1] <= mb[1] and mb[3] <= b[3]
         assert {x["resource"] for x in loc["resources"]} >= {"natural_earth.admin0_countries_50m",
@@ -246,7 +246,7 @@ def test_panel_heights_follow_content(coastal_manifest):
     _s, _r, man = coastal_manifest
     for sh in man["sheets"]:
         b = sh["record"]["boxes_mm"]
-        assert sh["record"]["panel_layout"]["policy"] == "content_height"
+        assert sh["record"]["panel_layout"]["policy"] == "content_height_balanced"
         assert sh["record"]["panel_layout"]["free_mm"] >= 0
         assert b["legend"][1] >= b["info"][3]          # lejant bilgi bloğunun üstünde, çakışma yok
         if "locator" in b:

@@ -91,6 +91,8 @@ def build_mapping(res: Any) -> tuple[sym.ColorMapping, dict[str, Any], dict[str,
     if pqa["status"] == "FAIL":
         raise CartographyError("palette_failed_qa", {"palette": pal["palette_id"],
                                                      "failed": [c["id"] for c in pqa["checks"] if c["status"] == "FAIL"]})
+    if spec["presentation"].get("color_mode", "colour") == "monochrome":
+        m = sym.monochrome_mapping(m)
     return m, pal, pqa
 
 
@@ -100,7 +102,7 @@ def shown_special_colors(sheets: list[Any]) -> dict[str, str]:
     out: dict[str, str] = {}
     for s in sheets:
         for it in s.record.get("legend", {}).get("items", []):
-            if it.get("state"):
+            if it.get("state") and it.get("hatch") != "water":
                 r, g, b = (int(x) for x in it["rgba"][:3])
                 out[it["state"]] = f"#{r:02X}{g:02X}{b:02X}"
     return out
@@ -277,7 +279,13 @@ def render_map(spec: dict[str, Any], ctx: ResolveContext | None, out_root: Path,
         sep = sym.special_color_separation(mapping.used_colors(), specials) if specials else \
             {"threshold": None, "rows": [], "status": "PASS", "note": "no special colours shown"}
         sep["scope"] = "special colours shown on the sheet and explained in the legend"
-        qa.mapping_checks(q, res, mapping, pqa, sep)
+        patterned = sorted({it["state"] for s in sheets for it in s.record.get("legend", {}).get("items", [])
+                            if it.get("state") and it.get("hatch") == "water"})
+        if patterned:
+            # monokrom: su bağlam dolguları açıklığa ek olarak yatay çizgi deseniyle ayrılır (açıklık ayrımı aranmaz)
+            sep["pattern_encoded"] = {"states": patterned, "pattern": "horizontal water lines",
+                                      "note": "separated from data by pattern, not by lightness"}
+        qa.mapping_checks(q, res, mapping, pqa, sep, sheets)
         qa.governance_checks(q, res, bundle.inside_git_repository(Path(out_root)))
         qa_summary = q.summary()
         st = statuses(res, sheets, qa_summary, style)

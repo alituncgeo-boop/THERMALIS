@@ -24,6 +24,11 @@ yer adları **kullanılmadı**; görsel izlenmedi (tracing yok).
 | `out_of_range_low/high` | `#1B1B1B` / `#FFFFFF` | `distinct_out_of_range` ile sınıf dışı değerler ayrı ve lejantta |
 | `district_line` | beyaz, 0,16 mm, α 0,9 | renkli tematik yüzeyde en düşük görsel gürültüyle sınır |
 | `study_area_line` | lacivert 0,42 mm | analiz alanı sınırı hiyerarşide ilçe sınırının üstünde |
+| `context_no_coverage` + `coverage_hatch` | `#F7F6F2` + `#B3B0A6` 0,1 mm, 45°, 1,3 mm aralık | kaynak kapsamı dışı: kâğıda yakın, veriden ve "çalışma alanı dışı"ndan desenle ayrılır; düz kapsam kenarı kıyı gibi okunmaz (CE06-B) |
+| yazı tipi | STIX Two Text (CE06-B) | referanstaki modern akademik serif karakteri; Türkçe tam, kalın/italik yüzler; sabit, SHA'lı |
+| deniz adı aralığı | U+200A (hair space) | matplotlib harf aralığı denetimi yok; yalnız görüntü, kayıt düz adı tutar |
+| ölçek etiketi boşluğu | ≥ max(1,2 mm, 1 em) | küçük puntoda (dergi 6 pt) "0 5 10" sıkışması önlenir; uzunluk ve jeodezik doğruluk değişmez, yalnız ara bölümler azalır |
+| sağ panel | konum haritası üstte, bilgi bloğu altta, lejant boş alanın ortasında | kullanılmayan dikey alan lejantın altında toplanmaz (dengeli) |
 
 Kabartma (hillshade) yalnız bağlamdır: çalışma alanına kırpılır, opak tematik katmanın **altında** kalır, tematik
 renklerle çarpılmaz (renk değerini bozmaz).
@@ -67,10 +72,18 @@ paketten okunur ve tablo SHA-256'sı doğrulanır.
 
 | Profil | Sayfa (mm) | Panel | En küçük punto | Not |
 | --- | --- | --- | --- | --- |
-| `wide_atlas` | 400 × 205 | 20 % | 6,5 | referans oranına en yakın; A3'e küçültme sınaması kaydedilir |
-| `a3_landscape` | 420 × 297 | 20 % | 6,5 | baskı |
-| `a4_landscape` | 297 × 210 | 22 % | 6,0 | rapor |
-| `journal_figure` | 180 × 112 | 33 % | 6,0 | çift sütun dergi şekli; kompakt bilgi kutusu, küçük kuzey oku |
+| `wide_atlas` | 400 × 205 | 20 % | 8,0 | atlas; destek metni hedefi 8 pt (CE06-B); 297 mm küçültme sınaması kaydedilir (5,94 pt → WARN) |
+| `a3_landscape` | 420 × 297 | 20 % | 8,0 | atlas baskı |
+| `a4_landscape` | 297 × 210 | 23 % | 7,0 | küçük biçim atlas/rapor (`atlas_small_format`) |
+| `journal_figure` | 180 × 112 | 33 % | 6,0 | çift sütun dergi şekli (tasarım genişliği 180 mm; mutlak taban 6 pt); kompakt bilgi kutusu, küçük kuzey oku |
+
+Etkin punto = nominal punto × (baskı genişliği / sayfa genişliği); her paftada öğe başına ölçülür
+(`record.typography`). Taban 6 pt ve atlas hedefi 8 pt sahip kararıdır (CE06-B), uluslararası zorunlu standart değildir.
+
+**Monokrom.** `color_mode = monochrome` açıkça seçilen ayrı bir sunumdur; renkli atlası değiştirmez. Renkler aynı L*'li
+nötr griye çevrilir (açıklık sırası korunur). Simetrik ıraksak işaret iki kol aynı L* aralığını paylaştığı için yalnız
+açıklıktan okunamaz: sınıflı ıraksak haritada merkez altı sınıflar −45° tarama taşır (aynı sınıflar), sürekli ıraksak
+harita monokromda engelleyicidir. Kategorik haritada en küçük ΔL* < 15 ise profil "uygun değil" olarak raporlanır.
 
 Veri kapsamı çerçeve oranına **genişletilir**, asla esnetilmez. Başlık önce veri üstündeki boş bantta denenir; veriyle
 çakışırsa çerçeve dışına taşınır. Kuzey oku + ölçek çubuğu bloğu dört köşe ve 11 kenar konumunda, çalışma alanıyla

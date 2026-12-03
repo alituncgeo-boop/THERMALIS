@@ -242,7 +242,8 @@ def ground_per_display_unit(gf: GeoFrame, ref: tuple[float, float], half: float)
 
 
 def scale_bar(gf: GeoFrame, frame: Sequence[float], frame_width_mm: float, ref: tuple[float, float], *,
-              nice_lengths: Sequence[float], target_fraction: Sequence[float], segments: int) -> dict[str, Any]:
+              nice_lengths: Sequence[float], target_fraction: Sequence[float], segments: int,
+              split_first: bool = True) -> dict[str, Any]:
     """Referans konumunda yatay jeodezik ölçek. Uzunluk 'güzel' değerlerden, çubuk çerçeve genişliğinin hedef
     oranında seçilir. Ölçüm: çubuğun uç noktaları arasındaki jeodezik mesafe."""
     if not gf.projected:
@@ -267,7 +268,7 @@ def scale_bar(gf: GeoFrame, frame: Sequence[float], frame_width_mm: float, ref: 
             p = (frame[0] + width * (0.1 + 0.2 * i), frame[1] + (frame[3] - frame[1]) * (0.1 + 0.2 * j))
             ks.append(ground_per_display_unit(gf, p, width * 0.02))
     var = (max(ks) - min(ks)) / k
-    ticks = scale_ticks(best, segments)
+    ticks = scale_ticks(best, segments, split_first=split_first)
     unit = "km" if best >= 1000 else "m"
     return {"length_m": float(best), "display_length": disp, "display_length_mm": disp / width * frame_width_mm,
             "reference_location_display": list(ref), "reference_location_geographic": list(gf.to_geo([ref])[0]),
@@ -285,7 +286,7 @@ def _is_round(v: float) -> bool:
     return any(abs(m - c) < 1e-9 for c in (1.0, 2.0, 5.0, 10.0))
 
 
-def scale_ticks(length: float, max_segments: int = 5) -> list[float]:
+def scale_ticks(length: float, max_segments: int = 5, *, split_first: bool = True) -> list[float]:
     """Ölçek çubuğu bölüm sınırları: ana aralık yuvarlak (1/2/5 × 10^k) ve uzunluğu tam böler; 2–``max_segments``
     bölüm, 4'e en yakın tercih (eşitlikte büyük aralık). Üç veya daha az ana bölümde ilk bölüm, yarısı da yuvarlaksa
     ikiye ayrılır (ör. 0, 5, 10, 20, 30 km). 6,25 / 18,75 gibi aralıklar oluşmaz; yuvarlak aralık yoksa tek bölüm."""
@@ -298,7 +299,7 @@ def scale_ticks(length: float, max_segments: int = 5) -> list[float]:
         return [0.0, float(length)]
     _, _, n, s = min(cands)
     ticks = [round(s * i, 9) for i in range(n + 1)]
-    if n <= 3 and _is_round(s / 2):
+    if split_first and n <= 3 and _is_round(s / 2):
         ticks = [0.0, round(s / 2, 9)] + ticks[1:]
     return ticks
 

@@ -8,6 +8,7 @@ kaydedilir (QA, görsel regresyon). Bilimsel olarak üretilemeyen öğe çizilme
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
@@ -107,27 +108,85 @@ def display_simplify(g: ogr.Geometry, tol: float) -> tuple[ogr.Geometry, dict[st
 
 # --- yazı ölçümü --------------------------------------------------------------------------------------------------
 
+def _norm_path(p: Any) -> str:
+    return os.path.normcase(os.path.realpath(str(p)))
+
+
+def _register_pinned_families(infos: list[dict[str, Any]]) -> None:
+    """Sabitlenmiş yazı tipi dosyalarını matplotlib yazı tipi yöneticisine aile adıyla kaydeder ve aynı aile adını
+    taşıyan BAŞKA dosyaları (ör. sistemde kurulu farklı sürüm) bu süreçteki listeden çıkarır. Böylece glif bazlı yedek
+    (aile listesi) yalnız sabitlenmiş dosyalara çözülür; doğrulama ``Fonts.fp`` içinde her yüz için yapılır."""
+    from matplotlib import font_manager as fm
+
+    fams = {i["family"] for i in infos}
+    pinned = {_norm_path(f["path"]) for i in infos for f in i["faces"].values()}
+    mgr = fm.fontManager
+    mgr.ttflist = [e for e in mgr.ttflist if e.name not in fams or _norm_path(e.fname) in pinned]
+    have = {_norm_path(e.fname) for e in mgr.ttflist}
+    for i in infos:
+        for f in i["faces"].values():
+            if _norm_path(f["path"]) not in have:
+                mgr.addfont(f["path"])
+    mgr._findfont_cached.cache_clear()
+
+
 class Fonts:
+    """Ölçüm ve çizim için yazı tipi özellikleri. Yedeksiz yazı tipi: dosya yolu (``fname``) ile. ``symbol_fallback``
+    bildiren yazı tipi: aile listesi [ana, yedek] ile; matplotlib glif bazlı yedeği yalnız ana yazı tipinde OLMAYAN
+    glifler için kullanır. Her yüzün çözümlemesi tam olarak sabitlenmiş dosyalara eşit olmalıdır, değilse hata."""
+
     def __init__(self, font_id: str):
         self.info = registry.font_files(font_id)
-        self.cmaps: dict[str, set[int]] = {}
+        fb = self.info.get("symbol_fallback")
+        self.fallback = registry.font_files(fb) if fb else None
+        self.cmaps: dict[tuple[str, str], set[int]] = {}
+        self._verified: set[str] = set()
+        if self.fallback is not None:
+            _register_pinned_families([self.info, self.fallback])
+
+    def _fb_face(self, face: str) -> str:
+        faces = self.fallback["faces"] if self.fallback else {}
+        return face if face in faces else ("bold" if "bold" in face and "bold" in faces else "regular")
 
     def fp(self, face: str, size: float) -> FontProperties:
         faces = self.info["faces"]
         if face not in faces:
             raise CartographyError("font_face_missing", face)
-        # fname: ölçüm/çizim kayıtlı dosyadan (SHA doğrulanmış). family/weight/style: düzenlenebilir SVG'de yazılan
-        # font-family doğru aile adını taşısın (aksi halde matplotlib varsayılan sans-serif listesini yazar).
+        weight = "bold" if "bold" in face else "normal"
+        style = "italic" if "italic" in face else "normal"
         fam = self.info.get("family") or "STIXGeneral"
-        return FontProperties(fname=faces[face]["path"], size=size, family=[fam],
-                              weight="bold" if "bold" in face else "normal",
-                              style="italic" if "italic" in face else "normal")
+        if self.fallback is None:
+            # fname: ölçüm/çizim kayıtlı dosyadan (SHA doğrulanmış). family: düzenlenebilir SVG'de doğru aile adı
+            return FontProperties(fname=faces[face]["path"], size=size, family=[fam], weight=weight, style=style)
+        p = FontProperties(family=[fam, self.fallback["family"]], size=size, weight=weight, style=style)
+        if face not in self._verified:
+            from matplotlib import font_manager as fm
+            got = [_norm_path(x) for x in fm.fontManager._find_fonts_by_props(p)]
+            want = [_norm_path(faces[face]["path"]), _norm_path(self.fallback["faces"][self._fb_face(face)]["path"])]
+            if got != want:
+                raise CartographyError("font_resolution_mismatch", {"face": face, "resolved": got, "pinned": want})
+            self._verified.add(face)
+        return p
+
+    def _cmap(self, info: dict[str, Any], face: str) -> set[int]:
+        k = (info["font_id"], face)
+        if k not in self.cmaps:
+            from fontTools.ttLib import TTFont
+            self.cmaps[k] = set(TTFont(info["faces"][face]["path"]).getBestCmap())
+        return self.cmaps[k]
 
     def missing_glyphs(self, text: str, face: str) -> list[str]:
-        if face not in self.cmaps:
-            from fontTools.ttLib import TTFont
-            self.cmaps[face] = set(TTFont(self.info["faces"][face]["path"]).getBestCmap())
-        return sorted({ch for ch in text if not ch.isspace() and ord(ch) not in self.cmaps[face]})
+        prim = self._cmap(self.info, face)
+        fb = self._cmap(self.fallback, self._fb_face(face)) if self.fallback else set()
+        return sorted({ch for ch in text if not ch.isspace() and ord(ch) not in prim and ord(ch) not in fb})
+
+    def fallback_glyphs(self, text: str, face: str) -> list[str]:
+        """Ana yazı tipinde olmayıp bildirilmiş yedekten çizilen glifler (manifest kanıtı)."""
+        if not self.fallback:
+            return []
+        prim = self._cmap(self.info, face)
+        fb = self._cmap(self.fallback, self._fb_face(face))
+        return sorted({ch for ch in text if not ch.isspace() and ord(ch) not in prim and ord(ch) in fb})
 
 
 @dataclass
@@ -181,6 +240,9 @@ class Composer:
         self.style, self.style_ref = registry.style(self.spec["presentation"]["style_profile"])
         self.lay, self.lay_ref = registry.layout(self.spec["presentation"]["layout_profile"])
         self.C = self.style["colors"]
+        if mapping.color_mode == "monochrome":
+            # açıkça seçilen monokrom sunum: tüm sayfa renkleri aynı L*'li nötr griler (stil kaydı değiştirilmez)
+            self.C = {k: sym.gray_hex(v) for k, v in self.C.items()}
         self.L = self.style["lines_mm"]
         self.SP = self.style["spacing_mm"]
         self.F = self.lay["fonts_pt"]
@@ -216,6 +278,10 @@ class Composer:
         miss = self.fonts.missing_glyphs(s, face)
         if miss:
             self.sheet.blockers.append({"code": "missing_glyph", "element": element, "chars": miss})
+        fbg = self.fonts.fallback_glyphs(s, face)
+        if fbg:
+            used = self.sheet.record.setdefault("font_symbol_fallback_glyphs", {})
+            used[element] = sorted(set(used.get(element, [])) | {f"U+{ord(c):04X}" for c in fbg})
         target = ax or self.page
         kw: dict[str, Any] = dict(ha=ha, va=va, color=color or self.C["primary_ink"], rotation=rotation,
                                   fontproperties=self.fonts.fp(face, size), parse_math=False, zorder=zorder,
@@ -264,9 +330,31 @@ class Composer:
                                   "font": registry.font_ref(self.style["typography"]["font_id"]),
                                   "translation_keys_used": sorted(self.tr.used)})
         self.sheet.record["boxes_mm"] = {k: [round(v, 3) for v in b] for k, b in sorted(self.sheet.boxes.items())}
+        self.sheet.record["typography"] = self._typography_measurements()
         others = [a.get_zorder() for a in self.fig.axes if a is not self.page]
         self.sheet.record["page_layer_on_top"] = all(self.page.get_zorder() > z for z in others)
         return self.sheet
+
+    def _typography_measurements(self) -> dict[str, Any]:
+        """Paftada GERÇEKTEN kullanılan punto boyutları (öğe başına en küçük) ve fiziksel küçültmelerde etkin
+        değerleri: tasarlanan baskı genişliği + düzenin küçültme sınamaları."""
+        W = self.W
+        widths = sorted({float(self.lay.get("intended_print_width_mm", W)),
+                         *(float(x) for x in self.lay.get("reduction_tests_mm", []))}, reverse=True)
+        by_el: dict[str, float] = {}
+        for t in self.sheet.texts:
+            by_el[t.element] = min(by_el.get(t.element, t.size_pt), t.size_pt)
+        rows = {el: {"nominal_pt": pt, **{f"at_{w:g}mm": round(pt * w / W, 2) for w in widths}}
+                for el, pt in sorted(by_el.items())}
+        smallest = min(by_el.values()) if by_el else None
+        return {"page_width_mm": W, "print_widths_mm": widths, "elements": rows,
+                "smallest_nominal_pt": smallest,
+                "smallest_effective_pt": {f"{w:g}mm": round(smallest * w / W, 2) for w in widths} if smallest else {},
+                "font": self.info_font()}
+
+    def info_font(self) -> dict[str, Any]:
+        ref = registry.font_ref(self.style["typography"]["font_id"])
+        return {"family": ref["family"], "symbol_fallback": (ref.get("symbol_fallback") or {}).get("family")}
 
     # --- çerçeveler ---------------------------------------------------------------------------------------------------
     def _frames(self) -> None:
@@ -331,9 +419,11 @@ class Composer:
         for lid, lay in refs.items():
             by_role.setdefault(lay["role"], []).append(lid)
         self.by_role = by_role
+        # 0) bağlam kapsamı: dolgu katmanlarının BİLDİRDİĞİ kapsam dışı "bağlam verisi yok" (veri sınırı kıyı değildir)
+        self._coverage()
         # 1) bağlam dolguları
         for lid in by_role.get("sea", []):
-            self._fill(lid, self.C["sea"], z=1)
+            self._fill(lid, self.C["sea"], z=1, water=True)
         for lid in by_role.get("context_land", []):
             self._fill(lid, self.C["reference_land"], z=1)
         # 2) rölyef (yalnız bağlam; tematik renge çarpılmaz)
@@ -354,7 +444,9 @@ class Composer:
                     if vis is not None and not vis.IsEmpty() and vis.GetArea() * self.mm_per_unit ** 2 > 0.05:
                         self.inland_water_outside_drawn = True
                     s, _q = display_simplify(outside, self.simplify_tol)
-                    self.ax.add_patch(PathPatch(geom_path(s), fc=self.C["inland_water"], ec="none", zorder=4))
+                    wp = geom_path(s)
+                    self.ax.add_patch(PathPatch(wp, fc=self.C["inland_water"], ec="none", zorder=4))
+                    self._water_pattern(self.ax, wp, units_per_mm=1.0 / self.mm_per_unit, z=4.05)
         self.context_visible = self._context_outside_visible()
         # 5) sınırlar
         for lid in by_role.get("inland_water", []):
@@ -388,6 +480,112 @@ class Composer:
                                       lw=lw(self.L["map_frame"]), zorder=21))
         self.sheet.record["geometry_display_qa"] = self.geom_qa
 
+    def _coverage(self) -> None:
+        """Bağlam dolgu katmanlarının (deniz, iç su, bağlam karası) kaynağın bildirdiği kapsamı. Kapsam dışı, çalışma
+        alanı dışı görünür alan "bağlam verisi yok" olarak (açık nötr + ince 45° tarama) çizilir: kaynak kapsamının
+        düz kenarı kıyı çizgisi gibi okunmaz. Hiçbir kıyı/deniz/yükseklik uydurulmaz, dönüşüm uygulanmaz."""
+        self.uncovered = None
+        recs, geoms = [], []
+        for role in ("sea", "context_land", "inland_water"):
+            for lid in self.by_role.get(role, []):
+                cov = self._vec(lid).coverage
+                if cov is None:
+                    continue
+                r = {**cov["record"], "layer_id": lid, "role": role}
+                r.setdefault("coordinate_operation", "identity")
+                recs.append(r)
+                if cov.get("geometry") is not None:
+                    geoms.append(_valid(cov["geometry"]))
+        if not recs:
+            return
+        out: dict[str, Any] = {"policy": self.style.get("context_coverage_policy"), "layers": recs,
+                               "uncovered_visible_mm2": 0.0}
+        if geoms:
+            u = geoms[0].Clone()
+            for g in geoms[1:]:
+                u = u.Union(g)
+            unc = _valid(self._frame_ring_display()).Difference(u)
+            try:
+                unc = unc.Difference(_valid(self.study_union))
+            except RuntimeError:
+                pass
+            area = 0.0 if unc is None or unc.IsEmpty() else unc.GetArea() * self.mm_per_unit ** 2
+            out["uncovered_visible_mm2"] = round(area, 3)
+            if area > 0.5:
+                self.uncovered = unc
+                path = geom_path(unc)
+                self.ax.add_patch(PathPatch(path, fc=self.C["context_no_coverage"], ec="none", zorder=0.5))
+                self._hatch(self.ax, path, units_per_mm=1.0 / self.mm_per_unit, z=0.6)
+                out["representation"] = "context_no_coverage fill + 45° hatch"
+        self.sheet.record["context_coverage"] = out
+
+    def _hatch(self, ax: Any, clip: MplPath | Rectangle, *, units_per_mm: float, z: float,
+               bounds: Sequence[float] | None = None, color: str | None = None, width_mm: float | None = None,
+               spacing_mm: float | None = None, direction: int = 1) -> None:
+        """İnce ±45° tarama (fiziksel aralık mm cinsinden; küresel ızgaraya sabitlenmiş → deterministik).
+        ``direction`` +1: kapsam dışı taraması (/), −1: monokrom işaret taraması (\\)."""
+        from matplotlib.collections import LineCollection
+
+        sp = (spacing_mm or self.SP["coverage_hatch_spacing"]) * units_per_mm * math.sqrt(2.0)
+        if bounds is None:
+            ext = clip.get_extents()
+            bounds = (ext.x0, ext.y0, ext.x1, ext.y1)
+        x0, y0, x1, y1 = bounds
+        if direction == 0:  # yatay su çizgileri (monokrom su deseni); aralık = spacing_mm
+            sp = sp / math.sqrt(2.0)
+            k0, k1 = math.floor(y0 / sp), math.ceil(y1 / sp)
+            segs = [[(x0, k * sp), (x1, k * sp)] for k in range(k0, k1 + 1)]
+        elif direction > 0:  # y = x + k·sp
+            k0, k1 = math.floor((y0 - x1) / sp) - 1, math.ceil((y1 - x0) / sp) + 1
+            segs = [[(x0, x0 + k * sp), (x1, x1 + k * sp)] for k in range(k0, k1 + 1)]
+        else:               # y = −x + k·sp
+            k0, k1 = math.floor((y0 + x0) / sp) - 1, math.ceil((y1 + x1) / sp) + 1
+            segs = [[(x0, -x0 + k * sp), (x1, -x1 + k * sp)] for k in range(k0, k1 + 1)]
+        lc = LineCollection(segs, colors=color or self.C["coverage_hatch"],
+                            linewidths=lw(width_mm or self.L["coverage_hatch"]), zorder=z, capstyle="butt")
+        ax.add_collection(lc)
+        if isinstance(clip, MplPath):
+            cp = PathPatch(clip, fc="none", ec="none", transform=ax.transData)
+        else:
+            cp = clip
+        lc.set_clip_path(cp)
+
+    # --- monokrom yedek kodlama (işaret taraması) ---------------------------------------------------------------------
+    SIGN_HATCH_SPACING_MM = 1.6
+    SIGN_HATCH_WIDTH_MM = 0.18
+
+    def _sign_hatch_style(self, rgba: Sequence[int]) -> dict[str, Any]:
+        """Tarama rengi zeminin açıklığına göre (koyu zeminde açık, açık zeminde koyu çizgi) seçilir."""
+        L = float(sym.cs.srgb_to_lab(np.asarray(rgba[:3], dtype=float) / 255.0)[0])
+        return {"color": "#FFFFFF" if L < 50 else self.C["primary_ink"], "width_mm": self.SIGN_HATCH_WIDTH_MM,
+                "spacing_mm": self.SIGN_HATCH_SPACING_MM, "direction": -1}
+
+    def _raster_sign_hatch(self, rgba: np.ndarray, dr: Any) -> dict[str, Any] | None:
+        """Monokrom sınıflı ıraksak haritada merkez altı sınıflara −45° çizgi deseni (yalnız görüntü pikselleri;
+        sınıf, değer ve alan değişmez). Desen sayfa mm ızgarasına sabitlenir."""
+        hatched = self.mapping.hatched_classes()
+        if not hatched:
+            return None
+        h, w = rgba.shape[:2]
+        mm_per_px = (self.map_box[2] - self.map_box[0]) / w
+        period = max(3, int(round(self.SIGN_HATCH_SPACING_MM * math.sqrt(2.0) / mm_per_px)))
+        width = max(1, int(round(self.SIGN_HATCH_WIDTH_MM * math.sqrt(2.0) / mm_per_px)))
+        r, c = np.indices((h, w))
+        stripe = ((r - c) % period) < width        # sağa giderken aşağı (satır artar) → sayfada "\" (vektörle aynı)
+        n = 0
+        for k in sorted(hatched):
+            cls = next(x for x in self.mapping.classes if x.index == k)
+            col = sym.hex_rgba(self._sign_hatch_style(cls.rgba)["color"])
+            m = (dr.idx == k) & stripe & (rgba[..., 3] > 0)
+            rgba[m] = col
+            n += int((dr.idx == k).sum())
+        return {**self.mapping.redundant_encoding, "display_cells_in_hatched_classes": n,
+                "stripe_period_px": period, "stripe_width_px": width,
+                "note": "pattern overlays display pixels only; class assignment, values and areas are unchanged"}
+
+    def _sign_hatch_swatch(self, it: dict[str, Any], bounds: Sequence[float], rect: Rectangle) -> None:
+        self._hatch(self.page, rect, units_per_mm=1.0, z=22.5, bounds=bounds, **self._sign_hatch_style(it["rgba"]))
+
     def _context_outside_visible(self) -> bool:
         """Çerçevede çalışma alanı, deniz, bağlam karası veya iç su ile örtülmeyen alan var mı (lejant dürüstlüğü)."""
         # rasterleştirilmiş sayım (0,25 mm hücre): neredeyse çakışan kıyı çizgilerinde GEOS topoloji hatalarına dayanıklı
@@ -401,6 +599,8 @@ class Composer:
         geoms = [self.study_union] + [g for role in ("sea", "context_land", "inland_water")
                                       for lid in self.by_role.get(role, []) for g, _ in self._vec(lid).features
                                       if g is not None and not g.IsEmpty()]
+        if self.uncovered is not None:
+            geoms.append(self.uncovered)  # kapsam dışı alan "çalışma alanı dışı" değil, "bağlam verisi yok"tur
         _ds, lyr = _mem_layer(geoms, self.res.display_crs)
         gdal.RasterizeLayer(ds, [1], lyr, burn_values=[1])
         uncovered = int((ds.ReadAsArray() == 0).sum())
@@ -430,9 +630,27 @@ class Composer:
         self.geom_qa[lid] = agg
         return paths
 
-    def _fill(self, lid: str, color: str, z: float) -> None:
+    def _fill(self, lid: str, color: str, z: float, water: bool = False) -> None:
         for p in self._simplified_paths(lid):
             self.ax.add_patch(PathPatch(p, fc=color, ec="none", zorder=z))
+            if water:
+                self._water_pattern(self.ax, p, units_per_mm=1.0 / self.mm_per_unit, z=z + 0.05)
+
+    WATER_PATTERN_SPACING_MM = 1.1
+    WATER_PATTERN_WIDTH_MM = 0.12
+
+    @property
+    def mono_water(self) -> bool:
+        return self.mapping.color_mode == "monochrome"
+
+    def _water_pattern(self, ax: Any, clip: Any, *, units_per_mm: float, z: float,
+                       bounds: Sequence[float] | None = None) -> None:
+        """Monokrom: deniz/iç su bağlam dolgusu açıklık yanında yatay çizgi deseniyle de ayrılır (gri tematik
+        rampayla açıklık çakışması suyu veriden ayırt edilemez kılmasın). Yalnız görüntü; geometri değişmez."""
+        if not self.mono_water:
+            return
+        self._hatch(ax, clip, units_per_mm=units_per_mm, z=z, bounds=bounds, color=self.C["water_outline"],
+                    width_mm=self.WATER_PATTERN_WIDTH_MM, spacing_mm=self.WATER_PATTERN_SPACING_MM, direction=0)
 
     def _outline(self, lid: str, color: str, width_mm: float, z: float, alpha: float = 1.0) -> None:
         for p in self._simplified_paths(lid):
@@ -519,6 +737,9 @@ class Composer:
             # Böylece alan dışı hücreler denizi/karayı örtmez; lejant görünen bağlam dolgusunu açıklar.
             rgba = dr.rgba.copy()
             rgba[dr.state == sym.OUTSIDE_DOMAIN, 3] = 0
+            hatch_rec = self._raster_sign_hatch(rgba, dr)
+            if hatch_rec:
+                self.sheet.record["redundant_encoding"] = hatch_rec
             self.ax.imshow(rgba, extent=dr.extent, interpolation="none", zorder=3, origin="upper",
                            resample=False)
             self.display = dr
@@ -545,14 +766,26 @@ class Composer:
             for g, i in zip(geoms, idx):
                 if int(i) >= 0 and ogr.GT_Flatten(g.GetGeometryType()) != ogr.wkbPoint:
                     self.class_area[str(int(i))] = self.class_area.get(str(int(i)), 0.0) + g.GetArea()
-            for g, c in zip(geoms, rgba):
+            hatched = self.mapping.hatched_classes()
+            n_hatched = n_points_unencoded = 0
+            for g, c, i in zip(geoms, rgba, idx):
                 s, _ = display_simplify(g, self.simplify_tol)
                 if th_lay["kind"] == "point":
                     pts = [(g.GetX(), g.GetY())]
                     self.ax.scatter([p[0] for p in pts], [p[1] for p in pts], s=(2.2 * PT_PER_MM) ** 2,
                                     c=[c / 255.0], edgecolors=self.C["primary_ink"], linewidths=0.3, zorder=4)
+                    n_points_unencoded += int(int(i) in hatched)
                 else:
-                    self.ax.add_patch(PathPatch(geom_path(s), fc=c / 255.0, ec="none", zorder=3))
+                    path = geom_path(s)
+                    self.ax.add_patch(PathPatch(path, fc=c / 255.0, ec="none", zorder=3))
+                    if int(i) in hatched:
+                        self._hatch(self.ax, path, units_per_mm=1.0 / self.mm_per_unit, z=3.2,
+                                    **self._sign_hatch_style(c))
+                        n_hatched += 1
+            if hatched:
+                self.sheet.record["redundant_encoding"] = {**self.mapping.redundant_encoding,
+                                                           "features_marked": n_hatched,
+                                                           "points_without_redundant_encoding": n_points_unencoded}
             self.display = None
             self.present_states = {sym.STATE_NAMES[int(s)] for s in np.unique(state)}
             fin = arr[np.isfinite(arr)]
@@ -595,14 +828,48 @@ class Composer:
             ty -= self.line_h(el)
             self.text(px0, ty + 0.25 * self.line_h(el), s, el, container="info",
                       color=self.C["primary_ink"] if el == "panel_heading" else self.C["secondary_ink"])
-        # lejant: üstten, içerik yüksekliğinde
+        # lejant: içerik yüksekliğinde. Önce ölçülür (deneme çizimi geri alınır), sonra konum haritası ile bilgi
+        # bloğu arasındaki boşluk lejantın üstüne ve altına EŞİT bölünür (tek büyük boşluk yerine dengeli panel).
         limit = info_box[3] + self.SP["block_gap"]
+        pt = self._rollback_point()
         bottom = self._legend([px0, limit, px1, y])
-        leg_box = [px0, bottom, px1, y]
+        leg_h = y - bottom
+        self._rollback(pt)
+        free = max(0.0, (y - limit) - leg_h)
+        top = y - free / 2.0
+        bottom = self._legend([px0, limit, px1, top])
+        leg_box = [px0, bottom, px1, top]
         self.sheet.boxes["legend"] = leg_box
         self.page.add_patch(Rectangle((leg_box[0], leg_box[1]), px1 - px0, leg_box[3] - leg_box[1], fill=False,
                                       ec=self.C["frame"], lw=lw(self.L["panel_frame"]), zorder=20))
-        self.sheet.record["panel_layout"] = {"policy": "content_height", "free_mm": round(bottom - limit, 3)}
+        self.sheet.record["panel_layout"] = {"policy": "content_height_balanced",
+                                             "free_mm": round(free, 3), "gap_above_legend_mm": round(free / 2 + self.SP["block_gap"], 3),
+                                             "gap_below_legend_mm": round(bottom - limit + self.SP["block_gap"], 3)}
+
+    def _rollback_point(self) -> dict[str, Any]:
+        p = self.page
+        return {"patches": len(p.patches), "lines": len(p.lines), "texts": len(p.texts),
+                "collections": len(p.collections), "images": len(p.images), "sheet_texts": len(self.sheet.texts),
+                "blockers": len(self.sheet.blockers), "findings": len(self.sheet.findings),
+                "record": {k: self.sheet.record.get(k) for k in ("legend", "legend_colorbar")},
+                "tp_panel_box": self.tp.get("panel_box")}
+
+    def _rollback(self, pt: dict[str, Any]) -> None:
+        """Ölçüm amaçlı deneme çiziminin tüm izlerini kaldırır (sanatçılar, metin kutuları, kayıtlar)."""
+        p = self.page
+        for coll, n in ((p.patches, pt["patches"]), (p.lines, pt["lines"]), (p.texts, pt["texts"]),
+                        (p.collections, pt["collections"]), (p.images, pt["images"])):
+            for a in list(coll)[n:]:
+                a.remove()
+        del self.sheet.texts[pt["sheet_texts"]:]
+        del self.sheet.blockers[pt["blockers"]:]
+        del self.sheet.findings[pt["findings"]:]
+        for k, v in pt["record"].items():
+            if v is None:
+                self.sheet.record.pop(k, None)
+            else:
+                self.sheet.record[k] = v
+        self.tp["panel_box"] = pt["tp_panel_box"]
 
     def _info_lines(self, width: float) -> list[tuple[str, str]]:
         out: list[tuple[str, str]] = []
@@ -661,7 +928,8 @@ class Composer:
                     lab = self._closed_label(c.lower, c.upper, d)
                 else:
                     lab = self.tr.t("legend.interval_mid", a=self._fmt(c.lower, d), b=self._fmt(c.upper, d))
-                items.append({"type": "swatch", "rgba": list(c.rgba), "label": lab, "class_index": c.index})
+                items.append({"type": "swatch", "rgba": list(c.rgba), "label": lab, "class_index": c.index,
+                              **({"hatch": "sign"} if c.index in m.hatched_classes() else {})})
         elif m.kind == "categorical":
             for c in m.classes:
                 items.append({"type": "swatch", "rgba": list(c.rgba), "label": self.tr.t(c.label_key),
@@ -681,13 +949,19 @@ class Composer:
                               "state": sym.STATE_NAMES[code]})
         if self.by_role.get("sea"):
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["sea"])),
-                          "label": self.tr.t("fill.sea_context"), "state": "context_sea"})
+                          "label": self.tr.t("fill.sea_context"), "state": "context_sea",
+                          **({"hatch": "water"} if self.mono_water else {})})
         if self.by_role.get("inland_water") and getattr(self, "inland_water_outside_drawn", True):
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["inland_water"])),
-                          "label": self.tr.t("fill.inland_water_context"), "state": "context_inland_water"})
+                          "label": self.tr.t("fill.inland_water_context"), "state": "context_inland_water",
+                          **({"hatch": "water"} if self.mono_water else {})})
         if self.context_visible:
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_outside"])),
                           "label": self.tr.t("fill.context_outside"), "state": "context_outside"})
+        if getattr(self, "uncovered", None) is not None:
+            items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_no_coverage"])),
+                          "label": self.tr.t("fill.context_no_coverage"), "state": "context_no_coverage",
+                          "hatch": "coverage"})
         items.append({"type": "line", "role": "study_area", "label": self.tr.t("line.study_area")})
         backing, basis = self._representative_rgba()
         if self.by_role.get("admin_district"):
@@ -789,8 +1063,16 @@ class Composer:
             y -= row
             if it["type"] == "swatch":
                 rgba = np.asarray(it["rgba"]) / 255.0
-                self.page.add_patch(Rectangle((xs, y + gap / 2), sw, sh, fc=rgba, ec=self.C["secondary_ink"],
-                                              lw=lw(0.08), zorder=22))
+                rect = Rectangle((xs, y + gap / 2), sw, sh, fc=rgba, ec=self.C["secondary_ink"], lw=lw(0.08), zorder=22)
+                self.page.add_patch(rect)
+                if it.get("hatch") == "coverage":
+                    self._hatch(self.page, rect, units_per_mm=1.0, z=22.5,
+                                bounds=(xs, y + gap / 2, xs + sw, y + gap / 2 + sh))
+                elif it.get("hatch") == "sign":
+                    self._sign_hatch_swatch(it, (xs, y + gap / 2, xs + sw, y + gap / 2 + sh), rect)
+                elif it.get("hatch") == "water":
+                    self._water_pattern(self.page, rect, units_per_mm=1.0, z=22.5,
+                                        bounds=(xs, y + gap / 2, xs + sw, y + gap / 2 + sh))
             else:
                 ls = self._line_style(it["role"])
                 if it.get("backing_rgba") is not None:
@@ -816,6 +1098,11 @@ class Composer:
     def _colorbar(self, x: float, ytop: float, w: float, h: float) -> float:
         m = self.mapping
         lut = m.lut[::-1][:, None, :]  # üstte yüksek değer
+        # üst uç üçgeni ve üst etiketin yarısı ayrılan yuvanın içinde kalır (lejant başlığına değmez)
+        tri_h = 2.2 if m.under_over_policy == "extend_end_colors" else 0.0
+        pad_top = max(tri_h + 0.8, self.line_h("legend_label") / 2 + 0.3)
+        ytop -= pad_top
+        h -= pad_top
         y0 = ytop - h
         self.page.imshow(np.repeat(lut, 2, axis=1), extent=(x, x + w, y0, ytop), interpolation="none", zorder=22,
                          aspect="auto")
@@ -949,19 +1236,22 @@ class Composer:
         self.page.add_patch(Circle((mx, my), r, fc=C["locator_highlight"], ec="none", zorder=25))
         mbox = [mx - r - 0.35, my - r - 0.35, mx + r + 0.35, my + r + 0.35]
         key = "tr" if self.locale.startswith("tr") else "en"
-        name = P["L"]["country_names"].get(key)
+        names = P["L"]["country_names"]
+        name = names.get(key)
         label = None
         if name:
             pc = P["country"].PointOnSurface()
             lx, ly = mm(pc.GetX(), pc.GetY())
-            s = upper(name, self.locale)
+            # adın kendi dilinin büyük harf kuralı (ör. Türkiye → TÜRKİYE her iki paftada)
+            s = upper(name, names.get("case_locale") or self.locale)
             w, h, _ = self.measure(s, "locator_label")
             for dy in (0.0, -2.5, 2.5, -4.5):
                 lb = [lx - w / 2, ly + dy - h / 2, lx + w / 2, ly + dy + h / 2]
                 if not _box_overlap(lb, mbox, 1.0) and lb[0] > box[0] + 1 and lb[2] < box[2] - 1:
                     self.text(lx, ly + dy, s, "locator_label", ha="center", va="center", container="locator",
                               color=C["secondary_ink"])
-                    label = {"text": s, "offset_mm": dy}
+                    label = {"text": s, "offset_mm": dy, "name_source": names.get("source"),
+                             "name_basis": names.get("basis")}
                     break
         # tutarlılık QA: yer noktası ana harita çerçevesinin coğrafi sınırları içinde mi? (dönüşüm uygulanmaz;
         # görüntü datumu ≠ WGS 84 ise fark metre mertebesinde, 1:50M bağlam genelleştirmesinin (km) çok altında)
@@ -979,7 +1269,8 @@ class Composer:
             "projection": {"method": "Lambert Azimuthal Equal Area", "lat0": P["lat0"], "lon0": P["lon0"],
                            "datum": "WGS 84 (context source datum; conversion only)"},
             "window_lonlat": P["L"]["window_lonlat"],
-            "neighbour_land": "neutral fill, no neighbour boundaries drawn (boundary point-of-view decision open)",
+            "neighbour_land": "neutral fill, no neighbour or disputed boundary lines drawn",
+            "boundary_representation": P["L"].get("boundary_representation"),
             "marker": {"source": "natural_earth.populated_places_50m", "name": P["L"]["place"]["name"],
                        "featurecla": P["L"]["place"]["featurecla"], "lonlat_wgs84": [lon, lat],
                        "positional_semantics": P["L"]["place"]["semantics"],
@@ -1083,7 +1374,15 @@ class Composer:
     def _title_block(self) -> tuple[list[tuple[str, str]], float, float]:
         pr = self.spec["presentation"]
         key = "tr" if self.locale.startswith("tr") else "en"
-        rows: list[tuple[str, str]] = [(pr[f"title_{key}"], "title")]
+        title = pr[f"title_{key}"]
+        rows: list[tuple[str, str]] = [(title, "title")]
+        maxw = (self.map_box[2] - self.map_box[0]) - 2 * self.SP["title_inset"]
+        words = title.split()
+        if self.measure(title, "title")[0] > maxw and len(words) > 1:
+            # dengeli iki satır: en geniş satırı en küçük yapan sözcük sınırı (metin değişmez, yalnız satır kırılır)
+            best = min(range(1, len(words)), key=lambda k: max(self.measure(" ".join(words[:k]), "title")[0],
+                                                               self.measure(" ".join(words[k:]), "title")[0]))
+            rows = [(" ".join(words[:best]), "title"), (" ".join(words[best:]), "title")]
         sub = pr.get(f"subtitle_{key}")
         if sub:
             rows.append((sub, "subtitle"))
@@ -1134,13 +1433,14 @@ class Composer:
             y -= self.line_h(el)
             col = self.C["secondary_ink"] if el in ("subtitle", "marker") else self.C["primary_ink"]
             self.text(cx, y + 0.28 * self.line_h(el), s, el, ha=ha, color=col, container="title")
-            if i == 0:
+            if el == "title" and (i + 1 == len(rows) or rows[i + 1][1] != "title"):
                 y -= 1.6
                 rule_w = min(tw, (b[2] - b[0]) - 4)
                 rx = cx - rule_w / 2 if ha == "center" else (cx if ha == "left" else cx - rule_w)
                 self.page.plot([rx, rx + rule_w], [y + 0.9, y + 0.9], color=self.C["primary_ink"],
                                lw=lw(self.L["title_rule"]), zorder=23)
         self.sheet.record["title_placement"] = {"choice": choice, "candidate_overlap_mm2": scores,
+                                                "title_lines": sum(1 for _, el in rows if el == "title"),
                                                 "data_overlap_mm2": 0.0 if choice != "outside_top_band" else None}
 
     def _plan_tools(self) -> None:
@@ -1150,11 +1450,9 @@ class Composer:
         k_na = float(self.lay.get("north_arrow_scale", 1.0))
         nw, nh = NA["width_mm"] * k_na, NA["height_mm"] * k_na
         # ölçek çubuğu boyutu (yaklaşık: çerçeve merkezinde) → yerleşim kutusu
-        S = self.style["scale_bar"]
         ref_c = ((self.frame[0] + self.frame[2]) / 2, (self.frame[1] + self.frame[3]) / 2)
         try:
-            sb0 = geo.scale_bar(self.gf, self.frame, mb[2] - mb[0], ref_c, nice_lengths=S["nice_lengths_m"],
-                                target_fraction=S["target_fraction_of_frame"], segments=S["segments"])
+            sb0 = self._fit_scale_bar(ref_c)
         except CartographyError as exc:
             sb0 = None
             self.sheet.blockers.append({"code": exc.code, "element": "scale_bar"})
@@ -1237,8 +1535,7 @@ class Composer:
                          self.frame[1] + (sy - mb[1]) / self.mm_per_unit)
             else:
                 ref_s = ref_c
-            sb = geo.scale_bar(self.gf, self.frame, mb[2] - mb[0], ref_s, nice_lengths=S["nice_lengths_m"],
-                               target_fraction=S["target_fraction_of_frame"], segments=S["segments"])
+            sb = self._fit_scale_bar(ref_s)
             self._scale_bar(sx, sy, sb)
             sb["placement"] = choice
             self.sheet.record["scale_bar"] = sb
@@ -1343,7 +1640,8 @@ class Composer:
             name = n if tr_loc else (ex.get(n) or {}).get("en")
             if not name:
                 rec["unplaced"].append({"feature": fid, "reason": "no_verified_exonym"}); continue
-            s = upper(name, self.locale)
+            plain = upper(name, self.locale)
+            s = self._tracked(plain)
             w, h, _ = self.measure(s, "water_label")
             if -neg * self.mm_per_unit ** 2 < w * h * 2.0:
                 rec["unplaced"].append({"feature": fid, "reason": "feature_too_small_at_scale"}); continue
@@ -1365,12 +1663,19 @@ class Composer:
                 self.text(mx, my, s, "water_label", ha="center", va="center", color=self.C["water_label"],
                           container="map_frame")
                 placed.append(box)
-                rec["placed"].append({"feature": fid, "text": s, "rule": "label box entirely on visible water "
-                                                                         "outside the study area"})
+                rec["placed"].append({"feature": fid, "text": plain, "tracking": self.style["typography"].get(
+                    "water_label_tracking", "none"), "rule": "label box entirely on visible water outside the study area"})
                 ok = True
                 break
             if not ok:
                 rec["unplaced"].append({"feature": fid, "reason": "no_position_entirely_on_water"})
+
+    def _tracked(self, s: str) -> str:
+        """Harf aralığı (atlas deniz adları): matplotlib izleme desteklemez; harfler arasına kıl boşluk (U+200A)
+        eklenir. Yalnız görünüm; kayıtlarda özgün ad tutulur."""
+        if self.style["typography"].get("water_label_tracking") != "hair_space":
+            return s
+        return " ".join(s)
 
     def _north_arrow(self, cx: float, cy: float, w: float, h: float, ang: float) -> None:
         a = math.radians(-ang)
@@ -1401,6 +1706,39 @@ class Composer:
         self.text(x + L + last_w / 2 + 1.2, y + h + 0.9, unit, "scale_label", va="bottom", container="map_frame")
         sb["bar_box_mm"] = [x, y, x + L, y + h]
         sb["labels"] = labels
+
+    def _fit_scale_bar(self, ref: tuple[float, float]) -> dict[str, Any]:
+        """Jeodezik ölçek çubuğu; bölüm sayısı etiketlerin sığmasına göre DİNAMİK seçilir: en çok bölümden başlanır,
+        komşu etiketler arasında en az ``min_gap`` boşluk yoksa önce ilk bölümün ikiye bölünmesinden, sonra bölüm
+        sayısından vazgeçilir. Uzunluk ve jeodezik doğruluk değişmez (yalnız ara işaretler)."""
+        S = self.style["scale_bar"]
+        mb = self.map_box
+        # en küçük boşluk: sabit alt sınır ile etiket puntosunun em'inin büyüğü (küçük puntoda da okunur ayrım)
+        min_gap = round(max(float(S.get("min_label_gap_mm", 1.2)),
+                            float(S.get("min_label_gap_em", 0.0)) * self.F["scale_label"] / PT_PER_MM), 3)
+        tried = []
+        last = None
+        for n in range(int(S["segments"]), 1, -1):
+            for split in (True, False):
+                sb = geo.scale_bar(self.gf, self.frame, mb[2] - mb[0], ref, nice_lengths=S["nice_lengths_m"],
+                                   target_fraction=S["target_fraction_of_frame"], segments=n, split_first=split)
+                labels, _u, _v = self._scale_texts(sb)
+                L = sb["display_length_mm"]
+                xs = [L * t / sb["length_m"] for t in sb["ticks_m"]]
+                ws = [self.measure(s, "scale_label")[0] for s in labels]
+                gaps = [(xs[i + 1] - xs[i]) - (ws[i] + ws[i + 1]) / 2 for i in range(len(xs) - 1)]
+                g = min(gaps) if gaps else float("inf")
+                tried.append({"max_segments": n, "split_first": split, "ticks_m": sb["ticks_m"],
+                              "min_label_gap_mm": round(g, 3)})
+                last = sb
+                if g >= min_gap:
+                    sb["label_fit"] = {"policy": "largest segment count whose labels keep the minimum gap",
+                                       "min_gap_mm": min_gap, "tried": tried}
+                    return sb
+        assert last is not None
+        last["label_fit"] = {"policy": "no candidate kept the minimum gap; fewest segments used", "min_gap_mm": min_gap,
+                             "tried": tried}
+        return last
 
     def _scale_texts(self, sb: dict[str, Any]) -> tuple[list[str], str, list[float]]:
         """Ölçek etiketleri: yuvarlak bölüm sınırları (ör. 0, 5, 10, 20, 30), her değer kendi gereken ondalığıyla;

@@ -225,7 +225,45 @@ def data_source_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str
     s = s.Clone(); s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     feats = [(f.GetGeometryRef().Clone() if f.GetGeometryRef() else None, {k: f.GetField(k) for k in f.keys()})
              for f in lyr]
-    return VectorLayer(layer_id, role, kind, feats, s, prov)
+    v = VectorLayer(layer_id, role, kind, feats, s, prov)
+    if role in COVERAGE_ROLES:
+        v.coverage = declared_coverage(desc, v, ref["dataset_id"])
+    return v
+
+
+# kapsamı bağlam dolgusu olarak anlamlı roller: bu katmanların kapsamı dışı "bağlam verisi yok" olarak gösterilir
+COVERAGE_ROLES = ("sea", "context_land", "inland_water")
+
+
+def declared_coverage(desc: dict[str, Any], v: VectorLayer, dataset_id: str) -> dict[str, Any] | None:
+    """DATA tanımlayıcısının bildirdiği kapsam dikdörtgeni (``spatial_extent``), yalnız katmanın kendi CRS'inde
+    bildirildiyse ve tüm nesneleri kapsıyorsa kabul edilir (aksi halde None: kapsam bilinmiyor, iddia edilmez).
+    Geometri uydurulmaz: dikdörtgen kaynağın kendi beyanıdır; yalnız görüntüde "bilgi yok" alanını ayırmak için."""
+    ext = desc.get("spatial_extent") or {}
+    try:
+        b = [float(ext[k]) for k in ("minx", "miny", "maxx", "maxy")]
+    except (KeyError, TypeError, ValueError):
+        return None
+    rec = {"source": "DATA descriptor spatial_extent", "dataset_id": dataset_id, "bbox_layer_crs": b,
+           "declared_crs": ext.get("crs"), "layer_crs": v.crs.GetName(), "reprojected": ext.get("reprojected")}
+    if ext.get("crs") != v.crs.GetName() or ext.get("reprojected"):
+        return {"geometry": None, "record": {**rec, "accepted": False, "reason": "extent not declared in the layer's own CRS"}}
+    try:
+        fb = v.bounds()
+    except CartographyError:
+        return None
+    eps = 1e-6 * max(abs(x) for x in b + [1.0])
+    if not (b[0] - eps <= fb[0] and b[1] - eps <= fb[1] and fb[2] <= b[2] + eps and fb[3] <= b[3] + eps):
+        return {"geometry": None, "record": {**rec, "accepted": False, "reason": "features extend beyond the declared extent",
+                                             "feature_bounds": list(fb)}}
+    ring = ogr.Geometry(ogr.wkbLinearRing)
+    n = 64  # yoğunlaştırılmış kenarlar: CRS taşımasında eğrilik korunur
+    pts = [(b[0] + (b[2] - b[0]) * i / n, b[1]) for i in range(n)] + [(b[2], b[1] + (b[3] - b[1]) * i / n) for i in range(n)] \
+        + [(b[2] - (b[2] - b[0]) * i / n, b[3]) for i in range(n)] + [(b[0], b[3] - (b[3] - b[1]) * i / n) for i in range(n)]
+    for x, y in pts + [pts[0]]:
+        ring.AddPoint_2D(x, y)
+    g = ogr.Geometry(ogr.wkbPolygon); g.AddGeometry(ring)
+    return {"geometry": g, "record": {**rec, "accepted": True}}
 
 
 def load_layer(ctx: ResolveContext, lay: dict[str, Any]) -> RasterLayer | VectorLayer:
@@ -362,7 +400,11 @@ def transform_vector(v: VectorLayer, dst: osr.SpatialReference, op: dict[str, An
         g2 = g.Clone()
         g2.Transform(ct)
         feats.append((g2, a))
-    return VectorLayer(v.layer_id, v.role, v.kind, feats, d, v.prov)
+    cov = v.coverage
+    if cov and cov.get("geometry") is not None:
+        cg = cov["geometry"].Clone(); cg.Transform(ct)  # kapsam, katmanla AYNI işlemle taşınır
+        cov = {"geometry": cg, "record": {**cov["record"], "coordinate_operation": op.get("kind")}}
+    return VectorLayer(v.layer_id, v.role, v.kind, feats, d, v.prov, cov)
 
 
 # --- ana çözümleme ----------------------------------------------------------------------------------------------------

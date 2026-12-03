@@ -20,6 +20,11 @@
     "special_color_min_delta_e2000": {"value": 8.0, "origin": "thermalis_v1: minimum CIEDE2000 between any used data colour and NoData/water/sea/outside colours"},
     "jnd_note": "A CIEDE2000 difference of about 1-2 is near the just-noticeable difference (Sharma 2003); categorical and semantic separations therefore require several JNDs."
   },
+  "typography": {
+    "atlas_supporting_text_target_pt": {"value": 8.0, "origin": "owner decision CE06-B (initial target for normal atlas supporting text at the intended print size)"},
+    "reduced_absolute_min_pt": {"value": 6.0, "origin": "owner decision CE06-B (absolute proposed minimum at the intended reduced size, e.g. a journal figure); measured effective size after reduction, never the unreduced sheet"},
+    "monochrome_categorical_min_delta_l": {"value": 15.0, "unit": "L*", "origin": "thermalis_v1 proposal: minimum lightness separation between displayed categories for a monochrome (grayscale) output profile"}
+  },
   "layout": {
     "min_text_clearance_mm": {"value": 0.4, "origin": "thermalis_v1"},
     "max_text_overflow_mm": {"value": 0.0, "origin": "thermalis_v1"},

@@ -106,6 +106,16 @@ def grayscale(rgb: np.ndarray) -> np.ndarray:
     return srgb_to_lab(rgb)[..., 0]
 
 
+def neutral_gray_same_lightness(rgb: np.ndarray) -> np.ndarray:
+    """(..., 3) sRGB [0, 1] → aynı CIE L*'ye sahip nötr gri (sRGB [0, 1]). Nötr gride Y = doğrusal kanal değeri."""
+    L = srgb_to_lab(rgb)[..., 0]
+    fy = (L + 16) / 116
+    d = 6 / 29
+    Y = np.where(fy > d, fy ** 3, 3 * d * d * (fy - 4 / 29))
+    g = linear_to_srgb(Y)
+    return np.stack([g, g, g], axis=-1)
+
+
 def min_pairwise_de(rgbs: Sequence[Sequence[float]]) -> float:
     lab = srgb_to_lab(np.asarray(rgbs, dtype=float))
     n = len(lab)

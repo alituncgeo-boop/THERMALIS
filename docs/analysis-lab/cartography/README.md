@@ -66,6 +66,10 @@ değişmez (test: `test_heat_package_does_not_depend_on_cartography`).
     manifest.json                                        # kimlikler, statüler, girdiler, QA, dışa aktarım doğrulaması
 ```
 
+`manifest.engine.source_control` motor kodunun Git commit'ini ve izlenen dosyaların durumunu (`clean`/`dirty`/`unknown`)
+kaydeder; yalnız kayıttır, sunum kimliğine girmez (kimlik zaten motor kodunun içerik parmak izini taşır) ve zaman
+damgası, yol veya uzak adres içermez.
+
 Yazım atomiktir: geçici `.stg-*` dizini → `os.replace`. Hata durumunda kısmi bundle kalmaz. Windows'ta 250 karakteri
 aşan yol `output_path_too_long` ile reddedilir.
 

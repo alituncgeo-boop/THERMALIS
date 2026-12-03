@@ -22,6 +22,7 @@ Owner visual acceptance (CE06) may promote these to approved goldens; until then
 
 ## History
 
-- Current files: **CE06-A candidates** (content-height right panel, country locator, legend line symbols on
-  representative backing, round scale intervals, unbranded attribution). Not approved.
-- `history/ce05/` — the previous CE05 candidates, kept unchanged for before/after comparison. Not read by tests.
+- Current files: **CE06-B candidates** (STIX Two Text, balanced right panel, source-coverage hatch, em-based scale
+  label gap, two-line title fitting, colorbar clearance, atlas 8 pt / journal 6 pt type sizes). Not approved.
+- `history/ce06a/` — the CE06-A candidates, kept unchanged for before/after comparison. Not read by tests.
+- `history/ce05/` — the CE05 candidates, kept unchanged. Not read by tests.

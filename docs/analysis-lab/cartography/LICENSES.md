@@ -1,7 +1,9 @@
 # SCE lisansları ve atıflar
 
 SCE hiçbir palet tablosunu veya yazı tipini repoya kopyalamaz; hepsi sabitlenmiş paketlerden okunur ve SHA-256 ile
-doğrulanır. Haritalardaki veri lisansları ve atıflar **girdilerden kalıtılır** (DATA tanımlayıcısı / analiz manifesti)
+doğrulanır. Tek istisna STIX Two Text'tir (sahip kararı CE06-B): sabitlenmiş paket bulunmadığından upstream
+etiketindeki statik TTF'ler lisansıyla birlikte paket kaynağı olarak repoya eklenmiştir (OFL yeniden dağıtıma izin
+verir; yazı tipi tek başına satılmaz, ad değiştirilmez). Haritalardaki veri lisansları ve atıflar **girdilerden kalıtılır** (DATA tanımlayıcısı / analiz manifesti)
 ve paftada + manifestte gösterilir; motor erişim sınıfını veya lisansı değiştirmez.
 
 ## Paletler
@@ -19,11 +21,12 @@ ve paftada + manifestte gösterilir; motor erişim sınıfını veya lisansı de
 
 | Yazı tipi | Kaynak | Lisans |
 | --- | --- | --- |
-| STIXGeneral (regular, bold, italic, bold italic) | `matplotlib-base 3.11` `mpl-data/fonts/ttf` | SIL Open Font License 1.1 (`LICENSE_STIX`) |
+| **STIX Two Text** (regular, bold, italic, bold italic) — varsayılan stil | `resources/fonts/stix_two_text/` (paket içi); upstream `github.com/stipub/stixfonts` `v2.13b171`, commit `744a22a4dd626cd14d75728aef34fc8ad7c85db0`, `fonts/static_ttf`; SHA-256 + git blob SHA-1 `resources/fonts.json`'da | SIL Open Font License 1.1 (`OFL.txt` dosyalarla birlikte); © The STIX Fonts Project Authors |
+| STIXGeneral (regular, bold, italic, bold italic) — yalnız STIX Two Text'te olmayan matematik işaretleri için bildirilmiş yedek | `matplotlib-base 3.11` `mpl-data/fonts/ttf` | SIL Open Font License 1.1 (`LICENSE_STIX`) |
 | DejaVu Serif / Sans (kayıtlı, varsayılan stilde kullanılmaz) | aynı | Bitstream Vera / DejaVu lisansı (`LICENSE_DEJAVU`) |
 
-PDF'lere TrueType (Type 42) alt küme olarak gömülür (OFL buna izin verir). Düzenlenebilir SVG yazı tipini gömmez;
-`STIXGeneral` kurulu değilse farklı görünür (dış bağımlılık; bkz. LIMITATIONS).
+PDF'lere TrueType (Type 42) alt küme olarak gömülür (OFL buna izin verir; `fsType = 0`). Taşınabilir SVG glifleri yola
+çevirir. Düzenlenebilir SVG yazı tipini gömmez; `STIX Two Text` kurulu değilse farklı görünür (bkz. LIMITATIONS).
 
 ## Yazılım
 
@@ -41,7 +44,6 @@ PDF'lere TrueType (Type 42) alt küme olarak gömülür (OFL buna izin verir). D
   CE06-A ile `resources/context_registry.json` içinde kayıtlıdır (sürüm + SHA-256). Arşivler repoya **eklenmez**;
   `context prepare` ile veri köküne indirilir. Paftada atıf: "Natural Earth". Kaynağın nihai onayı sahip kararıdır
   (ADR-CE-002).
-- **Source Serif 4 / Source Sans 3 / STIX Two Text / Noto Serif** (OFL): sabitlenmiş conda-forge paketi yok; sahip onayı
-  gerekir.
+- **Source Serif 4 / Source Sans 3 / Noto Serif** (OFL): kullanılmıyor (STIX Two Text CE06-B'de benimsendi).
 - Tasarım referans görseli: yalnız düzen/tipografi karakteri için kullanıldı; görselden içerik, veri, renk tablosu veya
   geometri alınmadı ve görsel repoya eklenmedi.

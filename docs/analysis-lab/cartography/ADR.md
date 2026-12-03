@@ -49,6 +49,27 @@ dönüştürülmez:** ana pafta çerçevesinin dış hattı yalnız görüntü d
 doğrulanmış yer işareti çizilir ve tutarlılık, işaretin enlem/boylamının çerçevenin kendi coğrafi tabanındaki
 sınırlarıyla (dönüşümsüz, 0,1° tolerans) karşılaştırılmasıyla denetlenir (OD-2 açık kalır).
 
+**Güncelleme (CE06-B) — STIX Two Text, kapsam, Türkiye, sınır temsili.**
+
+- *Yazı tipi.* Sahip kararıyla **STIX Two Text** (SIL OFL 1.1) benimsendi. Dosyalar upstream `stipub/stixfonts`
+  `v2.13b171` (commit `744a22a4dd626cd14d75728aef34fc8ad7c85db0`, `fonts/static_ttf`) sürümünden alınıp
+  `resources/fonts/stix_two_text/` altında paketlenir (`OFL.txt` ile); `resources/fonts.json` her yüz için SHA-256 ve
+  git blob SHA-1 kaydeder, yükleyici her çalıştırmada SHA-256'yı doğrular. `fsType = 0` (gömülebilir), TrueType
+  (glyf) dış hatları: PDF Type 42 alt kümesi, taşınabilir SVG glif yolları. Türkçe glifler tamdır; STIX Two Text'te
+  bulunmayan matematik işaretleri (≤ ≥ ≈ ≠) için tek, **bildirilmiş** yedek STIXGeneral'dır (matplotlib-base, SHA'lı);
+  çözümleme aile listesiyle yapılır ve her yüzün tam olarak sabitlenmiş dosyaya çözüldüğü denetlenir
+  (`font_resolution_mismatch`), yedeğe düşen glifler pafta kaydına yazılır. Sistem yazı tipi kullanılmaz.
+- *Kaynak kapsamı.* HD10 deniz/su poligonlarının düz kenarları DATA tanımlayıcısındaki `spatial_extent` kapsam
+  dikdörtgenidir (kıyı değil). Kapsam yalnız katmanın kendi CRS'inde bildirildiyse ve tüm nesneleri kapsıyorsa kabul
+  edilir; kapsam dışı görünür alan "Bağlam verisi yok (kaynak kapsamı dışı)" (açık nötr + 45° ince tarama) olarak
+  çizilir ve lejantta açıklanır. Kıyı, deniz, yükseklik veya batimetri uydurulmaz; Natural Earth kara/su maskesi olarak
+  kullanılmaz; datum dönüşümü uygulanmaz (OD-2); çalışma alanı kırpılmaz. Kapsam kaydı (kaynak, CRS, işlem, kabul)
+  pafta kaydındadır (`context_coverage`).
+- *Ülke adı.* Konum haritasında TR ve EN paftalarda **"Türkiye"** (sahip kararı; `name_overrides`, kaynak ve gerekçe
+  kayıtlı). Yalnız işaretli konum haritası OD-2 çözülene kadar korunur.
+- *Sınır temsili.* Ülke dolgusu nötrdür; komşu veya tartışmalı sınır çizgisi çizilmez; Natural Earth *de facto*
+  görünümü yalnız bağlamdır (`boundary_representation` kaydı).
+
 ---
 
 ## ADR-CE-003 — Çizim arka ucu: matplotlib nesne API'si + Agg, GDAL/OGR

@@ -38,6 +38,8 @@ UNDER_OVER = ("not_applicable", "extend_end_colors", "distinct_out_of_range", "e
 COMPARISON_POLICIES = ("not_applicable", "shared_group")
 WATER_POLICIES = ("values_shown", "masked_as_water", "not_applicable")
 SURFACE_STATUS = ("provisional", "verified")
+COLOR_MODES = ("colour", "monochrome")
+CRITICAL_STATES = ("nodata", "quality_excluded", "unknown_surface", "water", "out_of_range_low", "out_of_range_high")
 UNITS = ("degC", "K", "m", "km", "deg", "percent", "persons_per_km2", "1")
 
 THEMATIC_KINDS = ("raster_continuous", "raster_categorical", "polygon_categorical", "polygon_choropleth", "point")
@@ -108,6 +110,9 @@ FIELDS: list[tuple[str, str, str, bool, str]] = [
     ("symbology", "categories", "list|null", False, "categorical: [{'code','label_key','color_index'}]"),
     ("symbology", "comparison_color_policy", "enum", True, "|".join(COMPARISON_POLICIES)),
     ("symbology", "comparison_extent_policy", "enum", True, "|".join(COMPARISON_POLICIES)),
+    ("symbology", "critical", "object|null", False,
+     "{'classes': [category codes (categorical) or class indices (classified)], 'states': [" + "|".join(CRITICAL_STATES)
+     + "]} — classes/quality states that must stay visible at display resolution; their loss is a blocking QA finding"),
     ("presentation", "title_tr", "string", True, "1-160 chars; never auto title-cased"),
     ("presentation", "title_en", "string", True, "1-160 chars; title case applied by the author, documented"),
     ("presentation", "subtitle_tr", "string|null", False, "optional"),
@@ -119,6 +124,10 @@ FIELDS: list[tuple[str, str, str, bool, str]] = [
     ("presentation", "annotation_policy", "enum", True, "|".join(ANNOTATION_POLICIES)),
     ("presentation", "temporal_display_policy", "enum", True, "|".join(TEMPORAL_POLICIES)),
     ("presentation", "district_labels", "bool", False, "label district polygons (collision-aware)"),
+    ("presentation", "color_mode", "enum", False,
+     "|".join(COLOR_MODES) + " (default colour); monochrome = explicitly selected grayscale presentation with redundant "
+     "sign encoding for classified diverging maps; continuous diverging and categorical maps below the lightness "
+     "separation rule fail QA"),
     ("presentation", "locator", "object|null", False,
      "{'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name} — country locator from the "
      "Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed)"),
@@ -431,6 +440,24 @@ def validate_map_spec(spec: Any) -> dict[str, Any]:
     vr = Y.get("valid_range")
     if vr is not None and not (isinstance(vr, list) and len(vr) == 2 and all(_num(x) for x in vr) and vr[1] > vr[0]):
         v.err("invalid_valid_range", "symbology.valid_range")
+    crit = Y.get("critical")
+    if crit is not None:
+        ok = (isinstance(crit, dict) and set(crit) <= {"classes", "states"} and crit
+              and all(isinstance(crit.get(k, []), list) for k in ("classes", "states"))
+              and all(isinstance(x, int) and not isinstance(x, bool) for x in crit.get("classes", []))
+              and all(s in CRITICAL_STATES for s in crit.get("states", [])))
+        if not ok:
+            v.err("invalid_critical", "symbology.critical", crit)
+        elif crit.get("classes"):
+            if meth == "categorical":
+                codes = {c.get("code") for c in (Y.get("categories") or []) if isinstance(c, dict)}
+                bad = [x for x in crit["classes"] if x not in codes]
+            elif meth in CLASSIFIED_METHODS:
+                bad = [x for x in crit["classes"] if x < 0]
+            else:
+                bad = list(crit["classes"])  # sürekli haritada sınıf yok
+            if bad:
+                v.err("critical_class_not_in_mapping", "symbology.critical.classes", bad)
     for f in ("comparison_color_policy", "comparison_extent_policy"):
         if Y.get(f) not in COMPARISON_POLICIES:
             v.err("invalid_comparison_policy", f"symbology.{f}")
@@ -461,6 +488,8 @@ def validate_map_spec(spec: Any) -> dict[str, Any]:
                 v.err(exc.code, "presentation.export_profiles", e)
     if PR.get("annotation_policy") not in ANNOTATION_POLICIES:
         v.err("invalid_annotation_policy", "presentation.annotation_policy")
+    if PR.get("color_mode", "colour") not in COLOR_MODES:
+        v.err("invalid_color_mode", "presentation.color_mode", PR.get("color_mode"))
     loc = PR.get("locator")
     if loc is not None:
         if not (isinstance(loc, dict) and set(loc) == {"country_code", "place"}

@@ -109,6 +109,7 @@ def sheet_checks(q: Collector, sheet: Any, res: Any, mapping: sym.ColorMapping) 
             q.add("scientific_representation", f"{loc}.source_states_visible_at_display_resolution", False,
                   value=lost_states, blocking=False,
                   note="NoData / quality-excluded / unknown cells present in the source vanish at display resolution")
+    critical_checks(q, loc, res, mapping, disp, th)
     legend_states = {it.get("state") for it in leg.get("items", []) if it.get("state")}
     # outside_domain saydam çizilir (bağlam katmanları görünür); lejantta bağlam dolgusu olarak açıklanır
     shown_states = set(disp.get("display_counts", {})) - {"valid", "outside_domain"}
@@ -145,15 +146,26 @@ def sheet_checks(q: Collector, sheet: Any, res: Any, mapping: sym.ColorMapping) 
     minpt = lay["min_font_pt"]
     small = sorted({(t.element, t.size_pt) for t in sheet.texts if t.size_pt < minpt - 1e-9})
     q.add("cartographic", f"{loc}.min_font_size", not small, value=small, threshold=minpt)
-    # küçültme sınaması: pafta daha dar bir sayfaya ölçeklenirse en küçük etkin punto (bilgi; engelleyici değil).
-    # Ölçüt: A4 profilinin en küçük puntosu (aynı sayfa ailesinde okunurluk tabanı; thermalis_v1 tercihi).
-    floor = registry.layout("a4_landscape")[0]["min_font_pt"]
+    # fiziksel okunurluk: hedef (atlas destek metni ~8 pt, sahip kararı CE06-B) ve küçültülmüş çıktıda mutlak alt
+    # sınır (6 pt). Küçültmede ölçüt, paftadaki gerçek en küçük puntonun etkin değeridir (küçültülmemiş pafta değil).
+    T = rules.get("typography", {})
+    floor = float(T.get("reduced_absolute_min_pt", {}).get("value", 6.0))
+    target = float(T.get("atlas_supporting_text_target_pt", {}).get("value", 8.0))
     smallest = min((t.size_pt for t in sheet.texts), default=None)
+    if lay.get("text_class") == "atlas":
+        q.add("cartographic", f"{loc}.atlas_supporting_text_target", smallest is not None and smallest >= target - 1e-9,
+              value=smallest, threshold=target, blocking=False,
+              note="smallest text on the sheet at the intended print size")
+    intended = float(lay.get("intended_print_width_mm", lay["page_mm"][0]))
+    eff_int = None if smallest is None else round(smallest * intended / lay["page_mm"][0], 2)
+    q.add("cartographic", f"{loc}.intended_size_min_font", eff_int is not None and eff_int >= floor - 1e-9,
+          value=eff_int, threshold=floor, note=f"effective smallest point size at the intended width {intended:g} mm")
     for wmm in lay.get("reduction_tests_mm", []):
         eff = None if smallest is None else round(smallest * wmm / lay["page_mm"][0], 2)
-        q.add("cartographic", f"{loc}.reduction_to_{int(wmm)}mm_min_font", eff is not None and eff >= floor,
+        q.add("cartographic", f"{loc}.reduction_to_{int(wmm)}mm_min_font", eff is not None and eff >= floor - 1e-9,
               value=eff, threshold=floor, blocking=False,
-              note="effective smallest point size when the sheet is printed reduced to this width")
+              note="effective smallest point size when the sheet is printed reduced to this width; below the floor "
+                   "means this profile is not suitable for that reduced output (use a profile designed for it)")
     outer = sheet.boxes["outer_frame"]
     outside = [t.text for t in sheet.texts if t.box_mm[0] < outer[0] - 0.05 or t.box_mm[2] > outer[2] + 0.05
                or t.box_mm[1] < outer[1] - 0.05 or t.box_mm[3] > outer[3] + 0.05]
@@ -209,6 +221,51 @@ def sheet_checks(q: Collector, sheet: Any, res: Any, mapping: sym.ColorMapping) 
     q.add("localization", f"{loc}.decimal_separator", not num_texts, value=num_texts[:5], threshold=dec)
 
 
+def critical_indices(spec_critical: dict[str, Any] | None, mapping: sym.ColorMapping) -> tuple[dict[int, Any], list[Any]]:
+    """MapSpec ``symbology.critical.classes`` → eşleme sınıf indeksleri. Döner: {indeks: bildirilen değer}, eşlenemeyenler."""
+    out: dict[int, Any] = {}
+    unknown: list[Any] = []
+    for x in (spec_critical or {}).get("classes", []):
+        if mapping.kind == "categorical":
+            c = next((c for c in mapping.classes if c.code == x), None)
+        else:
+            c = next((c for c in mapping.classes if c.index == x), None)
+        if c is None:
+            unknown.append(x)
+        else:
+            out[c.index] = x
+    return out, unknown
+
+
+def critical_checks(q: Collector, loc: str, res: Any, mapping: sym.ColorMapping, disp: dict[str, Any],
+                    th: dict[str, Any]) -> None:
+    """Kritik sınıf/durum (MapSpec ``symbology.critical``): kaynakta bulunup görüntü çözünürlüğünde kaybolursa
+    ENGELLEYİCİ. Alan büyütülmez, değer değiştirilmez; onaylı alternatif temsil (ör. ayrı ayrıntı paftası) gerekir."""
+    crit = res.spec["symbology"].get("critical")
+    if not crit:
+        return
+    idx, unknown = critical_indices(crit, mapping)
+    q.add("scientific_representation", f"{loc}.critical_classes_defined_in_mapping", not unknown, value=unknown)
+    if th.get("type") == "raster" and disp:
+        lost_cls, lost_states = lost_categories(disp)
+        src_states = set(disp.get("source_grid_state_counts") or disp.get("source_counts", {}))
+        if disp.get("source_classes") is None and idx:
+            q.add("scientific_representation", f"{loc}.critical_classes_verifiable", False,
+                  value=sorted(idx.values()), note="source-grid class presence not recorded on this rendering path")
+        lost_c = sorted(v for k, v in idx.items() if k in set(lost_cls))
+        lost_s = sorted(s for s in crit.get("states", []) if s in set(lost_states))
+        q.add("scientific_representation", f"{loc}.critical_classes_preserved_at_display_resolution",
+              not lost_c and not lost_s, value={"lost_classes": lost_c, "lost_states": lost_s,
+                                                "critical_states_in_source": sorted(set(crit.get("states", [])) & src_states)},
+              note="a critical class or quality state present in the source grid but absent after display resampling "
+                   "fails publication QA; areas are never exaggerated (an approved alternative representation is required)")
+    else:
+        # vektör: her nesne çizilir; görünürlük alt sınırı ayrı bir ölçüt değildir
+        q.add("scientific_representation", f"{loc}.critical_classes_preserved_at_display_resolution", True,
+              value="vector thematic: every feature is drawn", blocking=True)
+
+
+
 def lost_categories(disp: dict[str, Any]) -> tuple[list[int], list[str]]:
     """Kaynakta bulunup görüntü çözünürlüğünde kaybolan sınıflar ve durumlar (mod/çoğunluk yeniden örneklemesi
     kategori korunumunu garanti etmez; kayıp sessizce geçmez)."""
@@ -223,7 +280,7 @@ def lost_categories(disp: dict[str, Any]) -> tuple[list[int], list[str]]:
 
 
 def mapping_checks(q: Collector, res: Any, mapping: sym.ColorMapping, palette_report: dict[str, Any],
-                   special_report: dict[str, Any]) -> None:
+                   special_report: dict[str, Any], sheets: list[Any] | None = None) -> None:
     """Dilden bağımsız (pafta başına değil, harita başına bir kez) temsil denetimleri."""
     if mapping.derivation:
         q.add("scientific_representation", "data_dependent_breaks_presentation_only",
@@ -234,6 +291,35 @@ def mapping_checks(q: Collector, res: Any, mapping: sym.ColorMapping, palette_re
     q.add("scientific_representation", "special_colour_separation", special_report["status"] != "FAIL",
           value=worst, threshold=special_report["threshold"])
     q.add("scientific_representation", "limitations_inherited", True, value=len(res.limitations))
+    monochrome_checks(q, mapping, sheets)
+
+
+def monochrome_checks(q: Collector, mapping: sym.ColorMapping, sheets: list[Any] | None = None) -> None:
+    """Açıkça seçilen monokrom sunum. Simetrik ıraksak işaret yalnız açıklıktan okunamaz: sınıflı ıraksakta yedek
+    tarama zorunlu, sürekli ıraksak engelleyici. Kategorik: en küçük L* farkı eşiğin altındaysa profil uygun değil."""
+    if mapping.color_mode != "monochrome":
+        return
+    enc = mapping.redundant_encoding or {}
+    diverging = mapping.norm.get("type") == "diverging" or mapping.palette.get("semantic_type") == "diverging"
+    if mapping.kind == "continuous" and diverging:
+        q.add("scientific_representation", "monochrome_diverging_sign_encoded", False, value=enc,
+              note="a continuous diverging map cannot encode the sign in monochrome (both arms share one lightness "
+                   "range); use a classified diverging map with redundant hatch, or a colour profile")
+    elif mapping.kind == "classified" and diverging:
+        q.add("scientific_representation", "monochrome_diverging_sign_encoded",
+              enc.get("kind") == "sign_hatch" and bool(enc.get("class_indices")), value=enc)
+    unencoded = [s.record.get("redundant_encoding", {}).get("points_without_redundant_encoding", 0)
+                 for s in sheets] if sheets else []
+    if any(unencoded):
+        q.add("scientific_representation", "monochrome_point_sign_encoded", False, value=max(unencoded),
+              note="point symbols below the diverging centre carry no redundant encoding in monochrome")
+    if mapping.kind == "categorical":
+        rules, _ = registry.qa_rules()
+        T = rules.get("typography", {})
+        thr = float(T.get("monochrome_categorical_min_delta_l", {}).get("value", 15.0))
+        rep = sym.monochrome_categorical_separation(mapping, thr)
+        q.add("scientific_representation", "monochrome_categorical_suitability", rep["status"] == "PASS",
+              value=rep["min_pair"], threshold=thr, note=rep["verdict"])
 
 
 def export_checks(q: Collector, loc: str, profile: str, v: dict[str, Any]) -> None:

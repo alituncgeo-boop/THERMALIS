@@ -8,7 +8,7 @@ tavanı aşan statüyü veya engellenmiş sonucun onayını **reddeder** (sessiz
 Kurallar (bağımlılık grafiğinden türetilir; şehir/kaynak adı içermez):
 - ``cross_crs`` (OD-2 çözülmemişken): kendisi çapraz-CRS işlem yapan CP01+ aileleri ve onlardan türeyen her aile →
   tavan ``INSUFFICIENT_EVIDENCE``; sahip onayı verilemez. Yerel kafes (CP00.grids) bu kuralın dışındadır (OD-3).
-- ``grid_consumers`` (OD-3): CP00.grids tüketicileri → tavan ``PASS_WITH_LIMITATIONS`` (grid kapsamı geçici).
+- ``grid_consumers`` (OD-3): CP00.grids'in geçişli tüketicileri → tavan ``PASS_WITH_LIMITATIONS`` (grid kapsamı geçici).
 - ``land_classification_consumers`` (OD-4): CP00.domain'in geçişli tüketicileri → tavan ``PASS_WITH_LIMITATIONS``;
   geçici kara doğrulanmış kara sayılmaz.
 - ``admin_unit_consumers`` (OD-7): CP00.admin_units'in geçişli tüketicileri → tavan ``PASS_WITH_LIMITATIONS``.
@@ -70,9 +70,8 @@ def gates(graph: Graph, decisions: Mapping[str, Any], *, cross_crs_unresolved: b
                        ("admin_unit_consumers", "CP00.admin_units")):
         dec = _decision(decisions, gate)
         if dec and dec[1].get("status") != "ACCEPTED" and node in graph.nodes:
-            # OD-3: grid kapsamı yalnız doğrudan tüketicileri ilgilendirir; diğerleri geçişli
-            nodes = ({e.target for e in graph.edges if e.ref == f"node:{node}"} if gate == "grid_consumers"
-                     else closure([node], False))
+            # geçişli: geçici grid kapsamı / geçici kara / ADM-04 sınırlaması türetilen her ürüne miras kalır
+            nodes = closure([node], False)
             rules.append((gate, nodes, "PASS_WITH_LIMITATIONS", True))
     out: dict[str, dict[str, Any]] = {}
     for n, node in graph.nodes.items():

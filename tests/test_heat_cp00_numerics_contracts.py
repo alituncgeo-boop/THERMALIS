@@ -164,6 +164,7 @@ def test_acceptance_gate_is_enforced_not_displayed():
     lst = gt["CP01.scene_lst"]
     assert lst["ceiling"] == "PASS_WITH_LIMITATIONS" and lst["approval_allowed"]
     assert [c["decision"] for c in lst["constraints"]] == ["OD-3"]
+    assert [c["decision"] for c in gt["CP03.A_monthly"]["constraints"]] == ["OD-3"]  # geçişli miras
     with pytest.raises(AcceptanceGateError):
         result_record(_spec(checkpoint_id="CP01"), run_id="r", status="PASS", gate=lst)
     # arazi sınıflamasını (CP00.domain) tüketen her aile OD-4 taşır

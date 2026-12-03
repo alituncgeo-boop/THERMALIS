@@ -18,6 +18,8 @@ gdal = ">=3.9"
 boto3 = "==1.43.127"
 botocore = "==1.43.127"
 keyring = "==25.7.0"
+matplotlib-base = "3.11.*"
+cmcrameri = "==1.10"
 
 # İkinci bilgisayar için hafif ortam: yalnız paket yükleyici (GDAL, Node, FastAPI yok).
 # Kurulum: pixi install --environment upload · Kullanım: scripts\thermalis-upload.cmd (bkz. docs/cloud-intake.md)

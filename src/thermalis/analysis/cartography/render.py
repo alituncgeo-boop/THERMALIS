@@ -1,0 +1,1175 @@
+"""Pafta kompozisyonu (matplotlib nesne API'si; pyplot/küresel durum yok).
+
+Tüm pafta ölçüleri fiziksel (mm, pt). Sayfa eksenleri mm koordinatındadır; harita ekseni görüntü CRS'i
+koordinatındadır ve kapsamı çerçeve oranına genişletilmiştir (geometri esnetilmez). Her öğenin kutusu mm cinsinden
+kaydedilir (QA, görsel regresyon). Bilimsel olarak üretilemeyen öğe çizilmez; ``blockers`` listesine yazılır.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any, Sequence
+
+import numpy as np
+from matplotlib.figure import Figure
+from matplotlib.font_manager import FontProperties
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.patches import PathPatch, Polygon as MplPolygon, Rectangle
+from matplotlib.path import Path as MplPath
+from matplotlib import patheffects
+from osgeo import gdal, ogr, osr
+
+from ..heat import crs as hcrs
+from . import geo, registry
+from . import symbology as sym
+from .errors import CartographyError
+from .i18n import Translator, decimals_for, upper
+from .layers import DisplayRaster, RasterLayer, VectorLayer, _mem_layer, display_raster, warp_to_frame
+
+MM = 1 / 25.4
+PT_PER_MM = 72 / 25.4
+MEASURE_DPI = 300
+PAGE_ZORDER = 10
+
+
+def lw(mm: float) -> float:
+    return mm * PT_PER_MM
+
+
+# --- geometri → matplotlib yolu ------------------------------------------------------------------------------------
+
+def _ring_coords(r: ogr.Geometry) -> np.ndarray:
+    return np.asarray([(r.GetX(i), r.GetY(i)) for i in range(r.GetPointCount())], dtype=float)
+
+
+def _signed_area(c: np.ndarray) -> float:
+    x, y = c[:, 0], c[:, 1]
+    return 0.5 * float(np.sum(x[:-1] * y[1:] - x[1:] * y[:-1]))
+
+
+def polygons_of(g: ogr.Geometry) -> list[ogr.Geometry]:
+    t = ogr.GT_Flatten(g.GetGeometryType())
+    if t == ogr.wkbPolygon:
+        return [g]
+    if t in (ogr.wkbMultiPolygon, ogr.wkbGeometryCollection):
+        out = []
+        for i in range(g.GetGeometryCount()):
+            out += polygons_of(g.GetGeometryRef(i))
+        return out
+    if t in (ogr.wkbCurvePolygon, ogr.wkbMultiSurface):
+        return polygons_of(g.GetLinearGeometry())
+    return []
+
+
+def geom_path(g: ogr.Geometry) -> MplPath:
+    """Dış halka CCW, delikler CW: matplotlib sıfır-dışı sarım kuralıyla delikler korunur."""
+    verts, codes = [], []
+    for p in polygons_of(g):
+        for i in range(p.GetGeometryCount()):
+            c = _ring_coords(p.GetGeometryRef(i))
+            if len(c) < 4:
+                continue
+            a = _signed_area(c)
+            if (i == 0 and a < 0) or (i > 0 and a > 0):
+                c = c[::-1]
+            verts += list(c)
+            codes += [MplPath.MOVETO] + [MplPath.LINETO] * (len(c) - 2) + [MplPath.CLOSEPOLY]
+    if not verts:
+        return MplPath(np.zeros((0, 2)))
+    return MplPath(np.asarray(verts), codes)
+
+
+def display_simplify(g: ogr.Geometry, tol: float) -> tuple[ogr.Geometry, dict[str, int]]:
+    """Yalnız çizim için basitleştirme; kaynak geometri değişmez. Kaybolan parça/delik olursa özgün parça korunur."""
+    parts_in = polygons_of(g)
+    holes_in = sum(max(0, p.GetGeometryCount() - 1) for p in parts_in)
+    out = ogr.Geometry(ogr.wkbMultiPolygon)
+    kept_original = 0
+    for p in parts_in:
+        s = p.SimplifyPreserveTopology(tol) if tol > 0 else p.Clone()
+        sp = polygons_of(s) if s is not None and not s.IsEmpty() else []
+        if len(sp) != 1 or sp[0].GetGeometryCount() != p.GetGeometryCount():
+            out.AddGeometry(p.Clone()); kept_original += 1
+        else:
+            out.AddGeometry(sp[0])
+    parts_out = polygons_of(out)
+    return out, {"parts_in": len(parts_in), "parts_out": len(parts_out), "holes_in": holes_in,
+                 "holes_out": sum(max(0, p.GetGeometryCount() - 1) for p in parts_out),
+                 "parts_kept_unsimplified": kept_original}
+
+
+# --- yazı ölçümü --------------------------------------------------------------------------------------------------
+
+class Fonts:
+    def __init__(self, font_id: str):
+        self.info = registry.font_files(font_id)
+        self.cmaps: dict[str, set[int]] = {}
+
+    def fp(self, face: str, size: float) -> FontProperties:
+        faces = self.info["faces"]
+        if face not in faces:
+            raise CartographyError("font_face_missing", face)
+        # fname: ölçüm/çizim kayıtlı dosyadan (SHA doğrulanmış). family/weight/style: düzenlenebilir SVG'de yazılan
+        # font-family doğru aile adını taşısın (aksi halde matplotlib varsayılan sans-serif listesini yazar).
+        fam = self.info.get("family") or "STIXGeneral"
+        return FontProperties(fname=faces[face]["path"], size=size, family=[fam],
+                              weight="bold" if "bold" in face else "normal",
+                              style="italic" if "italic" in face else "normal")
+
+    def missing_glyphs(self, text: str, face: str) -> list[str]:
+        if face not in self.cmaps:
+            from fontTools.ttLib import TTFont
+            self.cmaps[face] = set(TTFont(self.info["faces"][face]["path"]).getBestCmap())
+        return sorted({ch for ch in text if not ch.isspace() and ord(ch) not in self.cmaps[face]})
+
+
+@dataclass
+class TextItem:
+    element: str
+    text: str
+    face: str
+    size_pt: float
+    box_mm: list[float]
+    container: str
+
+
+@dataclass
+class Sheet:
+    fig: Figure
+    locale: str
+    record: dict[str, Any]
+    texts: list[TextItem] = field(default_factory=list)
+    boxes: dict[str, list[float]] = field(default_factory=dict)
+    blockers: list[dict[str, Any]] = field(default_factory=list)
+    findings: list[dict[str, Any]] = field(default_factory=list)
+
+
+class RelayoutForTitle(Exception):
+    """Başlık için veri üstünde olmayan iç konum yok: harita çerçevesi üstte başlık bandı bırakılarak yeniden kurulur."""
+
+    def __init__(self, band_mm: float):
+        super().__init__(band_mm)
+        self.band_mm = band_mm
+
+
+def compose_sheet(res: Any, mapping: sym.ColorMapping, locale: str, target_dpi: int) -> Sheet:
+    try:
+        return Composer(res, mapping, locale, target_dpi).compose()
+    except RelayoutForTitle as r:
+        return Composer(res, mapping, locale, target_dpi, title_band_mm=r.band_mm).compose()
+
+
+def _box_overlap(a: Sequence[float], b: Sequence[float], pad: float = 0.0) -> bool:
+    return not (a[2] + pad <= b[0] or b[2] + pad <= a[0] or a[3] + pad <= b[1] or b[3] + pad <= a[1])
+
+
+class Composer:
+    def __init__(self, res: Any, mapping: sym.ColorMapping, locale: str, target_dpi: int, title_band_mm: float = 0.0):
+        self.title_band_mm = title_band_mm
+        self.res = res
+        self.spec = res.spec
+        self.mapping = mapping
+        self.tr = Translator(locale)
+        self.locale = locale
+        self.style, self.style_ref = registry.style(self.spec["presentation"]["style_profile"])
+        self.lay, self.lay_ref = registry.layout(self.spec["presentation"]["layout_profile"])
+        self.C = self.style["colors"]
+        self.L = self.style["lines_mm"]
+        self.SP = self.style["spacing_mm"]
+        self.F = self.lay["fonts_pt"]
+        self.fonts = Fonts(self.style["typography"]["font_id"])
+        self.faces = self.style["typography"]["faces"]
+        self.target_dpi = target_dpi
+        W, H = self.lay["page_mm"]
+        self.W, self.H = W, H
+        self.fig = Figure(figsize=(W * MM, H * MM), dpi=MEASURE_DPI, facecolor=self.C["page_background"])
+        FigureCanvasAgg(self.fig)
+        self.renderer = self.fig.canvas.get_renderer()
+        self.sheet = Sheet(self.fig, locale, {})
+        self.page = self.fig.add_axes((0, 0, 1, 1))
+        self.page.set_xlim(0, W); self.page.set_ylim(0, H); self.page.set_axis_off()
+        # sayfa ekseni (mm) tüm harita/konum eksenlerinin ÜSTÜNDE: başlık, kuzey oku, ölçek, etiket, çerçeveler
+        # haritanın altında kalamaz. Arka plan saydam; sayfa rengi figür yüzeyinden gelir.
+        self.page.set_zorder(PAGE_ZORDER)
+        self.page.patch.set_alpha(0)
+
+    # --- metin ------------------------------------------------------------------------------------------------------
+    def measure(self, text: str, element: str, size: float | None = None) -> tuple[float, float, float]:
+        face = self.faces[element]
+        fp = self.fonts.fp(face, size or self.F[element])
+        w, h, d = self.renderer.get_text_width_height_descent(text, fp, ismath=False)
+        k = 25.4 / self.fig.dpi
+        return w * k, h * k, d * k
+
+    def text(self, x: float, y: float, s: str, element: str, *, ha: str = "left", va: str = "baseline",
+             color: str | None = None, container: str = "page", rotation: float = 0.0, size: float | None = None,
+             halo: bool = False, ax: Any = None, zorder: float = 10) -> TextItem:
+        face = self.faces[element]
+        size = size or self.F[element]
+        miss = self.fonts.missing_glyphs(s, face)
+        if miss:
+            self.sheet.blockers.append({"code": "missing_glyph", "element": element, "chars": miss})
+        target = ax or self.page
+        kw: dict[str, Any] = dict(ha=ha, va=va, color=color or self.C["primary_ink"], rotation=rotation,
+                                  fontproperties=self.fonts.fp(face, size), parse_math=False, zorder=zorder,
+                                  rotation_mode="anchor")
+        if ax is not None:
+            kw["clip_on"] = False
+        t = target.text(x, y, s, **kw)
+        if halo:
+            t.set_path_effects([patheffects.withStroke(linewidth=lw(self.L["label_halo"]),
+                                                       foreground=self.C["label_halo"])])
+        bb = t.get_window_extent(self.renderer)
+        k = 25.4 / self.fig.dpi
+        box = [bb.x0 * k, bb.y0 * k, bb.x1 * k, bb.y1 * k]
+        item = TextItem(element, s, face, size, box, container)
+        self.sheet.texts.append(item)
+        return item
+
+    def wrap(self, s: str, element: str, width_mm: float) -> list[str]:
+        words, lines, cur = s.split(), [], ""
+        for w in words:
+            cand = (cur + " " + w).strip()
+            if self.measure(cand, element)[0] <= width_mm or not cur:
+                cur = cand
+            else:
+                lines.append(cur); cur = w
+        if cur:
+            lines.append(cur)
+        return lines
+
+    def line_h(self, element: str) -> float:
+        return self.F[element] / PT_PER_MM * 1.28
+
+    # --- ana akış ---------------------------------------------------------------------------------------------------
+    def compose(self) -> Sheet:
+        self._frames()
+        self._map()
+        self._place_title()     # veri üstünde olmayan iç konum yoksa RelayoutForTitle
+        self._plan_tools()      # çerçeve içinde veri örtmeyen yer yoksa lejant alanında yer ayrılır
+        self._panel()
+        self._draw_tools()
+        self._labels()
+        self._graticule_labels()
+        self.sheet.record.update({"page_mm": [self.W, self.H], "style": self.style_ref, "layout": self.lay_ref,
+                                  "locale": self.locale, "translations": self.tr.ref,
+                                  "font": registry.font_ref(self.style["typography"]["font_id"]),
+                                  "translation_keys_used": sorted(self.tr.used)})
+        self.sheet.record["boxes_mm"] = {k: [round(v, 3) for v in b] for k, b in sorted(self.sheet.boxes.items())}
+        others = [a.get_zorder() for a in self.fig.axes if a is not self.page]
+        self.sheet.record["page_layer_on_top"] = all(self.page.get_zorder() > z for z in others)
+        return self.sheet
+
+    # --- çerçeveler ---------------------------------------------------------------------------------------------------
+    def _frames(self) -> None:
+        m, g = self.lay["margin_mm"], self.lay["gutter_mm"]
+        W, H = self.W, self.H
+        self.outer = [m, m, W - m, H - m]
+        self.page.add_patch(Rectangle((m, m), W - 2 * m, H - 2 * m, fill=False, ec=self.C["frame"],
+                                      lw=lw(self.L["outer_frame"]), zorder=20, joinstyle="miter"))
+        self.sheet.boxes["outer_frame"] = list(self.outer)
+        cx0, cy0, cx1, cy1 = m + g, m + g, W - m - g, H - m - g
+        pw = (cx1 - cx0) * self.lay["panel_fraction"]
+        gap = self.lay["panel_gap_mm"]
+        self.map_box = [cx0, cy0, cx1 - pw - gap, cy1 - self.title_band_mm]
+        self.panel_box = [cx1 - pw, cy0, cx1, cy1]
+        self.sheet.boxes["map_frame"] = list(self.map_box)
+        self.sheet.boxes["panel"] = list(self.panel_box)
+
+    # --- harita ------------------------------------------------------------------------------------------------------
+    def _extent(self) -> list[float]:
+        sp = self.spec["spatial"]
+        sa = self.res.layers[sp["study_area_geometry_ref"]]
+        self.study_union = sa.union()
+        ext = sp["map_extent"]
+        mw, mh = self.map_box[2] - self.map_box[0], self.map_box[3] - self.map_box[1]
+        if ext["mode"] == "study_area":
+            x0, x1, y0, y1 = self.study_union.GetEnvelope()
+            f = ext.get("margin_fraction", 0.04)
+            dx, dy = (x1 - x0) * f, (y1 - y0) * f
+            b = [x0 - dx, y0 - dy, x1 + dx, y1 + dy]
+        else:
+            b = list(ext["bounds"])
+        return geo.expand_to_aspect(b, mw / mh)
+
+    def _map(self) -> None:
+        self.frame = self._extent()
+        self.gf = geo.GeoFrame(self.res.display_crs)
+        mb = self.map_box
+        W, H = self.W, self.H
+        ax = self.fig.add_axes(((mb[0]) / W, mb[1] / H, (mb[2] - mb[0]) / W, (mb[3] - mb[1]) / H))
+        ax.set_xlim(self.frame[0], self.frame[2]); ax.set_ylim(self.frame[1], self.frame[3])
+        ax.set_aspect("auto")
+        ax.set_axis_off()
+        ax.add_patch(Rectangle((self.frame[0], self.frame[1]), self.frame[2] - self.frame[0],
+                               self.frame[3] - self.frame[1], fc=self.C["context_outside"], ec="none", zorder=0))
+        ax.set_zorder(1)
+        self.ax = ax
+        self.mm_per_unit = (mb[2] - mb[0]) / (self.frame[2] - self.frame[0])
+        stretch = abs((self.frame[2] - self.frame[0]) / (mb[2] - mb[0]) - (self.frame[3] - self.frame[1]) / (mb[3] - mb[1]))
+        self.sheet.record["map"] = {"frame_display": [float(v) for v in self.frame],
+                                    "frame_mm": [round(v, 4) for v in mb],
+                                    "units_per_mm_x": (self.frame[2] - self.frame[0]) / (mb[2] - mb[0]),
+                                    "units_per_mm_y": (self.frame[3] - self.frame[1]) / (mb[3] - mb[1]),
+                                    "aspect_mismatch": stretch,
+                                    "scale_denominator": geo.scale_denominator(self.gf, self.frame, mb[2] - mb[0]),
+                                    "geoframe": self.gf.record()}
+        tol = 0.1 / self.mm_per_unit  # 0,1 mm basılı tolerans → görüntü birimi
+        self.simplify_tol = tol
+        self.geom_qa: dict[str, Any] = {}
+        sp = self.spec["spatial"]
+        refs = {lay["layer_id"]: lay for lay in sp["reference_layers"]}
+        by_role: dict[str, list[str]] = {}
+        for lid, lay in refs.items():
+            by_role.setdefault(lay["role"], []).append(lid)
+        self.by_role = by_role
+        # 1) bağlam dolguları
+        for lid in by_role.get("sea", []):
+            self._fill(lid, self.C["sea"], z=1)
+        for lid in by_role.get("context_land", []):
+            self._fill(lid, self.C["reference_land"], z=1)
+        # 2) rölyef (yalnız bağlam; tematik renge çarpılmaz)
+        for lid in by_role.get("hillshade", []):
+            self._hillshade(lid)
+        # 3) tematik
+        self._thematic()
+        # 4) iç su dolgusu (yalnız çalışma alanı DIŞINDA; alan içindeki su değerleri water_policy'ye göre gösterilir)
+        for lid in by_role.get("inland_water", []):
+            for g, _ in self._vec(lid).features:
+                if g is None or g.IsEmpty():
+                    continue
+                outside = g.Difference(self.study_union)
+                if outside is not None and not outside.IsEmpty():
+                    s, _q = display_simplify(outside, self.simplify_tol)
+                    self.ax.add_patch(PathPatch(geom_path(s), fc=self.C["inland_water"], ec="none", zorder=4))
+        self.context_visible = self._context_outside_visible()
+        # 5) sınırlar
+        for lid in by_role.get("inland_water", []):
+            self._outline(lid, self.C["water_outline"], self.L["water_outline"], z=6)
+        for lid in by_role.get("context_boundary", []):
+            self._outline(lid, self.C["context_line"], self.L["context"], z=6)
+        for lid in by_role.get("admin_neighborhood", []):
+            self._outline(lid, self.C["neighborhood_line"], self.L["neighborhood"], z=7,
+                          alpha=self.style["line_alpha"]["neighborhood"])
+        for lid in by_role.get("admin_district", []):
+            self._outline(lid, self.C["district_line"], self.L["district"], z=8,
+                          alpha=self.style["line_alpha"]["district"])
+        self._outline(sp["study_area_geometry_ref"], self.C["study_area_line"], self.L["study_area"], z=9)
+        # 5) graticule
+        G = self.style["graticule"]
+        try:
+            self.grat = geo.graticule(self.gf, self.frame, steps=G["candidate_steps_deg"], target=G["target_lines"],
+                                      densify=G["densify_points"])
+        except CartographyError as exc:
+            self.grat = None
+            self.sheet.blockers.append({"code": exc.code, "element": "graticule"})
+        if self.grat:
+            for kind in ("meridians", "parallels"):
+                for line in self.grat[kind]:
+                    for seg in line["segments"]:
+                        a = np.asarray(seg)
+                        ax.plot(a[:, 0], a[:, 1], color=self.C["graticule_line"], lw=lw(self.L["graticule"]),
+                                alpha=self.style["line_alpha"]["graticule"], zorder=11, solid_capstyle="butt")
+        # harita çerçevesi
+        self.page.add_patch(Rectangle((mb[0], mb[1]), mb[2] - mb[0], mb[3] - mb[1], fill=False, ec=self.C["frame"],
+                                      lw=lw(self.L["map_frame"]), zorder=21))
+        self.sheet.record["geometry_display_qa"] = self.geom_qa
+
+    def _context_outside_visible(self) -> bool:
+        """Çerçevede çalışma alanı, deniz, bağlam karası veya iç su ile örtülmeyen alan var mı (lejant dürüstlüğü)."""
+        fr = self._rect_display(self.map_box)
+        cover = self.study_union.Clone()
+        for role in ("sea", "context_land", "inland_water"):
+            for lid in self.by_role.get(role, []):
+                cover = cover.Union(self._vec(lid).union())
+        rest = fr.Difference(cover)
+        area_mm2 = 0.0 if rest is None or rest.IsEmpty() else rest.GetArea() * self.mm_per_unit ** 2
+        self.sheet.record["context_outside_visible_mm2"] = round(area_mm2, 3)
+        return area_mm2 > 0.5
+
+    def _vec(self, lid: str) -> VectorLayer:
+        v = self.res.layers[lid]
+        if not isinstance(v, VectorLayer):
+            raise CartographyError("vector_layer_expected", lid)
+        return v
+
+    def _simplified_paths(self, lid: str) -> list[MplPath]:
+        v = self._vec(lid)
+        paths, agg = [], {"parts_in": 0, "parts_out": 0, "holes_in": 0, "holes_out": 0, "parts_kept_unsimplified": 0}
+        for g, _ in v.features:
+            if g is None or g.IsEmpty():
+                continue
+            s, q = display_simplify(g, self.simplify_tol)
+            for k in agg:
+                agg[k] += q[k]
+            paths.append(geom_path(s))
+        agg["tolerance_display_units"] = self.simplify_tol
+        agg["tolerance_mm"] = 0.1
+        self.geom_qa[lid] = agg
+        return paths
+
+    def _fill(self, lid: str, color: str, z: float) -> None:
+        for p in self._simplified_paths(lid):
+            self.ax.add_patch(PathPatch(p, fc=color, ec="none", zorder=z))
+
+    def _outline(self, lid: str, color: str, width_mm: float, z: float, alpha: float = 1.0) -> None:
+        for p in self._simplified_paths(lid):
+            self.ax.add_patch(PathPatch(p, fc="none", ec=color, lw=lw(width_mm), zorder=z, alpha=alpha,
+                                        joinstyle="round", capstyle="round"))
+
+    def _hillshade(self, lid: str) -> None:
+        dem = self.res.layers[lid]
+        if not isinstance(dem, RasterLayer):
+            raise CartographyError("hillshade_requires_raster", lid)
+        R = self.style["relief"]
+        tmp = warp_to_frame(dem, self.res.display_crs, tuple(self.frame), 900, "average") \
+            if not hcrs.equivalent(dem.crs, self.res.display_crs) else dem
+        hs = gdal.DEMProcessing("", tmp.ds, "hillshade", format="MEM", azimuth=R["azimuth_deg"],
+                                altitude=R["altitude_deg"], zFactor=R["z_factor"], computeEdges=True)
+        a = hs.ReadAsArray().astype(float)
+        x0, dx, _, y0, _, dy = hs.GetGeoTransform()
+        ext = (x0, x0 + dx * hs.RasterXSize, y0 + dy * hs.RasterYSize, y0)
+        rgba = np.zeros(a.shape + (4,), dtype=np.uint8)
+        v = np.clip(a, 0, 255).astype(np.uint8)
+        rgba[..., 0] = rgba[..., 1] = rgba[..., 2] = v
+        # rölyef yalnız çalışma alanı içinde (deniz/alan dışı gölgelenmez)
+        mds = gdal.GetDriverByName("MEM").Create("", hs.RasterXSize, hs.RasterYSize, 1, gdal.GDT_Byte)
+        mds.SetGeoTransform(hs.GetGeoTransform())
+        mds.SetProjection(self.res.display_crs.ExportToWkt())
+        _ds, lyr = _mem_layer([self.study_union], self.res.display_crs)
+        gdal.RasterizeLayer(mds, [1], lyr, burn_values=[1])
+        inside = mds.ReadAsArray().astype(bool)
+        rgba[..., 3] = np.where((a > 0) & inside, int(255 * R["hillshade_alpha"]), 0)
+        self.ax.imshow(rgba, extent=ext, interpolation="none", zorder=2, origin="upper")
+        self.sheet.record["hillshade"] = {"layer_id": lid, "source_sha256": dem.prov.content_sha256,
+                                          "policy": R["policy"], "clip": "study_area",
+                                          "surface_model_note":"DSM includes buildings and vegetation (not terrain)"}
+
+    def _thematic(self) -> None:
+        th_lay = self.spec["spatial"]["thematic_layers"][0]
+        th = self.res.layers[th_lay["layer_id"]]
+        masks_spec = self.spec["masks"]
+        if isinstance(th, RasterLayer):
+            px = int(round((self.map_box[2] - self.map_box[0]) * MM * self.target_dpi))
+            op = next((o for o in self.res.operations if o["layer_id"] == th.layer_id), None)
+            if op and op["kind"] != "identity":
+                resample = {"raster_continuous": "average", "raster_categorical": "mode"}[th_lay["kind"]]
+                if self.mapping.kind == "classified":
+                    resample = "near"
+                th = warp_to_frame(th, self.res.display_crs, tuple(self.frame), px, resample)
+                self.sheet.record["thematic_reprojection"] = {"resampling": resample, "operation": op["kind"]}
+            masks = {}
+            for role in ("valid_data_mask", "quality_exclusion_mask"):
+                mid = masks_spec.get(role)
+                if mid and mid != "not_applicable":
+                    masks[role] = self.res.layers[mid]
+            vmask: dict[str, Any] = {"outside_domain": None, "water": None, "surface": None}
+            if masks_spec["outside_domain_policy"] == "show_as_outside_domain":
+                vmask["outside_domain"] = self.study_union
+            if masks_spec["water_policy"] == "masked_as_water":
+                wl = self.by_role.get("inland_water", [])
+                if not wl:
+                    raise CartographyError("water_mask_layer_required")
+                vmask["water"] = self._vec(wl[0]).union()
+            psm = masks_spec["physical_surface_mask"]
+            if isinstance(psm, dict) and masks_spec["unknown_surface_policy"] == "show_as_unknown":
+                vmask["surface"] = self._vec(psm["layer_id"]).union()
+            dr = display_raster(th, tuple(self.frame), px, self.mapping, masks=masks, vector_masks=vmask)
+            # analiz alanı dışı: saydam; altında bağlam katmanları (deniz, kara, çerçeve dışı dolgu) görünür.
+            # Böylece alan dışı hücreler denizi/karayı örtmez; lejant görünen bağlam dolgusunu açıklar.
+            rgba = dr.rgba.copy()
+            rgba[dr.state == sym.OUTSIDE_DOMAIN, 3] = 0
+            self.ax.imshow(rgba, extent=dr.extent, interpolation="none", zorder=3, origin="upper",
+                           resample=False)
+            self.display = dr
+            stats = {k: v for k, v in dr.stats.items() if k != "sample"}
+            self.sheet.record["thematic"] = {"layer_id": th.layer_id, "type": "raster", "grid": th.grid_record(),
+                                             "display": stats, "target_dpi": self.target_dpi,
+                                             "outside_domain_display": "transparent over context layers"}
+            self.present_states = set(dr.stats["display_counts"]) - {"outside_domain"}
+        else:
+            vf = th_lay.get("value_field")
+            if not vf:
+                raise CartographyError("value_field_required_for_vector_thematic")
+            vals, geoms = [], []
+            for g, a in th.features:
+                if g is None:
+                    continue
+                v = a.get(vf)
+                vals.append(np.nan if v is None else float(v)); geoms.append(g)
+            arr = np.asarray(vals, dtype=float)
+            state = np.where(np.isfinite(arr), sym.VALID, sym.NODATA).astype(np.uint8)
+            idx, state = self.mapping.classify(arr, state)
+            rgba = self.mapping.colorize(idx, state)
+            for g, c in zip(geoms, rgba):
+                s, _ = display_simplify(g, self.simplify_tol)
+                if th_lay["kind"] == "point":
+                    pts = [(g.GetX(), g.GetY())]
+                    self.ax.scatter([p[0] for p in pts], [p[1] for p in pts], s=(2.2 * PT_PER_MM) ** 2,
+                                    c=[c / 255.0], edgecolors=self.C["primary_ink"], linewidths=0.3, zorder=4)
+                else:
+                    self.ax.add_patch(PathPatch(geom_path(s), fc=c / 255.0, ec="none", zorder=3))
+            self.display = None
+            self.present_states = {sym.STATE_NAMES[int(s)] for s in np.unique(state)}
+            self.sheet.record["thematic"] = {"layer_id": th.layer_id, "type": "vector", "features": len(geoms),
+                                             "value_field": vf,
+                                             "display_classes": sorted(int(x) for x in np.unique(idx[idx >= 0]))}
+
+    # --- panel: konum haritası, lejant, bilgi ---------------------------------------------------------------------------
+    def _panel(self) -> None:
+        px0, py0, px1, py1 = self.panel_box
+        pad = self.SP["panel_padding"]
+        y = py1
+        # konum haritası
+        loc_h = (px1 - px0) * self.lay.get("locator_height_fraction", 0.62)
+        loc_box = [px0, y - loc_h, px1, y]
+        ok = self._locator(loc_box)
+        if ok:  # konum haritası yoksa yer bırakılmaz; engelleyici kaydedilir (sahte öğe çizilmez)
+            self.sheet.boxes["locator"] = loc_box
+            y = loc_box[1] - self.SP["block_gap"]
+        # bilgi kutusu (alttan)
+        info_lines = self._info_lines(px1 - px0 - 2 * pad)
+        info_h = pad * 2 + sum(self.line_h(e) for _, e in info_lines) + 1.5
+        info_box = [px0, py0, px1, py0 + info_h]
+        self.sheet.boxes["info"] = info_box
+        self.page.add_patch(Rectangle((info_box[0], info_box[1]), px1 - px0, info_h, fill=False, ec=self.C["frame"],
+                                      lw=lw(self.L["panel_frame"]), zorder=20))
+        ty = info_box[3] - pad
+        for s, el in info_lines:
+            ty -= self.line_h(el)
+            self.text(px0 + pad, ty + 0.25 * self.line_h(el), s, el, container="info",
+                      color=self.C["primary_ink"] if el == "panel_heading" else self.C["secondary_ink"])
+        # lejant (arada kalan alan)
+        leg_box = [px0, info_box[3] + self.SP["block_gap"], px1, y]
+        self.sheet.boxes["legend"] = leg_box
+        self.page.add_patch(Rectangle((leg_box[0], leg_box[1]), px1 - px0, leg_box[3] - leg_box[1], fill=False,
+                                      ec=self.C["frame"], lw=lw(self.L["panel_frame"]), zorder=20))
+        self._legend(leg_box)
+
+    def _info_lines(self, width: float) -> list[tuple[str, str]]:
+        out: list[tuple[str, str]] = []
+        rec = hcrs.record(self.res.display_crs.ExportToWkt(["FORMAT=WKT2_2019"]))
+        method = rec.get("projection_method") or ("Geographic 2D" if self.res.display_crs.IsGeographic() else None)
+        mname = self.tr.t(f"projection.{method}")
+        datum = rec["datum"]["name"] or ""
+        parts = [mname]
+        cm = (rec.get("parameters") or {}).get("Longitude of natural origin") or \
+             (rec.get("parameters") or {}).get("Longitude of origin")
+        if cm is not None:
+            parts.append(self.tr.t("panel.central_meridian", v=self.tr.degree(float(cm["value"]), "lon", 1 if float(cm["value"]) % 1 else 0)))
+        auth = rec.get("authority")
+        code = f"{auth['authority']}:{auth['code']}" if auth else None
+        self.sheet.record["projection_text"] = {"method": method, "datum": datum, "authority_code": code,
+                                                "central_meridian": cm}
+        key = "tr" if self.locale.startswith("tr") else "en"
+        if self.lay.get("info_style") == "compact":
+            # küçük paftalar: aynı bilgiler başlıksız; koordinat datumu görüntü CRS'inin datumu ile aynıdır
+            for ln in self.wrap(", ".join(parts) + " · " + datum + " · " +
+                                (self.tr.t("panel.authority_code", code=code) if code else self.tr.t("panel.no_authority_code")),
+                                "panel_text", width):
+                out.append((ln, "panel_text"))
+            src = self.tr.t("panel.source") + ": " + "; ".join(a[key] for a in self.res.attribution)
+            for ln in self.wrap(src, "panel_text", width):
+                out.append((ln, "panel_text"))
+            return out
+        out.append((self.tr.t("panel.projection"), "panel_heading"))
+        for ln in self.wrap(", ".join(parts), "panel_text", width):
+            out.append((ln, "panel_text"))
+        for ln in self.wrap(f"{datum} · " + (self.tr.t("panel.authority_code", code=code) if code
+                                             else self.tr.t("panel.no_authority_code")), "panel_text", width):
+            out.append((ln, "panel_text"))
+        out.append((self.tr.t("panel.coordinates"), "panel_heading"))
+        # graticule koordinatları görüntü CRS'inin KENDİ coğrafi tabanındadır (datum dönüşümü yok): datum adı görüntü
+        # CRS kaydından alınır; GDAL'ın kopyalanan coğrafi CS için ürettiği "Unknown datum based upon…" adı kullanılmaz
+        for ln in self.wrap(self.tr.t("panel.coordinates_value", datum=datum or self.gf.geog.GetName()),
+                            "panel_text", width):
+            out.append((ln, "panel_text"))
+        out.append((self.tr.t("panel.source"), "panel_heading"))
+        for a in self.res.attribution:
+            for ln in self.wrap(a[key], "panel_text", width):
+                out.append((ln, "panel_text"))
+        return out
+
+    # --- lejant ---------------------------------------------------------------------------------------------------------
+    def _fmt(self, v: float, d: int) -> str:
+        return self.tr.number(v, d)
+
+    def legend_items(self) -> list[dict[str, Any]]:
+        m = self.mapping
+        items: list[dict[str, Any]] = []
+        if m.kind == "classified":
+            edges = [c.upper for c in m.classes if c.upper is not None] + [c.lower for c in m.classes if c.lower is not None]
+            d = decimals_for(sorted(set(edges)))
+            for c in m.classes:
+                if c.lower is None:
+                    lab = self.tr.t("legend.interval_first", b=self._fmt(c.upper, d))
+                elif c.upper is None:
+                    lab = self.tr.t("legend.interval_last", a=self._fmt(c.lower, d))
+                elif c.lower_closed:
+                    lab = self._closed_label(c.lower, c.upper, d)
+                else:
+                    lab = self.tr.t("legend.interval_mid", a=self._fmt(c.lower, d), b=self._fmt(c.upper, d))
+                items.append({"type": "swatch", "rgba": list(c.rgba), "label": lab, "class_index": c.index})
+        elif m.kind == "categorical":
+            for c in m.classes:
+                items.append({"type": "swatch", "rgba": list(c.rgba), "label": self.tr.t(c.label_key),
+                              "class_index": c.index})
+        else:
+            items.append({"type": "colorbar"})
+        for code in (sym.UNDER, sym.OVER):
+            if sym.STATE_NAMES[code] in self.present_states and m.under_over_policy == "distinct_out_of_range":
+                lim = m.norm.get("vmin") if code == sym.UNDER else m.norm.get("vmax")
+                d = decimals_for([lim]) if lim is not None else 1
+                key = "legend.out_of_range_low" if code == sym.UNDER else "legend.out_of_range_high"
+                items.append({"type": "swatch", "rgba": list(m.special[code]), "label": self.tr.t(key, v=self._fmt(lim, d)),
+                              "state": sym.STATE_NAMES[code]})
+        for code, key in sym.STATE_LEGEND_KEYS.items():
+            if sym.STATE_NAMES[code] in self.present_states:
+                items.append({"type": "swatch", "rgba": list(m.special[code]), "label": self.tr.t(key),
+                              "state": sym.STATE_NAMES[code]})
+        if self.by_role.get("sea"):
+            items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["sea"])), "label": self.tr.t("fill.sea"),
+                          "state": "context_sea"})
+        if self.by_role.get("inland_water"):
+            items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["inland_water"])),
+                          "label": self.tr.t("line.inland_water"), "state": "context_inland_water"})
+        if self.context_visible:
+            items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_outside"])),
+                          "label": self.tr.t("fill.context_outside"), "state": "context_outside"})
+        items.append({"type": "line", "role": "study_area", "label": self.tr.t("line.study_area")})
+        if self.by_role.get("admin_district"):
+            items.append({"type": "line", "role": "district", "label": self.tr.t("line.district")})
+        if self.by_role.get("admin_neighborhood"):
+            items.append({"type": "line", "role": "neighborhood", "label": self.tr.t("line.neighborhood")})
+        return items
+
+    def _closed_label(self, a: float, b: float, d: int) -> str:
+        # alt sınırı kapalı ilk sınıf: [a, b] → "≥ a ve ≤ b" / "≥ a and ≤ b"
+        mid = self.tr.t("legend.interval_mid", a=self._fmt(a, d), b=self._fmt(b, d))
+        return "≥" + mid[1:]
+
+    def _line_style(self, role: str) -> dict[str, Any]:
+        st = {"study_area": (self.C["study_area_line"], self.L["study_area"], 1.0),
+              "district": (self.C["district_line"], self.L["district"], self.style["line_alpha"]["district"]),
+              "neighborhood": (self.C["neighborhood_line"], self.L["neighborhood"], self.style["line_alpha"]["neighborhood"]),
+              "inland_water": (self.C["water_outline"], self.L["water_outline"], 1.0)}[role]
+        return {"color": st[0], "lw": lw(st[1]), "alpha": st[2]}
+
+    def _legend(self, box: list[float]) -> None:
+        pad = self.SP["panel_padding"]
+        x0, y0, x1, y1 = box
+        q = self.spec["semantics"]
+        unit = self.tr.t(f"unit.{q['unit']}")
+        title = self.tr.t(f"quantity.{q['quantity_kind']}") + (f" ({unit})" if unit else "")
+        y = y1 - pad
+        tl = self.wrap(title, "legend_title", x1 - x0 - 2 * pad)
+        for ln in tl:
+            y -= self.line_h("legend_title")
+            self.text(x0 + pad, y + 0.25 * self.line_h("legend_title"), ln, "legend_title", container="legend")
+        y -= 1.2
+        items = self.legend_items()
+        sw, sh, gap = self.SP["legend_swatch_w"], self.SP["legend_swatch_h"], self.SP["legend_row_gap"]
+        row = sh + gap
+        avail = y - (y0 + pad)
+        full_w = x1 - x0 - 2 * pad
+        if self.tp["choice"] is None and self.tp["block_w"] <= full_w:
+            # kuzey oku + ölçek için lejant çerçevesinin altında yer ayrılır (çerçevede veri örtmeyen yer yok)
+            avail -= self.tp["block_h"] + 2.0
+            self.tp["panel_box"] = [x0 + pad, y0 + pad, x0 + pad + self.tp["block_w"], y0 + pad + self.tp["block_h"]]
+        has_cbar = any(it["type"] == "colorbar" for it in items)
+        n_rows = sum(1 for it in items if it["type"] != "colorbar")
+        cbar_h = row * 6.5 if has_cbar else 0.0
+        needed = cbar_h + n_rows * row
+        lab_w = max((self.measure(it["label"], "legend_label")[0] for it in items if it["type"] != "colorbar"),
+                    default=0.0)
+        fit_two = (not has_cbar) and sw + self.SP["legend_label_gap"] + lab_w <= full_w / 2 - 1.0
+        cols, mode = 1, "single_column"
+        if needed > avail:
+            if fit_two and math.ceil(n_rows / 2) * row <= avail:
+                cols, mode = 2, "two_columns"
+            else:
+                # sıkıştırma: satır yüksekliği yazı yüksekliğinin altına inmez (okunurluk), sığmazsa engelleyici
+                row_min = self.F["legend_label"] / PT_PER_MM * 1.15  # %115 satır aralığı (okunurluk alt sınırı)
+                new_row = (avail - cbar_h) / max(1, n_rows)
+                if new_row >= row_min:
+                    sh = sh * new_row / row
+                    gap = new_row - sh
+                    row, mode = new_row, "compacted_rows"
+                else:
+                    self.sheet.blockers.append({"code": "legend_overflow", "element": "legend",
+                                                "needed_mm": round(needed, 1), "available_mm": round(avail, 1)})
+        col_w = full_w / cols
+        per_col = math.ceil(len(items) / cols)
+        self.sheet.record["legend"] = {"items": items, "columns": cols, "layout_mode": mode,
+                                       "row_height_mm": round(row, 3), "mapping_id": self.mapping.mapping_id()}
+        start_y = y
+        for n, it in enumerate(items):
+            c = n // per_col if cols == 2 else 0
+            if cols == 2 and n % per_col == 0:
+                y = start_y
+            xs = x0 + pad + c * col_w
+            if it["type"] == "colorbar":
+                y = self._colorbar(xs, y, sw, row * 6.5 - gap)
+                continue
+            y -= row
+            if it["type"] == "swatch":
+                rgba = np.asarray(it["rgba"]) / 255.0
+                self.page.add_patch(Rectangle((xs, y + gap / 2), sw, sh, fc=rgba, ec=self.C["secondary_ink"],
+                                              lw=lw(0.08), zorder=22))
+            else:
+                ls = self._line_style(it["role"])
+                if it["role"] in ("district", "neighborhood"):
+                    self.page.add_patch(Rectangle((xs, y + gap / 2), sw, sh, fc=self.C["legend_line_sample_background"],
+                                                  ec="none", zorder=22))
+                self.page.plot([xs + 0.6, xs + sw - 0.6], [y + gap / 2 + sh / 2] * 2, color=ls["color"], lw=ls["lw"],
+                               alpha=ls["alpha"], zorder=23, solid_capstyle="butt")
+            self.text(xs + sw + self.SP["legend_label_gap"], y + gap / 2 + sh / 2, it["label"], "legend_label",
+                      va="center_baseline", container="legend")
+            it["swatch_box_mm"] = [round(xs, 3), round(y + gap / 2, 3), round(xs + sw, 3), round(y + gap / 2 + sh, 3)]
+
+    def _colorbar(self, x: float, ytop: float, w: float, h: float) -> float:
+        m = self.mapping
+        lut = m.lut[::-1][:, None, :]  # üstte yüksek değer
+        y0 = ytop - h
+        self.page.imshow(np.repeat(lut, 2, axis=1), extent=(x, x + w, y0, ytop), interpolation="none", zorder=22,
+                         aspect="auto")
+        self.page.add_patch(Rectangle((x, y0), w, h, fill=False, ec=self.C["secondary_ink"], lw=lw(0.1), zorder=23))
+        n = m.norm
+        vmin, vmax = n["vmin"], n["vmax"]
+        ticks = self._ticks(vmin, vmax, n)
+        d = decimals_for(ticks)
+        for v in ticks:
+            if n["type"] == "log":
+                t = (math.log10(v) - math.log10(vmin)) / (math.log10(vmax) - math.log10(vmin))
+            elif n["type"] == "diverging":
+                c = n["center"]
+                t = 0.5 * (v - vmin) / (c - vmin) if v <= c else 0.5 + 0.5 * (v - c) / (vmax - c)
+            else:
+                t = (v - vmin) / (vmax - vmin)
+            yy = y0 + t * h
+            self.page.plot([x + w, x + w + 1.0], [yy, yy], color=self.C["secondary_ink"], lw=lw(0.12), zorder=23)
+            self.text(x + w + 1.8, yy, self._fmt(v, d), "legend_label", va="center_baseline", container="legend")
+        if m.under_over_policy == "extend_end_colors":
+            for top, row in ((True, m.lut[-1]), (False, m.lut[0])):
+                yy = ytop if top else y0
+                tri = [(x, yy), (x + w, yy), (x + w / 2, yy + (2.2 if top else -2.2))]
+                self.page.add_patch(MplPolygon(tri, closed=True, fc=row / 255.0, ec=self.C["secondary_ink"],
+                                               lw=lw(0.1), zorder=22))
+        self.sheet.record.setdefault("legend_colorbar", {"ticks": ticks, "box_mm": [x, y0, x + w, ytop]})
+        return y0 - (3.0 if m.under_over_policy == "extend_end_colors" else 1.0)
+
+    @staticmethod
+    def _ticks(vmin: float, vmax: float, n: dict[str, Any]) -> list[float]:
+        if n["type"] == "log":
+            lo, hi = math.ceil(math.log10(vmin) - 1e-12), math.floor(math.log10(vmax) + 1e-12)
+            return [10.0 ** e for e in range(lo, hi + 1)]
+        span = vmax - vmin
+        raw = span / 5
+        mag = 10 ** math.floor(math.log10(raw))
+        step = min((s * mag for s in (1, 2, 2.5, 5, 10)), key=lambda s: abs(span / s - 5))
+        first = math.ceil(vmin / step - 1e-9) * step
+        ticks = [round(first + i * step, 10) for i in range(int((vmax - first) / step + 1e-9) + 1)]
+        if n["type"] == "diverging" and n["center"] not in ticks:
+            ticks = sorted(ticks + [n["center"]])
+        return ticks
+
+    # --- konum haritası -------------------------------------------------------------------------------------------------
+    def _locator(self, box: list[float]) -> bool:
+        lids = self.by_role.get("locator_country", [])
+        if not lids:
+            self.sheet.blockers.append({"code": "locator_context_missing", "element": "locator",
+                                        "detail": "no authorized country geometry (locator_country) in MapSpec"})
+            return False
+        country = self._vec(lids[0])
+        cu = country.union()
+        cgeo = osr.SpatialReference(); cgeo.CopyGeogCSFrom(country.crs); cgeo.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        src = country.crs.Clone(); src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        c = cu.Centroid(); c.AssignSpatialReference(src)
+        c.TransformTo(cgeo)
+        lcrs = osr.SpatialReference(); lcrs.CopyGeogCSFrom(country.crs)
+        lcrs.SetLAEA(round(c.GetY(), 1), round(c.GetX(), 1), 0, 0)
+        lcrs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        # çalışma alanı → konum CRS: aynı datum şartı (doğrulanmamış datum dönüşümü kullanılmaz)
+        sa_geog = osr.SpatialReference(); sa_geog.CopyGeogCSFrom(self.res.display_crs)
+        cg = osr.SpatialReference(); cg.CopyGeogCSFrom(country.crs)
+        if not hcrs.equivalent(sa_geog, cg):
+            self.sheet.blockers.append({"code": "locator_datum_mismatch", "element": "locator",
+                                        "detail": "study area and country geometry use different datums"})
+            return False
+        ct = osr.CoordinateTransformation(src, lcrs)
+        g2 = cu.Clone(); g2.Transform(ct)
+        d2 = self.res.display_crs.Clone(); d2.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        ct2 = osr.CoordinateTransformation(d2, lcrs)
+        fx0, fy0, fx1, fy1 = self.frame
+        ring = ogr.Geometry(ogr.wkbLinearRing)
+        pts =[(fx0 + (fx1 - fx0) * t, fy0) for t in np.linspace(0, 1, 20)] + \
+              [(fx1, fy0 + (fy1 - fy0) * t) for t in np.linspace(0, 1, 20)] + \
+              [(fx1 - (fx1 - fx0) * t, fy1) for t in np.linspace(0, 1, 20)] + \
+              [(fx0, fy1 - (fy1 - fy0) * t) for t in np.linspace(0, 1, 21)]
+        for x, y in pts:
+            ring.AddPoint_2D(x, y)
+        fr = ogr.Geometry(ogr.wkbPolygon); fr.AddGeometry(ring); fr.Transform(ct2)
+        sa = self.study_union.Clone(); sa.Transform(ct2)
+        x0, x1, y0, y1 = g2.GetEnvelope()
+        bw, bh = box[2] - box[0], box[3] - box[1]
+        ext = geo.expand_to_aspect([x0, y0, x1, y1], bw / bh)
+        padx, pady = (ext[2] - ext[0]) * 0.06, (ext[3] - ext[1]) * 0.06
+        ext = [ext[0] - padx, ext[1] - pady, ext[2] + padx, ext[3] + pady]
+        ax = self.fig.add_axes((box[0] / self.W, box[1] / self.H, bw / self.W, bh / self.H))
+        ax.set_xlim(ext[0], ext[2]); ax.set_ylim(ext[1], ext[3]); ax.set_axis_off(); ax.set_zorder(2)
+        ax.add_patch(Rectangle((ext[0], ext[1]), ext[2] - ext[0], ext[3] - ext[1], fc=self.C["sea"] if self.by_role.get("sea") else self.C["context_outside"], ec="none"))
+        ax.add_patch(PathPatch(geom_path(g2), fc=self.C["locator_land"], ec=self.C["locator_line"],
+                               lw=lw(self.L["locator_country"]), zorder=2))
+        ax.add_patch(PathPatch(geom_path(sa), fc=self.C["locator_highlight"], ec="none", zorder=3, alpha=0.85))
+        ax.add_patch(PathPatch(geom_path(fr), fc="none", ec=self.C["locator_highlight"],
+                               lw=lw(self.L["locator_highlight"]), zorder=4))
+        self.page.add_patch(Rectangle((box[0], box[1]), bw, bh, fill=False, ec=self.C["frame"],
+                                      lw=lw(self.L["panel_frame"]), zorder=20))
+        key = "name_tr" if self.locale.startswith("tr") else "name_en"
+        name = country.features[0][1].get(key)
+        if name:
+            pc = g2.PointOnSurface()
+            mx = box[0] + (pc.GetX() - ext[0]) / (ext[2] - ext[0]) * bw
+            my = box[1] + (pc.GetY() - ext[1]) / (ext[3] - ext[1]) * bh
+            self.text(mx, my, upper(name, self.locale), "locator_label", ha="center", va="center", container="locator",
+                      color=self.C["primary_ink"])
+        frame_area = fr.GetArea()
+        self.sheet.record["locator"] = {
+            "country_layer": lids[0], "country_sha256": country.prov.content_sha256,
+            "projection": {"method": "Lambert Azimuthal Equal Area", "lat0": round(c.GetY(), 1), "lon0": round(c.GetX(), 1),
+                           "datum": "same as country layer (conversion only)"},
+            "study_area_inside_country": bool(g2.Buffer(1.0).Contains(sa)),
+            "frame_highlight_area_locator_units2": frame_area,
+            "highlight": "study area polygon + main map frame outline (both transformed from display CRS)"}
+        return True
+
+    # --- başlık, kuzey oku, ölçek: çakışma farkında yerleşim -------------------------------------------------------------
+    def _rect_display(self, b: Sequence[float]) -> ogr.Geometry:
+        mb = self.map_box
+        k = 1 / self.mm_per_unit
+        x0 = self.frame[0] + (b[0] - mb[0]) * k; x1 = self.frame[0] + (b[2] - mb[0]) * k
+        y0 = self.frame[1] + (b[1] - mb[1]) * k; y1 = self.frame[1] + (b[3] - mb[1]) * k
+        r = ogr.Geometry(ogr.wkbLinearRing)
+        for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)):
+            r.AddPoint_2D(x, y)
+        p = ogr.Geometry(ogr.wkbPolygon); p.AddGeometry(r)
+        return p
+
+    def _overlap_area(self, b: Sequence[float]) -> float:
+        inter = self._rect_display(b).Intersection(self.study_union)
+        return 0.0 if inter is None or inter.IsEmpty() else inter.GetArea() * self.mm_per_unit ** 2
+
+    def _title_block(self) -> tuple[list[tuple[str, str]], float, float]:
+        pr = self.spec["presentation"]
+        key = "tr" if self.locale.startswith("tr") else "en"
+        rows: list[tuple[str, str]] = [(pr[f"title_{key}"], "title")]
+        sub = pr.get(f"subtitle_{key}")
+        if sub:
+            rows.append((sub, "subtitle"))
+        oc = self.spec["governance"]["output_class"]
+        if oc == "synthetic_fixture":
+            rows.append((self.tr.t("marker.synthetic"), "marker"))
+        elif oc == "local_preview":
+            key = "marker.local_preview" if self.res.provisional_overlay else "marker.local_preview_verified"
+            rows.append((self.tr.t(key), "marker"))
+        w = max(self.measure(s, el)[0] for s, el in rows)
+        h = sum(self.line_h(el) for _, el in rows) + 2.5
+        return rows, w, h
+
+    def _place_title(self) -> None:
+        rows, tw, th = self._title_block()
+        mb = self.map_box
+        inset = self.SP["title_inset"]
+        maxw = (mb[2] - mb[0]) - 2 * inset
+        if tw > maxw:
+            self.sheet.blockers.append({"code": "title_too_long", "element": "title", "width_mm": round(tw, 1),
+                                        "available_mm": round(maxw, 1)})
+        cands = {
+            "in_frame_top_center": [(mb[0] + mb[2]) / 2 - tw / 2 - 2, mb[3] - inset - th, (mb[0] + mb[2]) / 2 + tw / 2 + 2, mb[3] - inset],
+            "in_frame_top_left": [mb[0] + inset, mb[3] - inset - th, mb[0] + inset + tw + 4, mb[3] - inset],
+            "in_frame_top_right": [mb[2] - inset - tw - 4, mb[3] - inset - th, mb[2] - inset, mb[3] - inset],
+            "in_frame_bottom_center": [(mb[0] + mb[2]) / 2 - tw / 2 - 2, mb[1] + inset, (mb[0] + mb[2]) / 2 + tw / 2 + 2, mb[1] + inset + th],
+        }
+        choice, scores = None, {}
+        if self.title_band_mm == 0:
+            for name, b in cands.items():
+                if b[0] < mb[0] or b[2] > mb[2]:
+                    scores[name] = None; continue
+                a = self._overlap_area(b)
+                scores[name] = round(a, 3)
+                if a == 0.0 and choice is None:
+                    choice = name
+            if choice is None:  # verinin üstünü kapatmayan iç konum yok → başlık bandıyla yeniden kur
+                raise RelayoutForTitle(th + 3.0)
+            b = cands[choice]
+        else:
+            choice = "outside_top_band"
+            b = [(mb[0] + mb[2]) / 2 - tw / 2 - 2, mb[3] + 1.5, (mb[0] + mb[2]) / 2 + tw / 2 + 2, mb[3] + 1.5 + th]
+        self.sheet.boxes["title"] = b
+        cx = (b[0] + b[2]) / 2 if "center" in choice or choice == "outside_top_band" else (b[0] + 2 if "left" in choice else b[2] - 2)
+        ha = "center" if ("center" in choice or choice == "outside_top_band") else ("left" if "left" in choice else "right")
+        y = b[3] - 0.5
+        for i, (s, el) in enumerate(rows):
+            y -= self.line_h(el)
+            col = self.C["secondary_ink"] if el in ("subtitle", "marker") else self.C["primary_ink"]
+            self.text(cx, y + 0.28 * self.line_h(el), s, el, ha=ha, color=col, container="title")
+            if i == 0:
+                y -= 1.6
+                rule_w = min(tw, (b[2] - b[0]) - 4)
+                rx = cx - rule_w / 2 if ha == "center" else (cx if ha == "left" else cx - rule_w)
+                self.page.plot([rx, rx + rule_w], [y + 0.9, y + 0.9], color=self.C["primary_ink"],
+                               lw=lw(self.L["title_rule"]), zorder=23)
+        self.sheet.record["title_placement"] = {"choice": choice, "candidate_overlap_mm2": scores,
+                                                "data_overlap_mm2": 0.0 if choice != "outside_top_band" else None}
+
+    def _plan_tools(self) -> None:
+        mb = self.map_box
+        inset = self.SP["element_inset"]
+        NA = self.style["north_arrow"]
+        k_na = float(self.lay.get("north_arrow_scale", 1.0))
+        nw, nh = NA["width_mm"] * k_na, NA["height_mm"] * k_na
+        # ölçek çubuğu boyutu (yaklaşık: çerçeve merkezinde) → yerleşim kutusu
+        S = self.style["scale_bar"]
+        ref_c = ((self.frame[0] + self.frame[2]) / 2, (self.frame[1] + self.frame[3]) / 2)
+        try:
+            sb0 = geo.scale_bar(self.gf, self.frame, mb[2] - mb[0], ref_c, nice_lengths=S["nice_lengths_m"],
+                                target_fraction=S["target_fraction_of_frame"], segments=S["segments"])
+        except CartographyError as exc:
+            sb0 = None
+            self.sheet.blockers.append({"code": exc.code, "element": "scale_bar"})
+        bar_mm = sb0["display_length_mm"] if sb0 else 0.0
+        lab_h = self.line_h("scale_label")
+        tail = 0.0
+        if sb0:
+            labels, unit, _d = self._scale_texts(sb0)
+            tail = self.measure(labels[-1], "scale_label")[0] / 2 + 1.2 + self.measure(unit, "scale_label")[0] + 0.5
+            tail = max(tail, self.measure(labels[0], "scale_label")[0] / 2)
+        block_w = nw + 3.0 + bar_mm + tail
+        block_h = max(nh + self.line_h("north_label"), 3.2 + 2 * lab_h + 1)
+        # aday sırası: köşeler, sonra alt/üst kenar boyunca kaydırma (deterministik); veri ile örtüşme 0 olmalı
+        cands: dict[str, list[float]] = {
+            "in_frame_bottom_left": [mb[0] + inset, mb[1] + inset, mb[0] + inset + block_w, mb[1] + inset + block_h],
+            "in_frame_bottom_right": [mb[2] - inset - block_w, mb[1] + inset, mb[2] - inset, mb[1] + inset + block_h],
+            "in_frame_top_left": [mb[0] + inset, mb[3] - inset - block_h, mb[0] + inset + block_w, mb[3] - inset],
+            "in_frame_top_right": [mb[2] - inset - block_w, mb[3] - inset - block_h, mb[2] - inset, mb[3] - inset],
+        }
+        span = (mb[2] - mb[0]) - 2 * inset - block_w
+        for edge, yb in (("bottom", mb[1] + inset), ("top", mb[3] - inset - block_h)):
+            for i in range(1, 12):
+                x = mb[0] + inset + span * i / 12
+                cands[f"in_frame_{edge}_slide_{i:02d}"] = [x, yb, x + block_w, yb + block_h]
+        choice, scores = None, {}
+        for name, b in cands.items():
+            if _box_overlap(b, self.sheet.boxes["title"], 1.0):
+                scores[name] = "title_collision"; continue
+            a = self._overlap_area(b)
+            scores[name] = round(a, 3)
+            if a == 0.0:
+                choice = name
+                break
+        self.tp = {"choice": choice, "box": cands[choice] if choice else None, "scores": scores,
+                   "block_w": block_w, "block_h": block_h, "sb0": sb0, "bar_mm": bar_mm, "lab_h": lab_h,
+                   "ref_c": ref_c, "panel_box": None, "nw": nw, "nh": nh}
+
+    def _draw_tools(self) -> None:
+        mb = self.map_box
+        tp = self.tp
+        nw, nh = tp["nw"], tp["nh"]
+        S = self.style["scale_bar"]
+        sb0, bar_mm, lab_h, ref_c, scores = tp["sb0"], tp["bar_mm"], tp["lab_h"], tp["ref_c"], tp["scores"]
+        choice = tp["choice"]
+        if choice is None:
+            if tp["panel_box"] is not None:
+                # çerçevede veri örtmeyen yer yok: lejant çerçevesinde AYRILMIŞ alan; referans konum = çerçeve merkezi
+                choice, b = "panel", tp["panel_box"]
+                self.sheet.findings.append({"code": "tools_placed_in_reserved_legend_space", "blocking": False})
+            else:
+                choice = "blocked"
+                b = [mb[0] + self.SP["element_inset"], mb[1] + self.SP["element_inset"],
+                     mb[0] + self.SP["element_inset"] + tp["block_w"], mb[1] + self.SP["element_inset"] + tp["block_h"]]
+                self.sheet.blockers.append({"code": "no_space_for_north_arrow_and_scale_bar", "element": "north_scale",
+                                            "detail": "every in-frame candidate overlaps data and the panel cannot reserve space"})
+        else:
+            b = tp["box"]
+        self.sheet.boxes["north_scale"] = b
+        # kuzey oku: gerçek kuzey; referans konumu = okun harita üzerindeki yeri (panelde ise çerçeve merkezi)
+        ncx, ncy = b[0] + nw / 2, b[1] + nh / 2
+        if choice == "panel":
+            ref_n = ref_c
+        else:
+            ref_n = (self.frame[0] + (ncx - mb[0]) / self.mm_per_unit, self.frame[1] + (ncy - mb[1]) / self.mm_per_unit)
+        ang = geo.north_angle_deg(self.gf, ref_n)
+        self._north_arrow(ncx, ncy, nw, nh, ang)
+        chk = geo.north_angle_verification_deg(self.gf, ref_n)
+        self.sheet.record["north_arrow"] = {"north_type": "true_north", "reference_location_display": list(ref_n),
+                                            "verification_angle_deg": chk,
+                                            "angle_error_deg": abs((ang - chk + 180.0) % 360.0 - 180.0),
+                                            "verification_method": "ellipsoidal azimuth of a grid-north offset (inverse projection)",
+                                            "reference_location_geographic": list(self.gf.to_geo([ref_n])[0]),
+                                            "angle_deg_clockwise_from_grid_north": ang, "map_rotation_deg": 0.0,
+                                            "placement": choice, "box_mm": [ncx - nw / 2, ncy - nh / 2, ncx + nw / 2, ncy + nh / 2 + self.line_h("north_label")]}
+        if sb0:
+            sx = b[0] + nw + 3.0
+            sy = b[1] + lab_h + 0.8
+            if choice != "panel":
+                ref_s = (self.frame[0] + (sx + bar_mm / 2 - mb[0]) / self.mm_per_unit,
+                         self.frame[1] + (sy - mb[1]) / self.mm_per_unit)
+            else:
+                ref_s = ref_c
+            sb = geo.scale_bar(self.gf, self.frame, mb[2] - mb[0], ref_s, nice_lengths=S["nice_lengths_m"],
+                               target_fraction=S["target_fraction_of_frame"], segments=S["segments"])
+            self._scale_bar(sx, sy, sb)
+            sb["placement"] = choice
+            self.sheet.record["scale_bar"] = sb
+        self.sheet.record["tools_placement"] = {"choice": choice, "candidate_overlap_mm2": scores}
+
+    def _to_mm(self, x: float, y: float) -> tuple[float, float]:
+        mb = self.map_box
+        return mb[0] + (x - self.frame[0]) * self.mm_per_unit, mb[1] + (y - self.frame[1]) * self.mm_per_unit
+
+    def _labels(self) -> None:
+        """Deterministik, çakışma farkında etiketleme: öncelik (alan, ad), sabit aday sırası, hale; yerleşmeyen
+        etiketler QA kanıtına yazılır (coğrafi kapsam kaybı olmaz, yalnız etiket atlanır)."""
+        pr = self.spec["presentation"]
+        mb = self.map_box
+        obstacles = [self.sheet.boxes["title"]]
+        if self.sheet.record.get("tools_placement", {}).get("choice") != "panel":
+            obstacles.append(self.sheet.boxes["north_scale"])
+        placed: list[list[float]] = []
+        rec: dict[str, Any] = {"placed": [], "unplaced": []}
+        offsets = [(0.0, 0.0), (0.0, 3.0), (0.0, -3.0), (4.0, 0.0), (-4.0, 0.0)]
+
+        def try_place(name: str, x: float, y: float, element: str, color: str, min_area_mm2: float | None,
+                      area_mm2: float | None, fid: str) -> None:
+            w, h, _ = self.measure(name, element)
+            if min_area_mm2 is not None and area_mm2 is not None and area_mm2 < w * h * 1.5:
+                rec["unplaced"].append({"feature": fid, "reason": "feature_too_small_at_scale"}); return
+            mx, my = self._to_mm(x, y)
+            for dx, dy in offsets:
+                box = [mx + dx - w / 2, my + dy - h / 2, mx + dx + w / 2, my + dy + h / 2]
+                if box[0] < mb[0] + 1 or box[2] > mb[2] - 1 or box[1] < mb[1] + 1 or box[3] > mb[3] - 1:
+                    continue
+                if any(_box_overlap(box, o, 0.6) for o in obstacles + placed):
+                    continue
+                self.text(mx + dx, my + dy, name, element, ha="center", va="center", color=color,
+                          container="map_frame", halo=True)
+                placed.append(box)
+                rec["placed"].append({"feature": fid, "offset_mm": [dx, dy]})
+                return
+            rec["unplaced"].append({"feature": fid, "reason": "collision_or_frame"})
+
+        if pr.get("district_labels"):
+            for lid in self.by_role.get("admin_district", []):
+                feats = []
+                for g, a in self._vec(lid).features:
+                    if g is None or g.IsEmpty():
+                        continue
+                    feats.append((-g.GetArea(), str(a.get("name") or ""), g))
+                for neg_area, name, g in sorted(feats, key=lambda t: (t[0], t[1])):
+                    if not name:
+                        continue
+                    p = g.PointOnSurface()
+                    try_place(name, p.GetX(), p.GetY(), "place_label", self.C["primary_ink"], 0.0,
+                              -neg_area * self.mm_per_unit ** 2, f"{lid}:{name}")
+        if pr.get("annotation_policy") == "names_from_context":
+            key = "name_tr" if self.locale.startswith("tr") else "name_en"
+            for lid in self.by_role.get("place_names", []):
+                for g, a in self._vec(lid).features:
+                    name = a.get(key)
+                    if g is None or not name:
+                        continue
+                    p = g if ogr.GT_Flatten(g.GetGeometryType()) == ogr.wkbPoint else g.PointOnSurface()
+                    try_place(name, p.GetX(), p.GetY(), "place_label", self.C["secondary_ink"], None, None,
+                              f"{lid}:{name}")
+        self.sheet.record["labels"] = rec
+
+    def _north_arrow(self, cx: float, cy: float, w: float, h: float, ang: float) -> None:
+        a = math.radians(-ang)
+        def rot(x: float, y: float) -> tuple[float, float]:
+            return (cx + x * math.cos(a) - y * math.sin(a), cy + x * math.sin(a) + y * math.cos(a))
+        tip, base_l, base_r, notch = rot(0, h / 2), rot(-w / 2, -h / 2), rot(w / 2, -h / 2), rot(0, -h / 4)
+        self.page.add_patch(MplPolygon([tip, base_l, notch], closed=True, fc=self.C["primary_ink"],
+                                       ec=self.C["primary_ink"], lw=lw(0.12), zorder=24))
+        self.page.add_patch(MplPolygon([tip, notch, base_r], closed=True, fc=self.C["page_background"],
+                                       ec=self.C["primary_ink"], lw=lw(0.12), zorder=24))
+        lx, ly = rot(0, h / 2 + 1.0)
+        self.text(lx, ly, self.tr.t("north.label"), "north_label", ha="center", va="bottom", container="map_frame",
+                  rotation=-ang)
+
+    def _scale_bar(self, x: float, y: float, sb: dict[str, Any]) -> None:
+        L = sb["display_length_mm"]
+        n = sb["segments"]
+        h = 1.6
+        for i in range(n):
+            fc = self.C["scale_fill_dark"] if i % 2 == 0 else self.C["scale_fill_light"]
+            self.page.add_patch(Rectangle((x + L * i / n, y), L / n, h, fc=fc, ec=self.C["primary_ink"],
+                                          lw=lw(self.L["scale_bar_outline"]), zorder=24))
+        labels, unit, _ = self._scale_texts(sb)
+        for i, s in enumerate(labels):
+            self.text(x + L * i / n, y + h + 0.9, s, "scale_label", ha="center", va="bottom", container="map_frame")
+        last_w = self.measure(labels[-1], "scale_label")[0]
+        self.text(x + L + last_w / 2 + 1.2, y + h + 0.9, unit, "scale_label", va="bottom", container="map_frame")
+        sb["bar_box_mm"] = [x, y, x + L, y + h]
+        sb["labels"] = labels
+
+    def _scale_texts(self, sb: dict[str, Any]) -> tuple[list[str], str, list[float]]:
+        """Ölçek etiketleri: her değer kendi gereken ondalığıyla (0, 2,5, 5, 7,5, 10); birim ayrı."""
+        n = sb["segments"]
+        unit_km = sb["label_unit"] == "km"
+        vals = [sb["length_m"] * i / n / (1000 if unit_km else 1) for i in range(n + 1)]
+        labels = [self.tr.number(v, decimals_for([v])) for v in vals]
+        return labels, self.tr.t("unit.km" if unit_km else "unit.m"), vals
+
+    # --- graticule etiketleri ------------------------------------------------------------------------------------------
+    def _graticule_labels(self) -> None:
+        if not self.grat:
+            return
+        mb = self.map_box
+        step = self.grat["step_deg"]
+        d = decimals_for([step, step * 2, step * 3])
+        gap = self.SP["graticule_label_gap"]
+        placed: list[list[float]] = [self.sheet.boxes["title"]]
+        out = []
+        for lab in self.grat["labels"]:
+            xm = mb[0] + (lab["x"] - self.frame[0]) * self.mm_per_unit
+            ym = mb[1] + (lab["y"] - self.frame[1]) * self.mm_per_unit
+            s = self.tr.degree(lab["value"], lab["axis"], d)
+            e = lab["edge"]
+            if e == "right":  # sağ kenarda panel var: etiket harita kenarından kopuk kalırdı → yazılmaz
+                out.append({**lab, "text": s, "placed": False, "reason": "right_edge_occupied_by_panel"})
+                continue
+            if e == "bottom":
+                args = (xm, mb[1] - gap, s, "graticule_label"); kw = dict(ha="center", va="top")
+            elif e == "top":
+                args = (xm, mb[3] + gap, s, "graticule_label"); kw = dict(ha="center", va="bottom")
+            elif e == "left":
+                args = (mb[0] - gap, ym, s, "graticule_label"); kw = dict(ha="center", va="bottom", rotation=90)
+            else:
+                args = (self.panel_box[2] + gap, ym, s, "graticule_label"); kw = dict(ha="center", va="top", rotation=90)
+            w, hh, _ = self.measure(s, "graticule_label")
+            if e in ("bottom", "top"):
+                box = [xm - w / 2, args[1] - (hh if e == "bottom" else 0), xm + w / 2, args[1] + (hh if e == "top" else 0)]
+            else:
+                bx = args[0]
+                box = [bx - hh, ym - w / 2, bx + hh, ym + w / 2]
+            if any(_box_overlap(box, p, 1.0) for p in placed) or box[0] < self.outer[0] or box[2] > self.outer[2] \
+                    or box[1] < self.outer[1] or box[3] > self.outer[3]:
+                out.append({**lab, "text": s, "placed": False, "reason": "collision_or_outside"})
+                continue
+            if e == "right" and not (self.panel_box[1] <= ym <= self.panel_box[3]):
+                out.append({**lab, "text": s, "placed": False, "reason": "outside_panel_span"}); continue
+            item = self.text(*args, container="gutter", color=self.C["secondary_ink"], **kw)
+            placed.append(box)
+            out.append({**lab, "text": s, "placed": True, "x_mm": xm, "y_mm": ym, "text_box_mm": item.box_mm})
+            # kenar çentiği
+            if e in ("bottom", "top"):
+                yy = mb[1] if e == "bottom" else mb[3]
+                self.page.plot([xm, xm], [yy, yy + (-1.0 if e == "bottom" else 1.0)], color=self.C["frame"],
+                               lw=lw(self.L["graticule_tick"]), zorder=22)
+            elif e == "left":
+                self.page.plot([mb[0], mb[0] - 1.0], [ym, ym], color=self.C["frame"], lw=lw(self.L["graticule_tick"]), zorder=22)
+        self.sheet.record["graticule"] = {"step_deg": step, "geographic_bounds": self.grat["geographic_bounds"],
+                                          "meridians": [m["value"] for m in self.grat["meridians"]],
+                                          "parallels": [p["value"] for p in self.grat["parallels"]],
+                                          "labels": out}

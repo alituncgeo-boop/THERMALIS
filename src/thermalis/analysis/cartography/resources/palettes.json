@@ -1,0 +1,116 @@
+{
+  "schema": "thermalis.cartography.palette-registry/1",
+  "registry_id": "palettes",
+  "version": "0.1.0",
+  "status": "candidate",
+  "notes": "Tables are not copied: each entry is resolved from its pinned package and verified against table_sha256 (6-decimal canonical JSON of the RGB table, after optional reversal). Special colours (NoData, masks, water, out-of-range) come from the style profile, never from the palette. All entries are candidates until owner visual acceptance.",
+  "palettes": {
+    "batlow": {
+      "version": "scm8.0+cmcrameri1.10", "status": "candidate",
+      "semantic_type": "sequential", "direction": "low_to_high", "intended_quantities": ["land_surface_temperature", "surface_elevation_dsm", "generic_sequential"],
+      "source": {"provider": "cmcrameri", "name": "batlow", "package": "cmcrameri", "package_version": "1.10"},
+      "license": "MIT", "citation": "Crameri, F. (2018). Scientific colour maps. Zenodo. doi:10.5281/zenodo.1243862",
+      "color_space": "designed perceptually uniform in CAM02-UCS (Crameri 2018); validated here in CIELAB/CIEDE2000",
+      "table_sha256": "dd9c27dbb9c218ad9583d5fa4480d4fd6c49d43da48a0811fead9442ae7a9acd"
+    },
+    "lajolla_r": {
+      "version": "scm8.0+cmcrameri1.10", "status": "candidate", "reverse": true,
+      "semantic_type": "sequential", "direction": "low_to_high", "intended_quantities": ["land_surface_temperature", "generic_sequential"],
+      "source": {"provider": "cmcrameri", "name": "lajolla", "package": "cmcrameri", "package_version": "1.10"},
+      "license": "MIT", "citation": "Crameri, F. (2018). Scientific colour maps. Zenodo. doi:10.5281/zenodo.1243862",
+      "color_space": "CAM02-UCS (designed); reversed so that light = low, dark = high",
+      "table_sha256": "7adc903099853fd502d81c8664545f5a6578b40a866f9ff965344cf8d9f39f89"
+    },
+    "bilbao_r": {
+      "version": "scm8.0+cmcrameri1.10", "status": "candidate", "reverse": true,
+      "semantic_type": "sequential", "direction": "low_to_high", "intended_quantities": ["land_surface_temperature", "generic_sequential"],
+      "source": {"provider": "cmcrameri", "name": "bilbao", "package": "cmcrameri", "package_version": "1.10"},
+      "license": "MIT", "citation": "Crameri, F. (2018). Scientific colour maps. Zenodo. doi:10.5281/zenodo.1243862",
+      "color_space": "CAM02-UCS (designed); reversed so that light = low, dark = high",
+      "table_sha256": "30a866dcd593bcc63b4a746f59a5623a3feb45c654c5ea248b3673cf897c8934"
+    },
+    "inferno": {
+      "version": "matplotlib3.11", "status": "candidate",
+      "semantic_type": "sequential", "direction": "low_to_high", "intended_quantities": ["land_surface_temperature", "generic_sequential"],
+      "source": {"provider": "matplotlib", "name": "inferno", "package": "matplotlib-base", "package_version": "3.11"},
+      "license": "CC0-1.0", "citation": "van der Walt, S. & Smith, N. (2015). matplotlib colormaps (viridis family).",
+      "color_space": "designed in CAM02-UCS; validated here in CIELAB/CIEDE2000",
+      "table_sha256": "ff9305fd6f5d01debe399a748f3e5accf0ab776fec00d6dc8fac0606f6f3fad8"
+    },
+    "vik": {
+      "version": "scm8.0+cmcrameri1.10", "status": "rejected_by_thermalis_qa",
+      "qa_note": "fails THERMALIS V1 diverging checks (lightness symmetry / midpoint); kept registered so the rejection is reproducible; roma_r is the diverging candidate",
+      "semantic_type": "diverging", "direction": "negative_to_positive", "intended_quantities": ["anomaly", "difference"],
+      "source": {"provider": "cmcrameri", "name": "vik", "package": "cmcrameri", "package_version": "1.10"},
+      "license": "MIT", "citation": "Crameri, F. (2018). Scientific colour maps. Zenodo. doi:10.5281/zenodo.1243862",
+      "color_space": "CAM02-UCS (designed)",
+      "table_sha256": "e8abc73d7caa5d9f5e6982a8ce5672885f4854784da68181b8923913b9640d08"
+    },
+    "roma_r": {
+      "version": "scm8.0+cmcrameri1.10", "status": "candidate", "reverse": true,
+      "semantic_type": "diverging", "direction": "negative_to_positive", "intended_quantities": ["anomaly", "difference"],
+      "source": {"provider": "cmcrameri", "name": "roma", "package": "cmcrameri", "package_version": "1.10"},
+      "license": "MIT", "citation": "Crameri, F. (2018). Scientific colour maps. Zenodo. doi:10.5281/zenodo.1243862",
+      "color_space": "CAM02-UCS (designed); reversed so that blue = negative, red = positive",
+      "table_sha256": "82846309d8691665b49737bd50fa5ed753070649c6e563ae0808ae58fd7c884e"
+    },
+    "romaO": {
+      "version": "scm8.0+cmcrameri1.10", "status": "candidate",
+      "semantic_type": "cyclic", "direction": "cyclic", "intended_quantities": ["direction", "phase", "day_of_year"],
+      "source": {"provider": "cmcrameri", "name": "romaO", "package": "cmcrameri", "package_version": "1.10"},
+      "license": "MIT", "citation": "Crameri, F. (2018). Scientific colour maps. Zenodo. doi:10.5281/zenodo.1243862",
+      "color_space": "CAM02-UCS (designed)",
+      "table_sha256": "b0f616519c42c45aa8d9d940b4d9af7f658f288b96853bc8720223bb74594429"
+    },
+    "grayC_r": {
+      "version": "scm8.0+cmcrameri1.10", "status": "candidate", "reverse": true,
+      "semantic_type": "uncertainty", "direction": "low_to_high", "intended_quantities": ["uncertainty", "standard_error"],
+      "source": {"provider": "cmcrameri", "name": "grayC", "package": "cmcrameri", "package_version": "1.10"},
+      "license": "MIT", "citation": "Crameri, F. (2018). Scientific colour maps. Zenodo. doi:10.5281/zenodo.1243862",
+      "color_space": "achromatic; reversed so that light = low uncertainty, dark = high uncertainty",
+      "table_sha256": "8dae8fd6f5fd35de4ca019eacc9ad71f984963fc9e7abc3e8c4188b27a684786"
+    },
+    "devon_r": {
+      "version": "scm8.0+cmcrameri1.10", "status": "candidate", "reverse": true,
+      "semantic_type": "ordinal", "direction": "low_to_high", "intended_quantities": ["ordinal_rank"],
+      "source": {"provider": "cmcrameri", "name": "devon", "package": "cmcrameri", "package_version": "1.10"},
+      "license": "MIT", "citation": "Crameri, F. (2018). Scientific colour maps. Zenodo. doi:10.5281/zenodo.1243862",
+      "color_space": "CAM02-UCS (designed); sampled at class centres for ordered classes",
+      "table_sha256": "c34c81671de25fda0d4301cafaafbc2fb39c0bd9ab722d98422b5711f46528f5"
+    },
+    "set2": {
+      "version": "colorbrewer2+matplotlib3.11", "status": "candidate",
+      "semantic_type": "categorical", "direction": "none", "intended_quantities": ["nominal_class"], "max_classes": 8,
+      "source": {"provider": "matplotlib", "name": "Set2", "package": "matplotlib-base", "package_version": "3.11"},
+      "license": "Apache-2.0", "citation": "Brewer, C. A. ColorBrewer 2.0 (colorbrewer2.org); Harrower & Brewer (2003).",
+      "color_space": "sRGB qualitative scheme",
+      "table_sha256": "463675e068fa1d3c8833091df9c8bc68d1a55c6ae12b7dea9d9c7c24de9273da"
+    },
+    "dark2": {
+      "version": "colorbrewer2+matplotlib3.11", "status": "candidate",
+      "semantic_type": "categorical", "direction": "none", "intended_quantities": ["nominal_class"], "max_classes": 8,
+      "source": {"provider": "matplotlib", "name": "Dark2", "package": "matplotlib-base", "package_version": "3.11"},
+      "license": "Apache-2.0", "citation": "Brewer, C. A. ColorBrewer 2.0 (colorbrewer2.org); Harrower & Brewer (2003).",
+      "color_space": "sRGB qualitative scheme",
+      "table_sha256": "d79c9e90bf0dbaccbe52b411723c4c85280519982e667e7c2b869d9cc93f25d7"
+    },
+    "binary_presence": {
+      "version": "0.1.0", "status": "candidate",
+      "semantic_type": "binary", "direction": "none", "intended_quantities": ["binary_flag"],
+      "source": {"provider": "thermalis", "colors": ["#DFC27D", "#1F4E79"]},
+      "license": "THERMALIS project (design token); absent colour #DFC27D is the ColorBrewer BrBG light tan (Apache-2.0)", "citation": "THERMALIS design choice: light tan = absent, dark blue = present (lightness contrast survives grayscale and CVD). The earlier neutral #E7E2D3 was rejected by special-colour QA (CIEDE2000 4.5 to the outside-domain colour).",
+      "color_space": "sRGB",
+      "table_sha256": "6b633a76a411fabf7d66e53b1a7d9cbff867cba7ab7acb13d20852ae132eabd5"
+    },
+    "domain_surface": {
+      "version": "0.1.0", "status": "candidate",
+      "semantic_type": "categorical", "direction": "none", "max_classes": 4,
+      "intended_quantities": ["domain_surface_class"],
+      "source": {"provider": "thermalis", "colors": ["#C9C79F", "#9DB8CC", "#5E8FB5", "#B04A3F"]},
+      "license": "THERMALIS project (design token)",
+      "citation": "THERMALIS design choice for the HEAT CP00 analysis-domain partition: land (provisional) = muted olive neutral (>= 8 dE2000 from every special/context colour; the earlier #D8D2BF failed at 7.99 vs context_outside), sea = mid blue, inland water = deeper blue, unresolved = alert red. Order matches DOMAIN_CODES 1..4.",
+      "color_space": "sRGB",
+      "table_sha256": "d6d6969ee2b0edd40d629faf766a7943d1ab2048bc4d0e75195a8660a44f552d"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "thermalis.cartography.font-registry/1",
+  "registry_id": "fonts",
+  "version": "0.1.0",
+  "status": "candidate",
+  "notes": "Fonts are resolved ONLY from the pinned matplotlib-base package data directory and verified by SHA-256. System fonts and silent fallback are never used. Source Serif 4, Source Sans 3, STIX Two Text and static Noto Serif were evaluated but are not available as pinned conda-forge packages (font-ttf-noto ships variable fonts only); acquiring them requires owner approval (see ADR-CE-002).",
+  "fonts": {
+    "stix_general": {
+      "family": "STIXGeneral",
+      "license": "SIL Open Font License 1.1 (LICENSE_STIX in matplotlib mpl-data/fonts/ttf)",
+      "source": {"package": "matplotlib-base", "package_version": "3.11", "path_in_package": "mpl-data/fonts/ttf"},
+      "faces": {
+        "regular": {"file": "STIXGeneral.ttf", "sha256": "167378031e2dddc6216d67819c9260e9a06ffc4c478e4e23cb98a6fd44b183c2"},
+        "bold": {"file": "STIXGeneralBol.ttf", "sha256": "e8533dc7083fa346bda1933d60ea4a83b67d0945bceaf1b3541f82b4a0e2c6a0"},
+        "italic": {"file": "STIXGeneralItalic.ttf", "sha256": "6cfcb333d22b7c3c623bdfd40174f14c85c3d6731ca6166c1edc80140eae8527"},
+        "bold_italic": {"file": "STIXGeneralBolIta.ttf", "sha256": "98788fd4ba48dfbb2bd026c0e20a247a8b06c7372879628b7a6bb0d5bb09736c"}
+      }
+    },
+    "dejavu_serif": {
+      "family": "DejaVu Serif",
+      "license": "Bitstream Vera / DejaVu public licence (LICENSE_DEJAVU in matplotlib mpl-data/fonts/ttf)",
+      "source": {"package": "matplotlib-base", "package_version": "3.11", "path_in_package": "mpl-data/fonts/ttf"},
+      "faces": {
+        "regular": {"file": "DejaVuSerif.ttf", "sha256": "107244956e9962b9e96faccdc551825e0ae0898ae13737133e1b921a2fd35ffa"},
+        "bold": {"file": "DejaVuSerif-Bold.ttf", "sha256": "c3753f2ed6bc673f15846dc45addbeb3b9c872f32fb18fd53a21f1bef1ed7676"},
+        "italic": {"file": "DejaVuSerif-Italic.ttf", "sha256": "3e7994fbc54fa10ce3352a42d548fadd7d9cadb69cb1109bc9d960f6dac57f04"}
+      }
+    },
+    "dejavu_sans": {
+      "family": "DejaVu Sans",
+      "license": "Bitstream Vera / DejaVu public licence (LICENSE_DEJAVU in matplotlib mpl-data/fonts/ttf)",
+      "source": {"package": "matplotlib-base", "package_version": "3.11", "path_in_package": "mpl-data/fonts/ttf"},
+      "faces": {
+        "regular": {"file": "DejaVuSans.ttf", "sha256": "3fdf69cabf06049ea70a00b5919340e2ce1e6d02b0cc3c4b44fb6801bd1e0d22"},
+        "bold": {"file": "DejaVuSans-Bold.ttf", "sha256": "b184b89e3c1075f22f6b71575b6fc20d4972b3cfd3b23322ca6fd596dcaef167"}
+      }
+    }
+  }
+}

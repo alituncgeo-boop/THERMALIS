@@ -1,0 +1,7 @@
+{
+  "schema": "thermalis.cartography.style-index/1",
+  "version": "0.1.0",
+  "styles": {
+    "SCIENTIFIC_ATLAS_V1": "styles/scientific_atlas_v1.json"
+  }
+}

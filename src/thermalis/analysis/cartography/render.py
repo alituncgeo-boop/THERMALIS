@@ -25,7 +25,8 @@ from . import geo, registry
 from . import symbology as sym
 from .errors import CartographyError
 from .i18n import Translator, decimals_for, upper
-from .layers import DisplayRaster, RasterLayer, VectorLayer, _mem_layer, display_raster, warp_to_frame
+from .layers import (DisplayRaster, RasterLayer, VectorLayer, _mem_layer, classify_to_codes, display_raster,
+                     warp_codes_to_frame, warp_mask_to_grid, warp_to_frame)
 
 MM = 1 / 25.4
 PT_PER_MM = 72 / 25.4
@@ -423,7 +424,8 @@ class Composer:
         if not isinstance(dem, RasterLayer):
             raise CartographyError("hillshade_requires_raster", lid)
         R = self.style["relief"]
-        tmp = warp_to_frame(dem, self.res.display_crs, tuple(self.frame), 900, "average") \
+        op = next((o for o in self.res.operations if o["layer_id"] == lid), None)
+        tmp = warp_to_frame(dem, self.res.display_crs, tuple(self.frame), 900, "average", operation=op) \
             if not hcrs.equivalent(dem.crs, self.res.display_crs) else dem
         hs = gdal.DEMProcessing("", tmp.ds, "hillshade", format="MEM", azimuth=R["azimuth_deg"],
                                 altitude=R["altitude_deg"], zFactor=R["z_factor"], computeEdges=True)
@@ -453,17 +455,33 @@ class Composer:
         if isinstance(th, RasterLayer):
             px = int(round((self.map_box[2] - self.map_box[0]) * MM * self.target_dpi))
             op = next((o for o in self.res.operations if o["layer_id"] == th.layer_id), None)
-            if op and op["kind"] != "identity":
-                resample = {"raster_continuous": "average", "raster_categorical": "mode"}[th_lay["kind"]]
-                if self.mapping.kind == "classified":
-                    resample = "near"
-                th = warp_to_frame(th, self.res.display_crs, tuple(self.frame), px, resample)
-                self.sheet.record["thematic_reprojection"] = {"resampling": resample, "operation": op["kind"]}
             masks = {}
             for role in ("valid_data_mask", "quality_exclusion_mask"):
                 mid = masks_spec.get(role)
                 if mid and mid != "not_applicable":
                     masks[role] = self.res.layers[mid]
+            precoded = None
+            if op and op["kind"] != "identity":
+                if self.mapping.kind in ("classified", "categorical"):
+                    # sınıflar kaynak kafeste belirlenir (maskeler kaynakta), sınıf kodları çoğunlukla taşınır
+                    codes, precoded = classify_to_codes(th, self.mapping, masks)
+                    th = warp_codes_to_frame(codes, self.res.display_crs, tuple(self.frame), px, op)
+                    masks = {}
+                    resample = "mode (source-grid class codes)"
+                else:
+                    for role, m in masks.items():  # maske sözleşmesi: tematik kaynakla aynı kafes
+                        if not th.same_grid(m):
+                            raise CartographyError("mask_grid_mismatch", role)
+                    resample = "average"
+                    th = warp_to_frame(th, self.res.display_crs, tuple(self.frame), px, resample, operation=op)
+                    # maskeler tematik çıktı kafesine birebir (en yakın komşu) taşınır
+                    masks = {role: warp_mask_to_grid(m, th, next((o for o in self.res.operations
+                                                                  if o["layer_id"] == m.layer_id), op))
+                             for role, m in masks.items()}
+                self.sheet.record["thematic_reprojection"] = {
+                    "resampling": resample, "operation": op["kind"],
+                    "selected_operation": (op.get("selected") or {}).get("name"),
+                    "mask_resampling": "near (to thematic output grid)" if precoded is None else "applied at source grid"}
             vmask: dict[str, Any] = {"outside_domain": None, "water": None, "surface": None}
             if masks_spec["outside_domain_policy"] == "show_as_outside_domain":
                 vmask["outside_domain"] = self.study_union
@@ -475,7 +493,8 @@ class Composer:
             psm = masks_spec["physical_surface_mask"]
             if isinstance(psm, dict) and masks_spec["unknown_surface_policy"] == "show_as_unknown":
                 vmask["surface"] = self._vec(psm["layer_id"]).union()
-            dr = display_raster(th, tuple(self.frame), px, self.mapping, masks=masks, vector_masks=vmask)
+            dr = display_raster(th, tuple(self.frame), px, self.mapping, masks=masks, vector_masks=vmask,
+                                precoded=precoded)
             # analiz alanı dışı: saydam; altında bağlam katmanları (deniz, kara, çerçeve dışı dolgu) görünür.
             # Böylece alan dışı hücreler denizi/karayı örtmez; lejant görünen bağlam dolgusunu açıklar.
             rgba = dr.rgba.copy()
@@ -512,8 +531,13 @@ class Composer:
                     self.ax.add_patch(PathPatch(geom_path(s), fc=c / 255.0, ec="none", zorder=3))
             self.display = None
             self.present_states = {sym.STATE_NAMES[int(s)] for s in np.unique(state)}
+            fin = arr[np.isfinite(arr)]
             self.sheet.record["thematic"] = {"layer_id": th.layer_id, "type": "vector", "features": len(geoms),
                                              "value_field": vf,
+                                             "source_min": float(fin.min()) if fin.size else None,
+                                             "source_max": float(fin.max()) if fin.size else None,
+                                             "source_counts": {"valid": int(fin.size),
+                                                               "nodata": int(arr.size - fin.size)},
                                              "display_classes": sorted(int(x) for x in np.unique(idx[idx >= 0]))}
 
     # --- panel: konum haritası, lejant, bilgi ---------------------------------------------------------------------------

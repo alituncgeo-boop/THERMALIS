@@ -21,7 +21,7 @@ from .i18n import Translator
 from .layers import RasterLayer
 from .render import compose_sheet
 from .resolve import ResolveContext, resolve_map_inputs
-from .spec import locales_of, validate_map_spec
+from .spec import locales_of, validate_comparison_group, validate_map_spec
 
 SAMPLE_MAX_SIDE = 1000
 
@@ -46,6 +46,8 @@ def value_sample(res: Any) -> tuple[np.ndarray, str]:
             mid = m.get(role)
             if mid and mid != "not_applicable":
                 ml = res.layers[mid]
+                if not th.same_grid(ml):  # aynı kafes şartı (seyreltilmiş okuma hücre hücre eşleşmeli)
+                    raise CartographyError("mask_grid_mismatch", role)
                 mv = ml.ds.GetRasterBand(ml.band).ReadAsArray(buf_xsize=bw, buf_ysize=bh)
                 ok &= (mv != 0) if keep else (mv == 0)
         note = f"full thematic raster, nearest-neighbour decimated read {bw}x{bh} (factor {f}); NoData, non-finite and masked cells excluded"
@@ -83,8 +85,9 @@ def build_mapping(res: Any) -> tuple[sym.ColorMapping, dict[str, Any], dict[str,
     else:
         raise CartographyError("unknown_classification_method", method)
     sym.attach_special_colors(m, style["colors"])
-    n_used = len(m.classes) if m.kind == "categorical" else None
-    pqa = sym.palette_qa(pal, n_used)
+    # kategorik: QA paftada GERÇEKTEN kullanılan renk tablosu üzerinde (color_index seçimleri), ilk n renk değil
+    selected = [int(c["color_index"]) for c in Y["categories"]] if m.kind == "categorical" else None
+    pqa = sym.palette_qa(pal, selected_indices=selected)
     if pqa["status"] == "FAIL":
         raise CartographyError("palette_failed_qa", {"palette": pal["palette_id"],
                                                      "failed": [c["id"] for c in pqa["checks"] if c["status"] == "FAIL"]})
@@ -184,9 +187,37 @@ def statuses(res: Any, sheets: list[Any], qa_summary: dict[str, Any], style: dic
 
 # --- ana giriş ---------------------------------------------------------------------------------------------------------
 
-def render_map(spec: dict[str, Any], ctx: ResolveContext | None, out_root: Path) -> dict[str, Any]:
-    """Doğrula → çöz → çiz → dışa aktar → QA → atomik bundle. Döner: manifest özeti + bundle göreli yolu."""
+def comparison_group_record(spec: dict[str, Any], group_specs: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """``comparison_group_id`` taşıyan pafta yalnız grubun TÜM üyeleriyle birlikte doğrulanarak üretilir.
+    Üyeler ortak sınıf/palet/maske/kapsam/CRS/düzen imzasını paylaşmalı; pafta grubun bir üyesi olmalıdır."""
+    gid = spec["identity"].get("comparison_group_id")
+    if not gid:
+        if group_specs:
+            raise CartographyError("comparison_group_specs_without_group_id")
+        return None
+    if not group_specs:
+        raise CartographyError("comparison_group_validation_required", gid)
+    members = [validate_map_spec(s) for s in group_specs]
+    mine = [m for m in members if m["identity"]["map_id"] == spec["identity"]["map_id"]]
+    if len(mine) != 1 or mine[0]["spec_sha256"] != spec["spec_sha256"]:
+        raise CartographyError("map_not_member_of_comparison_group", spec["identity"]["map_id"])
+    if len({m["identity"]["map_id"] for m in members}) != len(members):
+        raise CartographyError("duplicate_map_in_comparison_group")
+    return validate_comparison_group(members)
+
+
+def render_comparison_group(specs: list[dict[str, Any]], ctx: ResolveContext | None, out_root: Path
+                            ) -> list[dict[str, Any]]:
+    """Karşılaştırma grubunun tüm üyelerini, grup doğrulamasından geçtikten sonra üretir."""
+    return [render_map(s, ctx, out_root, comparison_group=specs) for s in specs]
+
+
+def render_map(spec: dict[str, Any], ctx: ResolveContext | None, out_root: Path, *,
+               comparison_group: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Doğrula → çöz → çiz → dışa aktar → QA → atomik bundle. Döner: manifest özeti + bundle göreli yolu.
+    ``comparison_group``: ``comparison_group_id`` taşıyan paftalar için grubun tüm MapSpec'leri (zorunlu)."""
     spec = validate_map_spec(spec)
+    group = comparison_group_record(spec, comparison_group)
     res = resolve_map_inputs(spec, ctx)
     mapping, pal, pqa = build_mapping(res)
     style, _ = registry.style(spec["presentation"]["style_profile"])
@@ -207,6 +238,8 @@ def render_map(spec: dict[str, Any], ctx: ResolveContext | None, out_root: Path)
                   "font": registry.font_ref(style["typography"]["font_id"]),
                   "operations": [{k: o.get(k) for k in ("layer_id", "kind", "authorized")} for o in res.operations],
                   "locales": locales_of(spec)}
+    if group is not None:
+        pres_basis["comparison_group"] = group
     pres_id = "pres:" + fingerprint(pres_basis)[:24]
 
     q = qa.Collector()

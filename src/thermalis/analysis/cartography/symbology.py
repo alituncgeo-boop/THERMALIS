@@ -432,7 +432,9 @@ def derive_presentation_breaks(method: str, sample: np.ndarray, n_classes: int, 
 
 # --- palet QA ---------------------------------------------------------------------------------------------------------
 
-def palette_qa(p: dict[str, Any], n_used: int | None = None) -> dict[str, Any]:
+def palette_qa(p: dict[str, Any], selected_indices: Sequence[int] | None = None) -> dict[str, Any]:
+    """Palet QA. ``selected_indices``: kategorik eşlemede paftada gerçekten kullanılan tablo indeksleri
+    (``color_index``); verilirse ayrım/CVD/gri ton denetimleri yalnız ve tam olarak bu renklere uygulanır."""
     rules, _ = registry.qa_rules()
     R = {k: v["value"] for k, v in rules["palette"].items() if isinstance(v, dict)}
     table = np.asarray(p["table"], dtype=float)
@@ -481,26 +483,36 @@ def palette_qa(p: dict[str, Any], n_used: int | None = None) -> dict[str, Any]:
             d = float(cs.delta_e2000(sim[0], sim[1]))
             add(f"cvd_{kind}_ends_distinct", d >= 10, round(d, 2), 10.0, blocking=False)
     elif st in ("categorical", "binary"):
-        k = n_used or len(table)
-        sub = table[:k]
-        d = cs.min_pairwise_de(sub)
-        add("categorical_min_delta_e2000", d >= R["categorical_min_delta_e2000"], round(d, 2),
-            R["categorical_min_delta_e2000"])
-        for kind in cs.CVD_MATRICES:
-            dc = cs.min_pairwise_de(cs.simulate_cvd(sub, kind))
-            add(f"cvd_{kind}_min_delta_e2000", dc >= R["categorical_min_delta_e2000_cvd"], round(dc, 2),
-                R["categorical_min_delta_e2000_cvd"], blocking=False)
-        gl = np.sort(cs.grayscale(sub))
-        add("grayscale_min_lightness_step", float(np.min(np.diff(gl))) >= 3 if k > 1 else True,
-            round(float(np.min(np.diff(gl))), 2) if k > 1 else None, 3.0, blocking=False)
+        _distinct_checks(add, table if selected_indices is None else table[list(selected_indices)], R)
     elif st == "cyclic":
         d = float(cs.delta_e2000(lab[0], lab[-1]))
         add("cyclic_endpoint_continuity", d <= R["cyclic_max_endpoint_delta_e2000"], round(d, 3),
             R["cyclic_max_endpoint_delta_e2000"])
     else:
         add("known_semantic_type", False, st, "sequential|diverging|categorical|binary|ordinal|cyclic|uncertainty")
+    if selected_indices is not None and st not in ("categorical", "binary"):
+        # sıralı/ıraksak paletten seçilen kategori renkleri de birbirinden ayırt edilebilir olmalı
+        _distinct_checks(add, table[list(selected_indices)], R, prefix="selected_")
     status = "FAIL" if any(c["status"] == "FAIL" for c in checks) else "PASS"
-    return {"palette_id": p["palette_id"], "semantic_type": st, "status": status, "checks": checks}
+    rep = {"palette_id": p["palette_id"], "semantic_type": st, "status": status, "checks": checks}
+    if selected_indices is not None:
+        rep["selected_indices"] = [int(i) for i in selected_indices]
+    return rep
+
+
+def _distinct_checks(add: Any, sub: np.ndarray, R: dict[str, Any], prefix: str = "") -> None:
+    k = len(sub)
+    d = cs.min_pairwise_de(sub) if k > 1 else None
+    add(f"{prefix}categorical_min_delta_e2000", d is None or d >= R["categorical_min_delta_e2000"],
+        None if d is None else round(d, 2), R["categorical_min_delta_e2000"])
+    for kind in cs.CVD_MATRICES:
+        dc = cs.min_pairwise_de(cs.simulate_cvd(sub, kind)) if k > 1 else None
+        add(f"{prefix}cvd_{kind}_min_delta_e2000", dc is None or dc >= R["categorical_min_delta_e2000_cvd"],
+            None if dc is None else round(dc, 2), R["categorical_min_delta_e2000_cvd"], blocking=False)
+    gl = np.sort(cs.grayscale(sub))
+    step = float(np.min(np.diff(gl))) if k > 1 else None
+    add(f"{prefix}grayscale_min_lightness_step", step is None or step >= 3, None if step is None else round(step, 2),
+        3.0, blocking=False)
 
 
 def special_color_separation(used: Sequence[tuple[int, ...]], specials: dict[str, str]) -> dict[str, Any]:

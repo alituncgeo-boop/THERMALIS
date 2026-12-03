@@ -41,6 +41,8 @@ SURFACE_STATUS = ("provisional", "verified")
 UNITS = ("degC", "K", "m", "km", "deg", "percent", "persons_per_km2", "1")
 
 THEMATIC_KINDS = ("raster_continuous", "raster_categorical", "polygon_categorical", "polygon_choropleth", "point")
+GEOMETRY_OF_KIND = {"raster_continuous": "raster", "raster_categorical": "raster", "polygon_categorical": "polygon",
+                    "polygon_choropleth": "polygon", "point": "point"}
 REFERENCE_ROLES = ("study_area", "admin_district", "admin_neighborhood", "context_boundary", "context_land", "sea",
                    "inland_water", "hillshade", "locator_country", "place_names")
 MASK_ROLES = ("valid_data_mask", "quality_exclusion_mask", "physical_surface_mask")
@@ -80,7 +82,7 @@ FIELDS: list[tuple[str, str, str, bool, str]] = [
     ("spatial", "coordinate_operation_refs", "list", True, "recorded by the engine; declared entries must match"),
     ("spatial", "grid_ref", "string|'not_applicable'", True, "analytical grid identity for rasters"),
     ("spatial", "map_extent", "object", True, "{'mode':'study_area','margin_fraction':0..0.5} or {'mode':'explicit','bounds':[4]}"),
-    ("spatial", "geometry_type", "enum", True, "|".join(GEOMETRY_TYPES)),
+    ("spatial", "geometry_type", "enum", True, "|".join(GEOMETRY_TYPES) + "; must match the thematic layer kind (raster_*→raster, polygon_*→polygon, point→point)"),
     ("spatial", "thematic_layers", "list[layer]", True, "exactly one thematic layer in V1"),
     ("spatial", "reference_layers", "list[layer]", True, "roles: " + "|".join(REFERENCE_ROLES)),
     ("spatial", "overlay_policy", "enum", True, "|".join(OVERLAY_POLICIES) + "; preview only with output_class=local_preview"),
@@ -299,11 +301,19 @@ def validate_map_spec(spec: Any) -> dict[str, Any]:
     for c in P.get("geographic_context_refs", []) or []:
         if c not in layer_ids:
             v.err("unknown_context_layer", "spatial.geographic_context_refs", c)
+    ref_lists: dict[str, list[Any]] = {}
     for f in ("input_dataset_refs", "upstream_result_refs"):
-        for i, r in enumerate(P.get(f, []) or []):
+        val = P.get(f, [])
+        if val is None:
+            val = []
+        if not isinstance(val, list):  # tür önce: skaler/nesne yinelenmez, birleşik doğrulama hatası olur
+            v.err("invalid_ref_list", f"spatial.{f}", type(val).__name__)
+            val = []
+        ref_lists[f] = val
+        for i, r in enumerate(val):
             validate_ref(v, r, f"spatial.{f}[{i}]")
     used = [lay.get("ref") for lay in layer_ids.values() if isinstance(lay.get("ref"), dict)]
-    declared = [r for r in (P.get("input_dataset_refs") or []) + (P.get("upstream_result_refs") or [])]
+    declared = ref_lists["input_dataset_refs"] + ref_lists["upstream_result_refs"]
     for r in used:
         if r not in declared:
             v.err("layer_ref_not_declared", "spatial.input_dataset_refs|upstream_result_refs", r.get("kind"))
@@ -324,6 +334,12 @@ def validate_map_spec(spec: Any) -> dict[str, Any]:
             v.err("invalid_explicit_bounds", "spatial.map_extent.bounds")
     if P.get("geometry_type") not in GEOMETRY_TYPES:
         v.err("invalid_geometry_type", "spatial.geometry_type")
+    elif len(th) == 1 and isinstance(th[0], dict) and th[0].get("kind") in THEMATIC_KINDS:
+        # V1: tek tematik katman → geometri türü onun türünden türetilir ("mixed" V1'de tutarlı olamaz)
+        want = GEOMETRY_OF_KIND[th[0]["kind"]]
+        if P["geometry_type"] != want:
+            v.err("geometry_type_thematic_kind_mismatch", "spatial.geometry_type",
+                  {"declared": P["geometry_type"], "thematic_kind": th[0]["kind"], "expected": want})
     if P.get("overlay_policy") not in OVERLAY_POLICIES:
         v.err("invalid_overlay_policy", "spatial.overlay_policy")
     if P.get("overlay_policy") == "local_provisional_preview" and G.get("output_class") != "local_preview":

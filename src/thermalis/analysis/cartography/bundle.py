@@ -59,6 +59,41 @@ def dumps(obj: Any) -> str:
     return json.dumps(obj, ensure_ascii=False, sort_keys=True, indent=1, default=_jsonable, allow_nan=False) + "\n"
 
 
+OLD_PREFIX = ".old-"
+
+
+def recover_interrupted(map_dir: Path) -> list[str]:
+    """Yarıda kalmış değiştirmeyi onarır: ``.old-<bundle>.<rastgele>`` dizini, hedef bundle yoksa (yeni bundle hiç
+    yerine konmadıysa) kanonik yola geri taşınır; hedef varsa (yeni bundle tam olarak yerine konmuş) silinir."""
+    done: list[str] = []
+    if not map_dir.is_dir():
+        return done
+    for d in sorted(map_dir.iterdir()):
+        if not (d.is_dir() and d.name.startswith(OLD_PREFIX)):
+            continue
+        target = d.name[len(OLD_PREFIX):].rsplit(".", 1)[0]
+        if not target or "/" in target or "\\" in target or target.startswith("."):
+            continue
+        final = map_dir / target
+        if not final.exists() and (d / MANIFEST).is_file():
+            os.replace(d, final)
+            done.append(f"restored:{target}")
+        elif final.exists() and (final / MANIFEST).is_file():
+            shutil.rmtree(d, ignore_errors=True)
+            done.append(f"discarded_superseded:{target}")
+    return done
+
+
+def _confined(bundle_dir: Path, name: Any) -> Path | None:
+    """Manifestteki dosya adı bundle'ın KENDİ düz dosyası olmalı: ayırıcı, nokta bileşeni, sürücü yok; çözümlenen
+    yol bundle dizininin doğrudan çocuğu olmalı. Aksi hâlde None (doğrulama FAIL; dosya okunmaz)."""
+    if not isinstance(name, str) or not name or name in (".", "..") or "/" in name or "\\" in name \
+            or ":" in name or name.startswith("."):
+        return None
+    p = (bundle_dir / name).resolve()
+    return p if p.parent == bundle_dir.resolve() else None
+
+
 class Stage:
     def __init__(self, out_root: Path, output_class: str, map_id: str, pres_id: str):
         if output_class not in CLASS_DIRS:
@@ -68,6 +103,7 @@ class Stage:
         self.final = self.root / self.rel
         self.tmp = self.final.parent / f".stg-{uuid.uuid4().hex[:12]}"
         self.tmp.mkdir(parents=True, exist_ok=False)
+        recover_interrupted(self.final.parent)
 
     def path(self, name: str) -> Path:
         if "/" in name or "\\" in name or name.startswith("."):
@@ -91,9 +127,15 @@ class Stage:
         self.write_text(MANIFEST, text)
         old = None
         if self.final.exists():
-            old = self.final.parent / f".old-{uuid.uuid4().hex[:12]}"
+            # ad hedefi taşır: süreç iki adım arasında durursa recover_interrupted eski bundle'ı geri koyar
+            old = self.final.parent / f"{OLD_PREFIX}{self.final.name}.{uuid.uuid4().hex[:12]}"
             os.replace(self.final, old)
-        os.replace(self.tmp, self.final)
+        try:
+            os.replace(self.tmp, self.final)
+        except BaseException:
+            if old is not None and not self.final.exists():
+                os.replace(old, self.final)  # geri al: önceki tam bundle kanonik yolunda kalır
+            raise
         if old is not None:
             shutil.rmtree(old, ignore_errors=True)
         return self.rel
@@ -130,6 +172,7 @@ def manifest(*, spec: dict[str, Any], res: Any, mapping: Any, palette: dict[str,
                       "palette": registry.palette_ref(palette), "palette_qa": palette_qa,
                       "special_colour_separation": special_sep},
         "presentation_basis": pres_basis,
+        "comparison_group": pres_basis.get("comparison_group"),
         "sheets": [{"locale": s.locale, "record": s.record, "blockers": s.blockers, "findings": s.findings,
                     "texts": [{"element": t.element, "text": t.text, "face": t.face, "size_pt": t.size_pt,
                                "box_mm": [round(v, 3) for v in t.box_mm], "container": t.container} for t in s.texts]}
@@ -164,7 +207,10 @@ def validate_map_artifacts(bundle_dir: Path) -> dict[str, Any]:
     page = tuple(lay["page_mm"])
     listed = set()
     for a in man["identity"]["artifacts"]:
-        p = bundle_dir / a["file"]
+        p = _confined(bundle_dir, a.get("file"))
+        if p is None:
+            add(f"path_confined.{a.get('file')}", False, "artifact path must be a plain file name inside the bundle")
+            continue
         listed.add(a["file"])
         if not p.is_file():
             add(f"exists.{a['file']}", False); continue
@@ -175,7 +221,10 @@ def validate_map_artifacts(bundle_dir: Path) -> dict[str, Any]:
         add(f"artifact_id.{a['file']}", a["artifact_id"] == export.artifact_id(
             man["identity"]["presentation"]["id"], a["locale"], a["profile"], a["format"], a["dpi"], page, man["engine"]["backend"]))
     for loc, c in man["captions"].items():
-        p = bundle_dir / c["file"]
+        p = _confined(bundle_dir, c.get("file"))
+        if p is None:
+            add(f"path_confined.caption.{loc}", False, "caption path must be a plain file name inside the bundle")
+            continue
         listed.add(c["file"])
         add(f"caption.{loc}", p.is_file() and sha256_text(p.read_text(encoding="utf-8")) == c["sha256"])
     extra = sorted(x.name for x in bundle_dir.iterdir() if x.name not in listed | {MANIFEST})

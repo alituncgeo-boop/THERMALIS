@@ -106,8 +106,10 @@ def sheet_checks(q: Collector, sheet: Any, res: Any, mapping: sym.ColorMapping) 
     q.add("scientific_representation", f"{loc}.displayed_states_in_legend", shown_states <= legend_states,
           value=sorted(shown_states - legend_states))
     vr = res.spec["symbology"].get("valid_range")
-    if vr and disp:
-        lo, hi = disp.get("source_min"), disp.get("source_max")
+    # raster: görüntü kaydındaki kaynak min/maks; vektör: tüm tematik nesnelerin sonlu değerleri
+    vals_rec = disp if disp else (th if th.get("type") == "vector" else {})
+    if vr and vals_rec:
+        lo, hi = vals_rec.get("source_min"), vals_rec.get("source_max")
         ok = lo is None or (vr[0] <= lo and hi <= vr[1])
         q.add("scientific_representation", f"{loc}.values_within_valid_range", ok, value=[lo, hi], threshold=vr)
     if disp:

@@ -33,3 +33,12 @@ Durum: **U** = uygulandı ve test edildi · **K** = uygulandı, sahip kararı be
 | R25 | Konum haritası | `render.Composer` (yetkili `locator_country` katmanı) | sentetik vakalarda çizilir; gerçek veride `locator_context_missing` | K (ADR-CE-002, L1) |
 | R26 | Belgeler: ADR, gerekçe, MapSpec, RTM, lisanslar, sınırlılıklar, görsel kabul | `docs/analysis-lab/cartography/` | docs: `test_cartography_docs.py` | U |
 | R27 | CP01 / yeni LST algoritması / R2 yayını / DATA değişikliği | — | kapsam dışı (yönerge gereği) | D |
+| R28 | Bilimsel kimlik seçilen alanı ve değişken anlamını içerir | `resolve.resolve_map_inputs` | review: `test_scientific_identity_includes_selected_field_and_variable`, `test_scientific_identity_records_raster_band` | U |
+| R29 | Vektör temada geçerli aralık engelleyici | `qa.sheet_checks`, `render.Composer._thematic` | review: `test_vector_valid_range_is_enforced` | U |
+| R30 | Yeniden izdüşümde maskeler ve sınıflar korunur | `layers.classify_to_codes`, `warp_codes_to_frame`, `warp_mask_to_grid` | review: `test_masks_are_reprojected_onto_thematic_output_grid`, `test_classified_reprojection_classifies_at_source_and_uses_mode` | U |
+| R31 | Kaydedilen/yetkilendirilen koordinat işlemi birebir uygulanır | `resolve.coordinate_operation`, `resolve.transform_vector`, `layers.operation_warp_options` | review: `test_authorized_transformation_is_bound_to_recorded_pipeline`, `test_unbound_authorized_transformation_is_refused` | U |
+| R32 | Karşılaştırma grubu üretimde doğrulanır | `pipeline.comparison_group_record`, `render_comparison_group` | review: `test_comparison_group_member_requires_group_validation`, `test_comparison_group_signature_recorded` | U |
+| R33 | Kategorik palet QA paftadaki renklerde | `symbology.palette_qa(selected_indices)` | review: `test_categorical_palette_qa_uses_selected_colours`, `test_pipeline_passes_category_colour_indices_to_palette_qa` | U |
+| R34 | DATA sınırlılıklarının tamamı kalıtılır | `resolve.source_limitations` | review: `test_all_source_limitations_are_inherited` | U |
+| R35 | Bundle yolu sınırlı; değiştirme hatasında geri alma | `bundle._confined`, `bundle.Stage.commit`, `bundle.recover_interrupted` | review: `test_manifest_paths_confined_to_bundle`, `test_failed_replacement_restores_previous_bundle`, `test_interrupted_replacement_recovered_on_next_stage` | U |
+| R36 | MapSpec tür denetimleri (ref listeleri, geometri türü) | `spec.validate_map_spec` | review: `test_non_list_reference_fields_are_validation_errors`, `test_geometry_type_must_match_thematic_kind` | U |

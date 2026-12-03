@@ -19,6 +19,8 @@ def register(analysis_sub: argparse._SubParsersAction) -> None:
     r.add_argument("--spec", required=True, help="MapSpec JSON dosyası")
     r.add_argument("--out", default=None, help="Çıktı kökü (varsayılan: <veri kökü>/analysis_lab/cartography)")
     r.add_argument("--api", default=None, help="data_source başvuruları için yerel DATA API (ör. http://127.0.0.1:8765)")
+    r.add_argument("--group-spec", action="append", default=[],
+                   help="comparison_group_id taşıyan paftalar için grubun TÜM MapSpec'leri (bu pafta dahil; tekrarlanır)")
     r.set_defaults(func=_render)
     f = cs.add_parser("fixtures", help="Sentetik kabul setini üret (yalnız sentetik fikstürler)")
     f.add_argument("--out", default=None)
@@ -53,7 +55,9 @@ def _render(args: argparse.Namespace) -> int:
         src = HttpDataSource(args.api)
     try:
         out = Path(args.out) if args.out else default_out_root()
-        res = render_map(spec, ResolveContext(data_source=src, analysis_root=_analysis_root()), out)
+        group = [json.loads(Path(p).read_text(encoding="utf-8")) for p in args.group_spec] or None
+        res = render_map(spec, ResolveContext(data_source=src, analysis_root=_analysis_root()), out,
+                         comparison_group=group)
     except SpecValidationError as exc:
         print(json.dumps({"status": "invalid_map_spec", "issues": exc.issues}, ensure_ascii=False, indent=2))
         return 2

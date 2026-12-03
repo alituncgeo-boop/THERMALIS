@@ -16,7 +16,7 @@ ENGINE_ID = "thermalis.cartography.engine"
 ENGINE_VERSION = "0.1.0"
 
 __all__ = ["ENGINE_ID", "ENGINE_VERSION", "validate_map_spec", "resolve_map_inputs", "render_map",
-           "validate_map_artifacts"]
+           "render_comparison_group", "validate_map_artifacts"]
 
 
 def __getattr__(name: str):  # ağır modüller (matplotlib, GDAL) yalnız gerektiğinde yüklenir
@@ -29,6 +29,9 @@ def __getattr__(name: str):  # ağır modüller (matplotlib, GDAL) yalnız gerek
     if name == "render_map":
         from .pipeline import render_map
         return render_map
+    if name == "render_comparison_group":
+        from .pipeline import render_comparison_group
+        return render_comparison_group
     if name == "validate_map_artifacts":
         from .bundle import validate_map_artifacts
         return validate_map_artifacts

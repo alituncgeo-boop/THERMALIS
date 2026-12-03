@@ -88,7 +88,7 @@ Bu tablo `spec.field_table()` çıktısıdır; `tests/test_cartography_docs.py` 
 | spatial | `coordinate_operation_refs` | list | evet | recorded by the engine; declared entries must match |
 | spatial | `grid_ref` | string\|'not_applicable' | evet | analytical grid identity for rasters |
 | spatial | `map_extent` | object | evet | {'mode':'study_area','margin_fraction':0..0.5} or {'mode':'explicit','bounds':[4]} |
-| spatial | `geometry_type` | enum | evet | raster\|polygon\|point\|mixed |
+| spatial | `geometry_type` | enum | evet | raster\|polygon\|point\|mixed; must match the thematic layer kind (raster_*→raster, polygon_*→polygon, point→point) |
 | spatial | `thematic_layers` | list[layer] | evet | exactly one thematic layer in V1 |
 | spatial | `reference_layers` | list[layer] | evet | roles: study_area\|admin_district\|admin_neighborhood\|context_boundary\|context_land\|sea\|inland_water\|hillshade\|locator_country\|place_names |
 | spatial | `overlay_policy` | enum | evet | verified_only\|local_provisional_preview; preview only with output_class=local_preview |

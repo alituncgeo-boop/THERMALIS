@@ -155,6 +155,23 @@ def heat_result_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str
 
 # --- DATA kaynağı ------------------------------------------------------------------------------------------------------
 
+def source_limitations(raw: Any) -> list[str]:
+    """DATA tanımlayıcısındaki sınırlılıkların TAMAMI, sırası korunarak. Metin olmayan öğe atlanmaz: kanonik JSON
+    metnine çevrilir (kısaltma veya sessiz düşürme yok). Liste olmayan, boş olmayan değer temsil edilemez → hata."""
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        raise CartographyError("unrepresentable_source_limitations", type(raw).__name__)
+    out: list[str] = []
+    for x in raw:
+        s = x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, sort_keys=True)
+        if s.strip() and s not in out:
+            out.append(s)
+    return out
+
+
 def data_source_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str, role: str, kind: str, band: int
                       ) -> RasterLayer | VectorLayer:
     if ctx.data_source is None:
@@ -176,7 +193,7 @@ def data_source_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str
                                   else desc.get("license") or "unknown: not recorded in DATA descriptor"),
                       content_sha256=pin.content_id or "", attribution=attribution,
                       scientific_status="SOURCE_REFERENCE", approval_status="NOT_APPLICABLE",
-                      limitations=[str(x) for x in (desc.get("limitations") or []) if isinstance(x, str)][:10])
+                      limitations=source_limitations(desc.get("limitations")))
     if kind.startswith("raster") or role == "hillshade":
         ds = gdal.Open(path, gdal.GA_ReadOnly)
         w = ds.GetProjection()
@@ -228,22 +245,82 @@ def coordinate_operation(src: osr.SpatialReference, dst: osr.SpatialReference, b
                     "basis": "same geographic CRS/datum; map projection conversion is exact"})
         return rec
     ops = hcrs.operations(src, dst, bbox)
-    good = [o for o in ops.get("operations", []) if not o["ballpark"] and o["accuracy_m"] is not None
+    cands = ops.get("operations", [])
+    good = [i for i, o in enumerate(cands) if not o["ballpark"] and o["accuracy_m"] is not None
             and not o["grid_missing"]]
-    rec.update({"kind": "transformation", "candidates": ops.get("operations", []),
+    rec.update({"kind": "transformation", "candidates": cands,
                 "only_ballpark": ops.get("only_ballpark"), "proj_version": ops.get("proj_version")})
     if good:
-        best = min(good, key=lambda o: o["accuracy_m"])
-        rec.update({"authorized": True, "selected": best, "basis": "PROJ operation with stated accuracy, not ballpark"})
+        bi = min(good, key=lambda i: cands[i]["accuracy_m"])
+        best = dict(cands[bi])
+        pipes = operation_pipelines(src, dst, bbox)
+        # projinfo özet ve tam çıktısı aynı sırayı verir; yine de özet satırıyla birebir eşleşme şartı aranır
+        if bi < len(pipes) and pipes[bi][0] == (best["id"], best["name"]):
+            best["proj_pipeline"] = pipes[bi][1]
+            rec.update({"authorized": True, "selected": best, "candidate_index": bi,
+                        "basis": "PROJ operation with stated accuracy, not ballpark; this exact pipeline is applied"})
+        else:
+            rec.update({"authorized": False, "selected": best,
+                        "basis": "selected PROJ operation could not be bound to an explicit pipeline — unresolved"})
     else:
         rec.update({"authorized": False, "basis": "no operation with known accuracy (ballpark/unknown) — unresolved"})
     return rec
 
 
-def transform_vector(v: VectorLayer, dst: osr.SpatialReference, allow_ballpark: bool) -> VectorLayer:
+_OP_HEADER = re.compile(r"^Operation No\. \d+:\s*$")
+
+
+def operation_pipelines(src: osr.SpatialReference, dst: osr.SpatialReference, bbox: list[float] | None
+                        ) -> list[tuple[tuple[str, str], str]]:
+    """Aynı ``projinfo`` sorgusunun (``hcrs.operations`` ile aynı argümanlar, özetsiz) her aday için açık PROJ boru
+    hattı: [((id, ad), boru hattı)], aday sırasıyla."""
+    import subprocess
+
+    exe = hcrs._projinfo()
+    if not exe:
+        return []
+    cmd = [exe, "-s", hcrs.wkt2(src), "-t", hcrs.wkt2(dst), "--spatial-test", "intersects", "-o", "PROJ"]
+    if bbox:
+        cmd += ["--bbox", ",".join(f"{v:.6f}" for v in bbox)]
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    out: list[tuple[tuple[str, str], str]] = []
+    lines = r.stdout.splitlines()
+    i = 0
+    while i < len(lines):
+        if not _OP_HEADER.match(lines[i].strip()):
+            i += 1; continue
+        j = i + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        m = hcrs.OP_LINE.match(lines[j].strip()) if j < len(lines) else None
+        k = j + 1
+        while k < len(lines) and lines[k].strip() != "PROJ string:":
+            k += 1
+        body = []
+        k += 1
+        while k < len(lines) and lines[k].strip() and not lines[k].startswith("---"):
+            body.append(lines[k].strip()); k += 1
+        if m and body:
+            out.append(((m.group("id"), m.group("name")), " ".join(body)))
+        else:
+            out.append((("", ""), ""))
+        i = k
+    return out
+
+
+def transform_vector(v: VectorLayer, dst: osr.SpatialReference, op: dict[str, Any]) -> VectorLayer:
+    """Vektörü görüntü CRS'ine taşır. Yetkili ``transformation`` → çözümlemede seçilip kaydedilen PROJ boru hattı
+    birebir uygulanır (ballpark kapalı); ``conversion_only`` → ballpark kapalı; yetkisiz (yalnız yerel ön izleme)
+    → ballpark açık."""
     src = v.crs.Clone(); src.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     d = dst.Clone(); d.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-    opts = osr.CoordinateTransformationOptions(); opts.SetBallparkAllowed(allow_ballpark)
+    opts = osr.CoordinateTransformationOptions()
+    opts.SetBallparkAllowed(not op["authorized"])
+    if op["authorized"] and op["kind"] == "transformation":
+        pipe = (op.get("selected") or {}).get("proj_pipeline")
+        if not pipe:
+            raise CartographyError("authorized_operation_not_bound", v.layer_id)
+        opts.SetOperation(pipe)
     ct = osr.CoordinateTransformation(src, d, opts)
     feats = []
     for g, a in v.features:
@@ -312,7 +389,7 @@ def resolve_map_inputs(spec: dict[str, Any], ctx: ResolveContext | None = None) 
             else:
                 raise CartographyError("unverified_coordinate_operation", {"layer_id": lid, "basis": op["basis"]})
         if op["kind"] != "identity" and isinstance(layer, VectorLayer):
-            loaded[lid] = transform_vector(layer, display, allow_ballpark=not op["authorized"])
+            loaded[lid] = transform_vector(layer, display, op)
     declared_ops = spec["spatial"].get("coordinate_operation_refs") or []
     for d in declared_ops:
         if not any(d.get("layer_id") == o["layer_id"] and d.get("kind") == o["kind"] for o in ops):
@@ -400,9 +477,19 @@ def resolve_map_inputs(spec: dict[str, Any], ctx: ResolveContext | None = None) 
         "provisional_overlay": provisional,
     }
     inputs = [{"layer_id": lid, "role": lay.role, **lay.prov.record()} for lid, lay in sorted(loaded.items())]
+    th_spec = spec["spatial"]["thematic_layers"][0]
+    # bilimsel nicelik = girdi + seçilen alan (bant / alt katman / öznitelik) + değişken anlamı.
+    # Sunum ayarları (palet, sınıflama, düzen, dil) burada YOKTUR.
+    selection = {"layer_kind": kind, "ref": th_spec["ref"],
+                 "band": th.band if isinstance(th, RasterLayer) else None,
+                 "sublayer": th_spec["ref"].get("sublayer"), "value_field": th_spec.get("value_field")}
+    variable = {"variable_id": spec["identity"].get("variable_id"),
+                **{k: spec["semantics"].get(k) for k in ("quantity_kind", "quantity_semantics", "unit",
+                                                          "measurement_support")}}
     sci_identity = {"product_type": ptype,
                     "scientific_result_id": spec["identity"].get("scientific_result_id"),
-                    "thematic_input": tprov.record(), "grid_id": gid,
+                    "thematic_input": tprov.record(), "thematic_selection": selection, "variable": variable,
+                    "grid_id": gid,
                     "source_identity_sha256": fingerprint(sorted((i["layer_id"], i["content_sha256"]) for i in inputs))}
     return Resolved(spec=spec, layers=loaded, display_crs=display, operations=ops, provisional_overlay=provisional,
                     statuses=statuses, access=access, limitations=inherited, licenses=licenses,

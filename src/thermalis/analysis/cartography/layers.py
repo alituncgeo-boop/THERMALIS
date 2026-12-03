@@ -142,10 +142,69 @@ class DisplayRaster:
     stats: dict[str, Any]
 
 
+CODE_BASE = 1 << 16   # ön sınıflı kod: durum * CODE_BASE + (sınıf indeksi + 1); indeks −1 → 0
+CLASS_STATES = (sym.VALID, sym.UNDER, sym.OVER)
+
+
+def _apply_raster_masks(state: np.ndarray, inside: np.ndarray, mv: np.ndarray | None, mq: np.ndarray | None) -> None:
+    if mv is not None:
+        state[(state == sym.VALID) & (mv == 0)] = sym.NODATA
+    if mq is not None:
+        state[inside & (mq != 0) & (state != sym.NODATA)] = sym.QUALITY_EXCLUDED
+
+
+def classify_to_codes(th: RasterLayer, mapping: sym.ColorMapping, masks: dict[str, "RasterLayer"]
+                      ) -> tuple[RasterLayer, dict[str, Any]]:
+    """Kaynak kafeste maske + sınıflandırma (sınıflı/kategorik haritalar, farklı CRS'e taşımadan ÖNCE).
+
+    Çıktı Int32 kod rasterıdır (``durum * CODE_BASE + sınıf + 1``); yeniden izdüşüm bu kodlar üzerinde çoğunluk
+    (mode) ile yapılır. Böylece sınıf kapsamı kaynak çözünürlükte belirlenir, tek bir en yakın komşu hücreye bağlı
+    kalmaz ve ham değerler hiçbir zaman yeniden örneklenmez. Okuma satır blokları hâlindedir (sınırlı bellek)."""
+    for name, m in masks.items():
+        if not th.same_grid(m):
+            raise CartographyError("mask_grid_mismatch", name)
+    H, W = th.shape
+    out = gdal.GetDriverByName("MEM").Create("", W, H, 1, gdal.GDT_Int32)
+    out.SetGeoTransform(th.gt)
+    out.SetProjection(th.crs.ExportToWkt())
+    band, ob = th.ds.GetRasterBand(th.band), out.GetRasterBand(1)
+    mb = {name: m.ds.GetRasterBand(m.band) for name, m in masks.items()}
+    step = max(1, 4_000_000 // max(1, W))
+    smin, smax, nonfinite = math.inf, -math.inf, 0
+    classes: set[int] = set()
+    for r in range(0, H, step):
+        n = min(step, H - r)
+        vals = band.ReadAsArray(0, r, W, n).astype(np.float64)
+        fin = np.isfinite(vals)
+        nonfinite += int((~fin).sum())
+        valid = fin.copy()
+        if th.nodata is not None and math.isfinite(th.nodata):
+            valid &= vals != th.nodata
+        state = np.where(valid, sym.VALID, sym.NODATA).astype(np.uint8)
+        _apply_raster_masks(state, np.ones_like(valid),
+                            mb["valid_data_mask"].ReadAsArray(0, r, W, n) if "valid_data_mask" in mb else None,
+                            mb["quality_exclusion_mask"].ReadAsArray(0, r, W, n) if "quality_exclusion_mask" in mb else None)
+        ok = state == sym.VALID
+        if ok.any():
+            smin, smax = min(smin, float(vals[ok].min())), max(smax, float(vals[ok].max()))
+        idx, state = mapping.classify(vals, state)
+        classes.update(int(x) for x in np.unique(idx[idx >= 0]))
+        ob.WriteArray((state.astype(np.int64) * CODE_BASE + (idx.astype(np.int64) + 1)).astype(np.int32), 0, r)
+    stats = {"source_min": smin if math.isfinite(smin) else None, "source_max": smax if math.isfinite(smax) else None,
+             "non_finite_source_cells": nonfinite, "source_classes": sorted(classes),
+             "classification_grid": th.grid_record()}
+    return RasterLayer(th.layer_id, th.role, th.kind, out, 1, th.crs, th.prov), stats
+
+
 def display_raster(th: RasterLayer, frame: tuple[float, float, float, float], target_px: int,
-                   mapping: sym.ColorMapping, *, masks: dict[str, Any], vector_masks: dict[str, Any]) -> DisplayRaster:
+                   mapping: sym.ColorMapping, *, masks: dict[str, Any], vector_masks: dict[str, Any],
+                   precoded: dict[str, Any] | None = None) -> DisplayRaster:
     """Aynı CRS'teki tematik rasterın çerçeve penceresi için görüntü rasterı. ``masks``: aynı kafesteki maske
-    rasterları; ``vector_masks``: {"outside_domain": geom|None, "water": geom|None, "surface": geom|None}."""
+    rasterları; ``vector_masks``: {"outside_domain": geom|None, "water": geom|None, "surface": geom|None}.
+    ``precoded``: ``th`` bir ``classify_to_codes`` kod rasterıdır (kaynakta sınıflanmış, çoğunlukla taşınmış);
+    değer ``classify_to_codes`` istatistikleridir. Bu durumda yalnız vektör maskeleri ve k×k çoğunluk uygulanır."""
+    if precoded is not None and masks:
+        raise CartographyError("precoded_raster_masks_already_applied")
     x0g, dx, _, y0g, _, dy = th.gt
     H, W = th.shape
     fx0, fy0, fx1, fy1 = frame
@@ -169,6 +228,8 @@ def display_raster(th: RasterLayer, frame: tuple[float, float, float, float], ta
     mem_layers = {name: _mem_layer([g], th.crs) for name, g in vec.items()}
 
     classify_at_source = mapping.kind in ("classified", "categorical")
+    if precoded is not None and not classify_at_source:
+        raise CartographyError("precoded_raster_requires_classes")
     out_state = np.zeros((nr, nc), dtype=np.uint8)
     out_val = np.full((nr, nc), np.nan)
     out_idx = np.full((nr, nc), -1, dtype=np.int32)
@@ -189,18 +250,25 @@ def display_raster(th: RasterLayer, frame: tuple[float, float, float, float], ta
         state = np.full((k, block_w), sym.NODATA, dtype=np.uint8)
         inside = np.zeros((k, block_w), dtype=bool)
         inside[:rows, :wc] = True
-        fin = np.isfinite(vals)
-        nonfinite += int((~np.isfinite(raw)).sum())  # NaN/±Inf: geçerli veri gibi boyanmaz (NODATA durumu)
-        valid = inside & fin
-        if th.nodata is not None and math.isfinite(th.nodata):
-            valid &= vals != th.nodata
-        state[valid] = sym.VALID
-        if "valid_data_mask" in mask_bands:
-            mv = np.zeros((k, block_w)); mv[:rows, :wc] = mask_bands["valid_data_mask"][0].ReadAsArray(c0, rr0, wc, rows)
-            state[(state == sym.VALID) & (mv == 0)] = sym.NODATA
-        if "quality_exclusion_mask" in mask_bands:
-            mq = np.zeros((k, block_w)); mq[:rows, :wc] = mask_bands["quality_exclusion_mask"][0].ReadAsArray(c0, rr0, wc, rows)
-            state[inside & (mq != 0) & (state != sym.NODATA)] = sym.QUALITY_EXCLUDED
+        pre_idx = None
+        if precoded is not None:
+            codes = np.full((k, block_w), sym.NODATA * CODE_BASE, dtype=np.int64)
+            codes[:rows, :wc] = raw.astype(np.int64)
+            state = (codes // CODE_BASE).astype(np.uint8)
+            pre_idx = (codes % CODE_BASE - 1).astype(np.int32)
+        else:
+            fin = np.isfinite(vals)
+            nonfinite += int((~np.isfinite(raw)).sum())  # NaN/±Inf: geçerli veri gibi boyanmaz (NODATA durumu)
+            valid = inside & fin
+            if th.nodata is not None and math.isfinite(th.nodata):
+                valid &= vals != th.nodata
+            state[valid] = sym.VALID
+            mv = mq = None
+            if "valid_data_mask" in mask_bands:
+                mv = np.zeros((k, block_w)); mv[:rows, :wc] = mask_bands["valid_data_mask"][0].ReadAsArray(c0, rr0, wc, rows)
+            if "quality_exclusion_mask" in mask_bands:
+                mq = np.zeros((k, block_w)); mq[:rows, :wc] = mask_bands["quality_exclusion_mask"][0].ReadAsArray(c0, rr0, wc, rows)
+            _apply_raster_masks(state, inside, mv, mq)
         if mem_layers:
             bgt = (x0g + c0 * dx, dx, 0.0, y0g + rr0 * dy, 0.0, dy)
             for name, (_ds, lyr) in mem_layers.items():
@@ -214,16 +282,22 @@ def display_raster(th: RasterLayer, frame: tuple[float, float, float, float], ta
                 elif name == "water":
                     state[inside & m & (state != sym.OUTSIDE_DOMAIN)] = sym.WATER
                 elif name == "surface":
-                    state[inside & ~m & (state == sym.VALID)] = sym.UNKNOWN_SURFACE
+                    state[inside & ~m & np.isin(state, CLASS_STATES)] = sym.UNKNOWN_SURFACE
         state[~inside] = sym.NODATA
-        v_ok = state == sym.VALID
-        if v_ok.any():
-            src_min = min(src_min, float(vals[v_ok].min())); src_max = max(src_max, float(vals[v_ok].max()))
-            sample.append(vals[v_ok][:: max(1, int(v_ok.sum() // 2000))])
+        if pre_idx is not None:
+            pre_idx[~np.isin(state, CLASS_STATES)] = -1
+            # kaynak sayımları: sınıflamadan önceki anlamla (aralık dışı hücreler de geçerli veridir)
+            cnt_state = np.where(np.isin(state, CLASS_STATES), sym.VALID, state)
+        else:
+            cnt_state = state
+            v_ok = state == sym.VALID
+            if v_ok.any():
+                src_min = min(src_min, float(vals[v_ok].min())); src_max = max(src_max, float(vals[v_ok].max()))
+                sample.append(vals[v_ok][:: max(1, int(v_ok.sum() // 2000))])
         for c in range(n_codes):
-            src_counts[c] += int(((state == c) & inside).sum())
+            src_counts[c] += int(((cnt_state == c) & inside).sum())
         if classify_at_source:
-            idx, state = mapping.classify(vals, state)
+            idx, state = (pre_idx, state) if pre_idx is not None else mapping.classify(vals, state)
             src_classes.update(int(x) for x in np.unique(idx[idx >= 0]))
             # çoğunluk: sınıf indeksi (geçerli/uzatılmış hücreler) ve durum ayrı ayrı
             blk_i = idx.reshape(k, nc, k).transpose(1, 0, 2).reshape(nc, k * k)
@@ -269,6 +343,12 @@ def display_raster(th: RasterLayer, frame: tuple[float, float, float, float], ta
                        else "k×k mean of VALID cells (mask-aware) then classification"),
         "non_finite_source_cells": nonfinite,
     }
+    if precoded is not None:
+        stats.update({k: precoded[k] for k in ("source_min", "source_max", "non_finite_source_cells", "source_classes")})
+        stats["classification_grid"] = precoded["classification_grid"]
+        stats["source_counts_grid"] = "display reprojection grid (after mode reprojection of source classes)"
+        stats["resampling"] = ("source-grid classification (raster masks applied at source) + mode reprojection of "
+                               "joint state/class codes + k×k majority")
     stats["sample"] = np.concatenate(sample) if sample else np.empty(0)
     return DisplayRaster(rgba, ex, k, out_idx, out_state, stats)
 
@@ -285,14 +365,70 @@ def count_nonfinite(th: RasterLayer) -> dict[str, int]:
     return {"nan": nan, "inf": inf}
 
 
-def warp_to_frame(th: RasterLayer, display: osr.SpatialReference, frame: tuple[float, float, float, float],
-                  target_px: int, resample: str) -> RasterLayer:
-    """Farklı CRS'teki rasterı görüntü kafesine taşır (yalnız yetkili koordinat işlemi sonrası çağrılır)."""
+def operation_warp_options(operation: dict[str, Any] | None) -> dict[str, Any]:
+    """Kayıtlı ve yetkilendirilmiş koordinat işlemini GDAL Warp'a bağlar.
+
+    ``transformation``: seçilen PROJ boru hattı (``coordinateOperation``) ve ballpark KAPALI; böylece uygulanan
+    işlem manifestteki doğruluk/yetki kaydıyla aynıdır. ``conversion_only``/``identity``: ballpark kapalı (aynı datum).
+    Yetkisiz işlem yalnız ``local_provisional_preview`` için ballpark ile uygulanır (çözümlemede kayıtlı)."""
+    if operation is None:
+        return {"transformerOptions": ["ALLOW_BALLPARK=NO"]}
+    if not operation.get("authorized"):
+        return {"transformerOptions": ["ALLOW_BALLPARK=YES"]}
+    pipe = (operation.get("selected") or {}).get("proj_pipeline")
+    if operation.get("kind") == "transformation":
+        if not pipe:
+            raise CartographyError("authorized_operation_not_bound", operation.get("layer_id"))
+        return {"coordinateOperation": pipe, "transformerOptions": ["ALLOW_BALLPARK=NO"]}
+    return {"transformerOptions": ["ALLOW_BALLPARK=NO"]}
+
+
+def _frame_size(frame: tuple[float, float, float, float], target_px: int) -> tuple[int, int]:
     w = max(1, target_px)
-    h = max(1, int(round(w * (frame[3] - frame[1]) / (frame[2] - frame[0]))))
+    return w, max(1, int(round(w * (frame[3] - frame[1]) / (frame[2] - frame[0]))))
+
+
+def warp_to_frame(th: RasterLayer, display: osr.SpatialReference, frame: tuple[float, float, float, float],
+                  target_px: int, resample: str, operation: dict[str, Any] | None = None) -> RasterLayer:
+    """Farklı CRS'teki rasterı görüntü kafesine taşır (yalnız yetkili koordinat işlemi sonrası çağrılır).
+    ``operation``: çözümlemenin bu katman için kaydettiği koordinat işlemi (uygulanan işlem odur)."""
+    w, h = _frame_size(frame, target_px)
     nd = th.nodata if th.nodata is not None else -3.4e38
     src_srs = th.crs.Clone(); src_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
     out = gdal.Warp("", th.ds, format="MEM", outputBounds=frame, width=w, height=h,
                     dstSRS=display.ExportToWkt(), srcSRS=src_srs.ExportToWkt(), resampleAlg=resample,
-                    srcBands=[th.band], dstBands=[1], srcNodata=nd, dstNodata=nd, outputType=gdal.GDT_Float64)
+                    srcBands=[th.band], dstBands=[1], srcNodata=nd, dstNodata=nd, outputType=gdal.GDT_Float64,
+                    **operation_warp_options(operation))
     return RasterLayer(th.layer_id, th.role, th.kind, out, 1, display, th.prov, nodata=nd)
+
+
+def warp_codes_to_frame(codes: RasterLayer, display: osr.SpatialReference, frame: tuple[float, float, float, float],
+                        target_px: int, operation: dict[str, Any] | None) -> RasterLayer:
+    """``classify_to_codes`` kod rasterını çoğunluk (mode) ile görüntü kafesine taşır. Kaynak dışı alan NODATA kodu
+    alır; kaynak NODATA/maske kodları da çoğunluğa katılır (yalnız geçerli hücreler sınıf kazanmaz)."""
+    w, h = _frame_size(frame, target_px)
+    src_srs = codes.crs.Clone(); src_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    out = gdal.Warp("", codes.ds, format="MEM", outputBounds=frame, width=w, height=h,
+                    dstSRS=display.ExportToWkt(), srcSRS=src_srs.ExportToWkt(), resampleAlg="mode",
+                    srcBands=[codes.band], dstBands=[1], outputType=gdal.GDT_Int32,
+                    warpOptions=[f"INIT_DEST={sym.NODATA * CODE_BASE}"], **operation_warp_options(operation))
+    return RasterLayer(codes.layer_id, codes.role, codes.kind, out, 1, display, codes.prov)
+
+
+def warp_mask_to_grid(mask: RasterLayer, like: RasterLayer, operation: dict[str, Any] | None) -> RasterLayer:
+    """Maske rasterını tematik çıktı kafesine BİREBİR (aynı geotransform, boyut, CRS) en yakın komşu ile taşır.
+    Maske kapsamı dışı: 0 (geçerli-veri maskesinde "geçersiz", kalite maskesinde "dışlanmamış")."""
+    x0, y0, x1, y1 = like.bounds()
+    src_srs = mask.crs.Clone(); src_srs.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+    kw: dict[str, Any] = {}
+    if mask.nodata is not None and math.isfinite(mask.nodata):
+        kw["srcNodata"] = mask.nodata
+    out = gdal.Warp("", mask.ds, format="MEM", outputBounds=(x0, y0, x1, y1), width=like.shape[1],
+                    height=like.shape[0], dstSRS=like.crs.ExportToWkt(), srcSRS=src_srs.ExportToWkt(),
+                    resampleAlg="near", srcBands=[mask.band], dstBands=[1], outputType=gdal.GDT_Float64,
+                    warpOptions=["INIT_DEST=0"], **kw, **operation_warp_options(operation))
+    out.SetGeoTransform(like.gt)
+    b = out.GetRasterBand(1)
+    if b.GetNoDataValue() is not None:
+        b.DeleteNoDataValue()
+    return RasterLayer(mask.layer_id, mask.role, mask.kind, out, 1, like.crs, mask.prov)

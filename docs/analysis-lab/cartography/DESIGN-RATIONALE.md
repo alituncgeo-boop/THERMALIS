@@ -24,9 +24,12 @@ yer adları **kullanılmadı**; görsel izlenmedi (tracing yok).
 | `out_of_range_low/high` | `#1B1B1B` / `#FFFFFF` | `distinct_out_of_range` ile sınıf dışı değerler ayrı ve lejantta |
 | `district_line` | beyaz, 0,16 mm, α 0,9 | renkli tematik yüzeyde en düşük görsel gürültüyle sınır |
 | `study_area_line` | lacivert 0,42 mm | analiz alanı sınırı hiyerarşide ilçe sınırının üstünde |
-| `context_no_coverage` + `coverage_hatch` | `#F7F6F2` + `#B3B0A6` 0,1 mm, 45°, 1,3 mm aralık | kaynak kapsamı dışı: kâğıda yakın, veriden ve "çalışma alanı dışı"ndan desenle ayrılır; düz kapsam kenarı kıyı gibi okunmaz (CE06-B) |
+| `context_no_coverage` + `coverage_hatch` | `#F7F6F2` + `#C6C3B9` 0,08 mm, 45°, 1,9 mm aralık | kaynak kapsamı dışı: kâğıda yakın, veriden ve "çalışma alanı dışı"ndan desenle ayrılır; düz kapsam kenarı kıyı gibi okunmaz. Kompozisyon düzeltmesinde açıklık ve aralık artırıldı: anlam (lejant örneği) korunur, görsel baskınlık azalır |
 | yazı tipi | STIX Two Text (CE06-B) | referanstaki modern akademik serif karakteri; Türkçe tam, kalın/italik yüzler; sabit, SHA'lı |
-| deniz adı aralığı | U+200A (hair space) | matplotlib harf aralığı denetimi yok; yalnız görüntü, kayıt düz adı tutar |
+| deniz adı aralığı | harfler arası U+2009 (thin space), sözcükler arası U+2003 (em space) | atlas deniz adı düzeni; matplotlib harf aralığı denetimi yok; yalnız görüntü, kayıt düz adı tutar |
+| başlık yerleşimi | tek tip desensiz zemin + 2 mm pay, yoksa çerçeve dışı bant; zemin renginde 0,5 mm kesme halesi | başlık tarama, zemin geçişi, veri ve etiketlerle kesişmez; opak kutu veri örtmez (ADR-CE-008) |
+| renk çubuğu | 9 satır yüksekliği, örnek genişliğinin 1,3 katı (yer yoksa 6,5 satır) | sürekli ölçek lejantta birincil öğe olarak okunur |
+| etiket halesi | `label_halo` 0,65 mm, sayfa rengi | tematik yüzey üstünde yer adı kontrastı |
 | ölçek etiketi boşluğu | ≥ max(1,2 mm, 1 em) | küçük puntoda (dergi 6 pt) "0 5 10" sıkışması önlenir; uzunluk ve jeodezik doğruluk değişmez, yalnız ara bölümler azalır |
 | sağ panel | konum haritası üstte, bilgi bloğu altta, lejant boş alanın ortasında | kullanılmayan dikey alan lejantın altında toplanmaz (dengeli) |
 
@@ -85,9 +88,11 @@ nötr griye çevrilir (açıklık sırası korunur). Simetrik ıraksak işaret i
 açıklıktan okunamaz: sınıflı ıraksak haritada merkez altı sınıflar −45° tarama taşır (aynı sınıflar), sürekli ıraksak
 harita monokromda engelleyicidir. Kategorik haritada en küçük ΔL* < 15 ise profil "uygun değil" olarak raporlanır.
 
-Veri kapsamı çerçeve oranına **genişletilir**, asla esnetilmez. Başlık önce veri üstündeki boş bantta denenir; veriyle
-çakışırsa çerçeve dışına taşınır. Kuzey oku + ölçek çubuğu bloğu dört köşe ve 11 kenar konumunda, çalışma alanıyla
-**sıfır** çakışma koşuluyla aranır; bulunamazsa lejant panelinden yer ayrılır, o da olmazsa engelleyici. Lejant tek
+Veri kapsamı çerçeve oranına **genişletilir**, asla esnetilmez. Başlık, çerçevenin üst %40'ında, başlık bloğunun tamamı
+ve 2 mm pay tek bir desensiz arka plan sınıfında kalacak biçimde aranır (ADR-CE-008); yoksa çerçeve dışındaki ayrılmış
+banda taşınır ve aynı haritanın tüm dil paftaları bandı kullanır. Kuzey oku + ölçek çubuğu bloğu aynı tek tip zemin
+kuralıyla önce dört köşe ve kenar konumlarında, sonra alt/üst %35 bölgede aranır; bulunamazsa lejant panelinden yer
+ayrılır, o da olmazsa veri örtmeyen kenar konumu uyarıyla kullanılır, hiçbiri yoksa engelleyici. Lejant tek
 sütun → iki sütun (etiketler sığarsa) → sıkıştırılmış satır (≥ 115 % punto) → `legend_overflow` engelleyicisi.
 
 ## 6. Dil

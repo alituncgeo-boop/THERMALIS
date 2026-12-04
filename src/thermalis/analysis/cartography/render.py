@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Sequence
 
@@ -23,6 +24,7 @@ from osgeo import gdal, ogr, osr
 
 from ..heat import crs as hcrs
 from . import geo, registry
+from . import placement as pl
 from . import symbology as sym
 from .errors import CartographyError
 from .i18n import Translator, decimals_for, upper
@@ -218,11 +220,21 @@ class RelayoutForTitle(Exception):
         self.band_mm = band_mm
 
 
-def compose_sheet(res: Any, mapping: sym.ColorMapping, locale: str, target_dpi: int) -> Sheet:
+def compose_sheet(res: Any, mapping: sym.ColorMapping, locale: str, target_dpi: int,
+                  force_title_band: bool = False) -> Sheet:
+    """``force_title_band``: başka bir dil paftası başlık bandına ihtiyaç duyduysa bu dil de aynı düzeni kullanır
+    (TR/EN paftalar arasında tutarlı kompozisyon)."""
     try:
-        return Composer(res, mapping, locale, target_dpi).compose()
+        return Composer(res, mapping, locale, target_dpi, force_title_band=force_title_band).compose()
     except RelayoutForTitle as r:
-        return Composer(res, mapping, locale, target_dpi, title_band_mm=r.band_mm).compose()
+        sheet = Composer(res, mapping, locale, target_dpi, title_band_mm=r.band_mm).compose()
+        sheet.record["title_placement"]["band_reason"] = "locale_consistency" if force_title_band else \
+            "no_clean_in_frame_position"
+        return sheet
+
+
+def uses_title_band(sheet: Sheet) -> bool:
+    return (sheet.record.get("title_placement") or {}).get("choice") == "outside_top_band"
 
 
 def _box_overlap(a: Sequence[float], b: Sequence[float], pad: float = 0.0) -> bool:
@@ -230,8 +242,10 @@ def _box_overlap(a: Sequence[float], b: Sequence[float], pad: float = 0.0) -> bo
 
 
 class Composer:
-    def __init__(self, res: Any, mapping: sym.ColorMapping, locale: str, target_dpi: int, title_band_mm: float = 0.0):
+    def __init__(self, res: Any, mapping: sym.ColorMapping, locale: str, target_dpi: int, title_band_mm: float = 0.0,
+                 force_title_band: bool = False):
         self.title_band_mm = title_band_mm
+        self.force_title_band = force_title_band
         self.res = res
         self.spec = res.spec
         self.mapping = mapping
@@ -272,7 +286,8 @@ class Composer:
 
     def text(self, x: float, y: float, s: str, element: str, *, ha: str = "left", va: str = "baseline",
              color: str | None = None, container: str = "page", rotation: float = 0.0, size: float | None = None,
-             halo: bool = False, ax: Any = None, zorder: float = 10) -> TextItem:
+             halo: bool = False, ax: Any = None, zorder: float = 10, halo_color: str | None = None,
+             halo_width_mm: float | None = None) -> TextItem:
         face = self.faces[element]
         size = size or self.F[element]
         miss = self.fonts.missing_glyphs(s, face)
@@ -290,8 +305,8 @@ class Composer:
             kw["clip_on"] = False
         t = target.text(x, y, s, **kw)
         if halo:
-            t.set_path_effects([patheffects.withStroke(linewidth=lw(self.L["label_halo"]),
-                                                       foreground=self.C["label_halo"])])
+            t.set_path_effects([patheffects.withStroke(linewidth=lw(halo_width_mm or self.L["label_halo"]),
+                                                       foreground=halo_color or self.C["label_halo"])])
         bb = t.get_window_extent(self.renderer)
         k = 25.4 / self.fig.dpi
         box = [bb.x0 * k, bb.y0 * k, bb.x1 * k, bb.y1 * k]
@@ -319,7 +334,8 @@ class Composer:
         self.sheet.blockers.extend(dict(b) for b in getattr(self.res, "blockers", []) or [])
         self._frames()
         self._map()
-        self._place_title()     # veri üstünde olmayan iç konum yoksa RelayoutForTitle
+        self._background()      # görsel arka plan sınıfları ızgarası (başlık / araç yerleşimi için)
+        self._place_title()     # tek tip temiz zeminde iç konum yoksa RelayoutForTitle (çerçeve dışı başlık bandı)
         self._plan_tools()      # çerçeve içinde veri örtmeyen yer yoksa lejant alanında yer ayrılır
         self._panel()
         self._draw_tools()
@@ -367,6 +383,9 @@ class Composer:
         cx0, cy0, cx1, cy1 = m + g, m + g, W - m - g, H - m - g
         pw = (cx1 - cx0) * self.lay["panel_fraction"]
         gap = self.lay["panel_gap_mm"]
+        self.content_top = cy1
+        # başlık bandı (iç konumda temiz zemin yoksa) yalnız harita çerçevesini aşağı alır; panel tam yüksekliğini
+        # korur (lejant alanı küçülmez), konum haritasının üst kenarı başlık bandının üst kenarıyla hizalıdır
         self.map_box = [cx0, cy0, cx1 - pw - gap, cy1 - self.title_band_mm]
         self.panel_box = [cx1 - pw, cy0, cx1, cy1]
         self.sheet.boxes["map_frame"] = list(self.map_box)
@@ -787,6 +806,10 @@ class Composer:
                                                            "features_marked": n_hatched,
                                                            "points_without_redundant_encoding": n_points_unencoded}
             self.display = None
+            # yerleşim ızgarası için tematik geometri (nokta: işaret yarıçapı kadar tamponlu)
+            r_pt = 1.1 / self.mm_per_unit
+            self.thematic_geoms = [g.Buffer(r_pt) if ogr.GT_Flatten(g.GetGeometryType()) == ogr.wkbPoint else g
+                                   for g in geoms]
             self.present_states = {sym.STATE_NAMES[int(s)] for s in np.unique(state)}
             fin = arr[np.isfinite(arr)]
             self.sheet.record["thematic"] = {"layer_id": th.layer_id, "type": "vector", "features": len(geoms),
@@ -894,7 +917,7 @@ class Composer:
         self.sheet.record["projection_text"]["on_sheet"] = proj
         self.sheet.record["projection_text"]["authority_code_policy"] = \
             "shown only when the display CRS carries a verified authority code; otherwise omitted on the sheet"
-        src = "; ".join(a[key] for a in self.res.attribution)
+        src = "; ".join(self._sheet_sources(key))
         if self.lay.get("info_style") == "compact":
             for ln in self.wrap(self.tr.t("panel.projection") + ": " + proj, "panel_text", width):
                 out.append((ln, "panel_text"))
@@ -907,6 +930,28 @@ class Composer:
         out.append((self.tr.t("panel.source"), "panel_heading"))
         for ln in self.wrap(src, "panel_text", width):
             out.append((ln, "panel_text"))
+        return out
+
+    def _sheet_sources(self, key: str) -> list[str]:
+        """Paftadaki kaynak satırları. Otomatik "<kod>: sağlayıcı doğrulanmamış" satırı, aynı kodu VE doğrulanmamış
+        durumu zaten açıkça yazan bir kaynak satırı varsa paftada tekrarlanmaz (bilgi kaybı yok: kod ve durum
+        paftada kalır). Manifest ve altyazı tam listeyi korur."""
+        from .resolve import UNVERIFIED_PROVIDER, UNVERIFIED_STEM
+        ents = [a[key] for a in self.res.attribution]
+        suffix, stem = f": {UNVERIFIED_PROVIDER[key]}", UNVERIFIED_STEM[key]
+        out, omitted = [], []
+        for i, e in enumerate(ents):
+            if e.endswith(suffix):
+                code = e[: -len(suffix)]
+                pat = re.compile(rf"(?<![\w]){re.escape(code)}(?![\w])")
+                if code and any(j != i and pat.search(o) and stem in o for j, o in enumerate(ents)):
+                    omitted.append(e)
+                    continue
+            out.append(e)
+        self.sheet.record["source_text"] = {
+            "policy": "automatic unverified-provider lines are not repeated when another source line already names "
+                      "the same dataset code and states that it is unverified; manifest and caption keep all entries",
+            "shown": out, "omitted_as_redundant": omitted}
         return out
 
     # --- lejant ---------------------------------------------------------------------------------------------------------
@@ -1025,7 +1070,12 @@ class Composer:
             avail -= self.tp["block_h"] + 2.0
         has_cbar = any(it["type"] == "colorbar" for it in items)
         n_rows = sum(1 for it in items if it["type"] != "colorbar")
-        cbar_h = row * 6.5 if has_cbar else 0.0
+        # sürekli renk çubuğu: yer varsa daha uzun ve geniş (belirginlik); yoksa önceki asgari boyut
+        cbar_rows = float(self.SP.get("colorbar_rows", 6.5))
+        if has_cbar and cbar_rows * row + n_rows * row > avail:
+            cbar_rows = 6.5
+        cbar_h = row * cbar_rows if has_cbar else 0.0
+        cbar_w = sw * float(self.SP.get("colorbar_width_factor", 1.0))
         needed = cbar_h + n_rows * row
         lab_w = max((self.measure(it["label"], "legend_label")[0] for it in items if it["type"] != "colorbar"),
                     default=0.0)
@@ -1057,7 +1107,7 @@ class Composer:
                 y = start_y
             xs = x0 + pad + c * col_w
             if it["type"] == "colorbar":
-                y = self._colorbar(xs, y, sw, row * 6.5 - gap)
+                y = self._colorbar(xs, y, cbar_w, cbar_h - gap)
                 lowest = min(lowest, y)
                 continue
             y -= row
@@ -1371,6 +1421,78 @@ class Composer:
         inter = self._rect_display(b).Intersection(self.study_union)
         return 0.0 if inter is None or inter.IsEmpty() else inter.GetArea() * self.mm_per_unit ** 2
 
+    # --- görsel arka plan ızgarası -------------------------------------------------------------------------------------
+    BG_CELL_MM = 0.25
+
+    def _background(self) -> None:
+        """Harita çerçevesinin görsel arka plan sınıfları (0,25 mm hücre; çizim sırasıyla aynı geometriler).
+        Yasak sınıflar (kapsam dışı tarama, tematik veri/çalışma alanı) en son ve ``ALL_TOUCHED`` ile yakılır:
+        kenar hücreleri korumacı biçimde yasak sayılır."""
+        mb = self.map_box
+        cell = self.BG_CELL_MM
+        nx = int(math.ceil((mb[2] - mb[0]) / cell)); ny = int(math.ceil((mb[3] - mb[1]) / cell))
+        ds = gdal.GetDriverByName("MEM").Create("", nx, ny, 1, gdal.GDT_Byte)
+        u = cell / self.mm_per_unit
+        ds.SetGeoTransform((self.frame[0], u, 0, self.frame[3], 0, -u))
+        ds.SetProjection(self.res.display_crs.ExportToWkt())
+
+        def burn(geoms: list[ogr.Geometry], value: int, touched: bool) -> None:
+            geoms = [g for g in geoms if g is not None and not g.IsEmpty()]
+            if not geoms:
+                return
+            _ds, lyr = _mem_layer(geoms, self.res.display_crs)
+            gdal.RasterizeLayer(ds, [1], lyr, burn_values=[value],
+                                options=["ALL_TOUCHED=TRUE"] if touched else [])
+
+        feats = lambda role: [g for lid in self.by_role.get(role, []) for g, _ in self._vec(lid).features]  # noqa: E731
+        burn(feats("sea"), pl.BG_SEA, False)
+        burn(feats("context_land"), pl.BG_LAND, False)
+        burn(feats("inland_water"), pl.BG_INLAND, False)
+        if getattr(self, "uncovered", None) is not None:
+            burn([self.uncovered], pl.BG_NO_COVERAGE, True)
+        burn([self.study_union] + list(getattr(self, "thematic_geoms", [])), pl.BG_DATA, True)
+        arr = ds.ReadAsArray().astype(np.uint8)
+        self.bg = pl.BackgroundGrid(arr, cell, (mb[0], mb[3] - ny * cell, mb[0] + nx * cell, mb[3]))
+        self.bg_allowed = pl.allowed_classes(self.mapping.color_mode == "monochrome")
+        vals, n = np.unique(arr, return_counts=True)
+        self.sheet.record["background_grid"] = {
+            "cell_mm": cell, "method": "rasterized from the drawn context, coverage, study-area and thematic geometries "
+                                        "(forbidden classes burned last with ALL_TOUCHED)",
+            "allowed_for_title_and_tools": [pl.BG_NAMES[c] for c in self.bg_allowed],
+            "class_cells": {pl.BG_NAMES[int(v)]: int(k) for v, k in zip(vals, n)}}
+
+    def _bg_colour(self, code: int | None) -> str | None:
+        return {pl.BG_OUTSIDE: self.C["context_outside"], pl.BG_SEA: self.C["sea"],
+                pl.BG_LAND: self.C["reference_land"], pl.BG_INLAND: self.C["inland_water"]}.get(code)  # type: ignore[arg-type]
+
+    def _box_verification(self, box: Sequence[float]) -> dict[str, Any]:
+        """Izgaradan BAĞIMSIZ vektör denetimi: kutunun çalışma alanı, tematik geometri ve kapsam dışı taramayla
+        kesişim alanı (mm²) + ızgara sınıf sayımları."""
+        mb = self.map_box
+        inside = not (box[2] <= mb[0] or box[0] >= mb[2] or box[3] <= mb[1] or box[1] >= mb[3])
+        out: dict[str, Any] = {"intersects_map_frame": inside}
+        if not inside:
+            out.update({"data_overlap_mm2": 0.0, "no_coverage_overlap_mm2": 0.0, "background_counts": {},
+                        "background_uniform": True, "background": "page (outside map frame)"})
+            return out
+        r = self._rect_display(box)
+
+        def area(g: ogr.Geometry | None) -> float:
+            if g is None or g.IsEmpty():
+                return 0.0
+            try:
+                i = r.Intersection(_valid(g))
+            except RuntimeError:
+                return float("inf")
+            return 0.0 if i is None or i.IsEmpty() else i.GetArea() * self.mm_per_unit ** 2
+        data = area(self.study_union) + sum(area(g) for g in getattr(self, "thematic_geoms", []))
+        counts = self.bg.counts(box)
+        u = pl.uniform_class(self.bg, box, self.bg_allowed)
+        out.update({"data_overlap_mm2": round(data, 4), "no_coverage_overlap_mm2": round(area(getattr(self, "uncovered", None)), 4),
+                    "background_counts": counts, "background_uniform": u is not None,
+                    "background": pl.BG_NAMES[u] if u is not None else None})
+        return out
+
     def _title_block(self) -> tuple[list[tuple[str, str]], float, float]:
         pr = self.spec["presentation"]
         key = "tr" if self.locale.startswith("tr") else "en"
@@ -1396,52 +1518,80 @@ class Composer:
         h = sum(self.line_h(el) for _, el in rows) + 2.5
         return rows, w, h
 
+    TITLE_ZONE_FRACTION = 0.4   # iç başlık yalnız çerçevenin üst %40'ında (atlas hiyerarşisi)
+    TITLE_DX_WEIGHT = 0.35      # yatay merkezden uzaklık maliyeti (mm başına), üstten uzaklığa göre
+
+    def _title_band_height(self, th: float) -> float:
+        """Çerçeve dışı başlık bandı: üst graticule etiket satırı + boşluk payı + başlık bloğu."""
+        return self.SP["graticule_label_gap"] + self.line_h("graticule_label") + 1.0 + self.SP["title_clearance"] + th
+
     def _place_title(self) -> None:
+        """Uyarlanır başlık yerleşimi. Başlık + alt çizgi + alt başlık/işaret satırlarının TAM kutusu, fiziksel boşluk
+        payıyla genişletilerek değerlendirilir; kutu tek tip, desensiz bir zeminde (çalışma alanı, tematik veri,
+        kapsam dışı tarama ve zemin geçişi olmadan) olmalıdır. Uygun iç konum yoksa harita ve panel aşağı alınır,
+        başlık çerçeve dışındaki ayrılmış banda yazılır. Opak başlık kutusu kullanılmaz; harfler yalnız kendi
+        zemin renginde ince bir kesme halesi taşır (altından geçen ince graticule çizgilerini harf içinde keser)."""
         rows, tw, th = self._title_block()
         mb = self.map_box
         inset = self.SP["title_inset"]
+        clr = self.SP["title_clearance"]
         maxw = (mb[2] - mb[0]) - 2 * inset
         if tw > maxw:
             self.sheet.blockers.append({"code": "title_too_long", "element": "title", "width_mm": round(tw, 1),
                                         "available_mm": round(maxw, 1)})
-        cands = {
-            "in_frame_top_center": [(mb[0] + mb[2]) / 2 - tw / 2 - 2, mb[3] - inset - th, (mb[0] + mb[2]) / 2 + tw / 2 + 2, mb[3] - inset],
-            "in_frame_top_left": [mb[0] + inset, mb[3] - inset - th, mb[0] + inset + tw + 4, mb[3] - inset],
-            "in_frame_top_right": [mb[2] - inset - tw - 4, mb[3] - inset - th, mb[2] - inset, mb[3] - inset],
-            "in_frame_bottom_center": [(mb[0] + mb[2]) / 2 - tw / 2 - 2, mb[1] + inset, (mb[0] + mb[2]) / 2 + tw / 2 + 2, mb[1] + inset + th],
-        }
-        choice, scores = None, {}
+        bw, bh = tw + 4.0, th
+        cxf = (mb[0] + mb[2]) / 2
+        search: dict[str, Any] = {"allowed_backgrounds": [pl.BG_NAMES[c] for c in self.bg_allowed],
+                                  "zone": f"upper {self.TITLE_ZONE_FRACTION:.0%} of the map frame",
+                                  "cost": f"distance below top inset + {self.TITLE_DX_WEIGHT} x horizontal offset"}
+        bg_code = None
+        if self.title_band_mm == 0 and self.force_title_band:
+            raise RelayoutForTitle(self._title_band_height(th))
         if self.title_band_mm == 0:
-            for name, b in cands.items():
-                if b[0] < mb[0] or b[2] > mb[2]:
-                    scores[name] = None; continue
-                a = self._overlap_area(b)
-                scores[name] = round(a, 3)
-                if a == 0.0 and choice is None:
-                    choice = name
-            if choice is None:  # verinin üstünü kapatmayan iç konum yok → başlık bandıyla yeniden kur
-                raise RelayoutForTitle(th + 3.0)
-            b = cands[choice]
+            top_lim = mb[3] - inset
+            zone = self.TITLE_ZONE_FRACTION * (mb[3] - mb[1])
+
+            def cost(x0: np.ndarray, y0: np.ndarray, x1: np.ndarray, y1: np.ndarray) -> np.ndarray:
+                tx0, ty0, tx1, ty1 = x0 + clr, y0 + clr, x1 - clr, y1 - clr
+                fits = (tx0 >= mb[0] + inset - 1e-9) & (tx1 <= mb[2] - inset + 1e-9) & (ty1 <= top_lim + 1e-9)
+                dt = top_lim - ty1
+                return np.where(fits & (dt <= zone), dt + self.TITLE_DX_WEIGHT * np.abs((tx0 + tx1) / 2 - cxf), np.inf)
+            hit = pl.best_box(self.bg, bw + 2 * clr, bh + 2 * clr, self.bg_allowed, cost)
+            if hit is None:
+                raise RelayoutForTitle(self._title_band_height(th))
+            fb = hit["box_mm"]
+            b = [fb[0] + clr, fb[1] + clr, fb[2] - clr, fb[3] - clr]
+            choice, bg_code = "in_frame_clean_background", hit["background_code"]
+            search.update({k: hit[k] for k in ("background_class", "cost", "clear_positions")})
         else:
             choice = "outside_top_band"
-            b = [(mb[0] + mb[2]) / 2 - tw / 2 - 2, mb[3] + 1.5, (mb[0] + mb[2]) / 2 + tw / 2 + 2, mb[3] + 1.5 + th]
+            b = [cxf - bw / 2, self.content_top - bh, cxf + bw / 2, self.content_top]
+            search["result"] = "no clean in-frame position; dedicated title band above the map frame"
+        cb = [b[0] - clr, b[1] - clr, b[2] + clr, b[3] + clr]
         self.sheet.boxes["title"] = b
-        cx = (b[0] + b[2]) / 2 if "center" in choice or choice == "outside_top_band" else (b[0] + 2 if "left" in choice else b[2] - 2)
-        ha = "center" if ("center" in choice or choice == "outside_top_band") else ("left" if "left" in choice else "right")
+        self.title_clear_box = cb
+        cx = (b[0] + b[2]) / 2
+        halo = self._bg_colour(bg_code)
         y = b[3] - 0.5
         for i, (s, el) in enumerate(rows):
             y -= self.line_h(el)
             col = self.C["secondary_ink"] if el in ("subtitle", "marker") else self.C["primary_ink"]
-            self.text(cx, y + 0.28 * self.line_h(el), s, el, ha=ha, color=col, container="title")
+            self.text(cx, y + 0.28 * self.line_h(el), s, el, ha="center", color=col, container="title",
+                      halo=halo is not None, halo_color=halo, halo_width_mm=self.L["title_knockout"])
             if el == "title" and (i + 1 == len(rows) or rows[i + 1][1] != "title"):
                 y -= 1.6
-                rule_w = min(tw, (b[2] - b[0]) - 4)
-                rx = cx - rule_w / 2 if ha == "center" else (cx if ha == "left" else cx - rule_w)
-                self.page.plot([rx, rx + rule_w], [y + 0.9, y + 0.9], color=self.C["primary_ink"],
+                rule_w = min(tw, bw - 4)
+                self.page.plot([cx - rule_w / 2, cx + rule_w / 2], [y + 0.9, y + 0.9], color=self.C["primary_ink"],
                                lw=lw(self.L["title_rule"]), zorder=23)
-        self.sheet.record["title_placement"] = {"choice": choice, "candidate_overlap_mm2": scores,
-                                                "title_lines": sum(1 for _, el in rows if el == "title"),
-                                                "data_overlap_mm2": 0.0 if choice != "outside_top_band" else None}
+        ver = self._box_verification(cb)
+        self.sheet.record["title_placement"] = {
+            "choice": choice, "policy": "adaptive: whole title block + clearance on one uniform, unpatterned background "
+                                        "inside the frame, else a dedicated band outside the map frame",
+            "box_mm": [round(v, 3) for v in b], "clearance_mm": clr,
+            "clearance_box_mm": [round(v, 3) for v in cb], "search": search,
+            "knockout_halo": halo, "opaque_box": False,
+            "title_lines": sum(1 for _, el in rows if el == "title"),
+            "data_overlap_mm2": ver["data_overlap_mm2"], "verification": ver}
 
     def _plan_tools(self) -> None:
         mb = self.map_box
@@ -1477,18 +1627,48 @@ class Composer:
             for i in range(1, 12):
                 x = mb[0] + inset + span * i / 12
                 cands[f"in_frame_{edge}_slide_{i:02d}"] = [x, yb, x + block_w, yb + block_h]
-        choice, scores = None, {}
+        # sıra: (1) köşe/kenar adayları tek tip temiz zeminde; (2) alt/üst %35 bölgede ızgara araması (tek tip
+        # zemin); (3) lejant panelinde ayrılmış alan (_legend); (4) son çare: veri örtmeyen ama zemini tek tip olmayan
+        # kenar adayı (uyarı bulgusu). Başlık kutusu boşluk payıyla birlikte dolu sayılır.
+        clr = self.SP["tools_clearance"]
+        grid = pl.BackgroundGrid(self.bg.classes.copy(), self.bg.cell_mm, self.bg.frame_mm)
+        grid.mark(self.title_clear_box)
+        choice, scores, fallback, bg = None, {}, None, None
         for name, b in cands.items():
-            if _box_overlap(b, self.sheet.boxes["title"], 1.0):
+            if _box_overlap(b, self.title_clear_box, 0.0):
                 scores[name] = "title_collision"; continue
             a = self._overlap_area(b)
-            scores[name] = round(a, 3)
-            if a == 0.0:
-                choice = name
+            u = pl.uniform_class(grid, [b[0] - clr, b[1] - clr, b[2] + clr, b[3] + clr], self.bg_allowed)
+            scores[name] = {"data_overlap_mm2": round(a, 3), "uniform_background": pl.BG_NAMES[u] if u is not None else None}
+            if a == 0.0 and fallback is None:
+                fallback = name
+            if a == 0.0 and u is not None:
+                choice, bg = name, u
                 break
+        if choice is None:
+            zone = 0.35 * (mb[3] - mb[1])
+            x_lo, x_hi = mb[0] + inset, mb[2] - inset
+
+            def cost(x0: np.ndarray, y0: np.ndarray, x1: np.ndarray, y1: np.ndarray) -> np.ndarray:
+                bx0, by0, bx1, by1 = x0 + clr, y0 + clr, x1 - clr, y1 - clr
+                fits = (bx0 >= x_lo - 1e-9) & (bx1 <= x_hi + 1e-9) & (by0 >= mb[1] + inset - 1e-9) \
+                    & (by1 <= mb[3] - inset + 1e-9)
+                side = np.minimum(bx0 - x_lo, x_hi - bx1)
+                db, dt = by0 - (mb[1] + inset), (mb[3] - inset) - by1
+                c = np.where(db <= zone, db + 0.5 * side, np.where(dt <= zone, 200.0 + dt + 0.5 * side, np.inf))
+                return np.where(fits, c, np.inf)
+            hit = pl.best_box(grid, block_w + 2 * clr, block_h + 2 * clr, self.bg_allowed, cost)
+            if hit is not None:
+                fb = hit["box_mm"]
+                cands["in_frame_clean_background_search"] = [fb[0] + clr, fb[1] + clr, fb[0] + clr + block_w,
+                                                             fb[1] + clr + block_h]
+                choice, bg = "in_frame_clean_background_search", hit["background_code"]
+                scores[choice] = {"data_overlap_mm2": round(self._overlap_area(cands[choice]), 3),
+                                  "uniform_background": hit["background_class"], "cost": hit["cost"]}
         self.tp = {"choice": choice, "box": cands[choice] if choice else None, "scores": scores,
                    "block_w": block_w, "block_h": block_h, "sb0": sb0, "bar_mm": bar_mm, "lab_h": lab_h,
-                   "ref_c": ref_c, "panel_box": None, "nw": nw, "nh": nh}
+                   "ref_c": ref_c, "panel_box": None, "nw": nw, "nh": nh, "background": bg,
+                   "fallback": fallback, "fallback_box": cands[fallback] if fallback else None}
 
     def _draw_tools(self) -> None:
         mb = self.map_box
@@ -1502,6 +1682,11 @@ class Composer:
                 # çerçevede veri örtmeyen yer yok: lejant çerçevesinde AYRILMIŞ alan; referans konum = çerçeve merkezi
                 choice, b = "panel", tp["panel_box"]
                 self.sheet.findings.append({"code": "tools_placed_in_reserved_legend_space", "blocking": False})
+            elif tp.get("fallback"):
+                choice, b = tp["fallback"], tp["fallback_box"]
+                self.sheet.findings.append({"code": "tools_on_non_uniform_background", "blocking": False,
+                                            "detail": "no clean in-frame position and no panel space; data-free edge "
+                                                      "position used"})
             else:
                 choice = "blocked"
                 b = [mb[0] + self.SP["element_inset"], mb[1] + self.SP["element_inset"],
@@ -1539,7 +1724,11 @@ class Composer:
             self._scale_bar(sx, sy, sb)
             sb["placement"] = choice
             self.sheet.record["scale_bar"] = sb
-        self.sheet.record["tools_placement"] = {"choice": choice, "candidate_overlap_mm2": scores}
+        clr = self.SP["tools_clearance"]
+        ver = self._box_verification([b[0] - clr, b[1] - clr, b[2] + clr, b[3] + clr]) if choice != "panel" else \
+            {"background_uniform": True, "background": "legend panel (reserved space)", "data_overlap_mm2": 0.0}
+        self.sheet.record["tools_placement"] = {"choice": choice, "candidate_scores": scores, "clearance_mm": clr,
+                                                "verification": ver}
 
     def _to_mm(self, x: float, y: float) -> tuple[float, float]:
         mb = self.map_box
@@ -1550,7 +1739,7 @@ class Composer:
         etiketler QA kanıtına yazılır (coğrafi kapsam kaybı olmaz, yalnız etiket atlanır)."""
         pr = self.spec["presentation"]
         mb = self.map_box
-        obstacles = [self.sheet.boxes["title"]]
+        obstacles = [self.title_clear_box]   # başlık + fiziksel boşluk payı
         if self.sheet.record.get("tools_placement", {}).get("choice") != "panel":
             obstacles.append(self.sheet.boxes["north_scale"])
         placed: list[list[float]] = []
@@ -1673,9 +1862,12 @@ class Composer:
     def _tracked(self, s: str) -> str:
         """Harf aralığı (atlas deniz adları): matplotlib izleme desteklemez; harfler arasına kıl boşluk (U+200A)
         eklenir. Yalnız görünüm; kayıtlarda özgün ad tutulur."""
-        if self.style["typography"].get("water_label_tracking") != "hair_space":
+        mode = self.style["typography"].get("water_label_tracking")
+        sp = {"hair_space": "\u200a", "thin_space": "\u2009"}.get(mode)
+        if sp is None:
             return s
-        return " ".join(s)
+        # harfler arası izleme; sözcükler arasında em boşluğu (atlas deniz adı düzeni)
+        return "\u2003".join(sp.join(w) for w in s.split(" "))
 
     def _north_arrow(self, cx: float, cy: float, w: float, h: float, ang: float) -> None:
         a = math.radians(-ang)
@@ -1756,7 +1948,7 @@ class Composer:
         step = self.grat["step_deg"]
         d = decimals_for([step, step * 2, step * 3])
         gap = self.SP["graticule_label_gap"]
-        placed: list[list[float]] = [self.sheet.boxes["title"]]
+        placed: list[list[float]] = [self.title_clear_box]
         out = []
         for lab in self.grat["labels"]:
             xm = mb[0] + (lab["x"] - self.frame[0]) * self.mm_per_unit

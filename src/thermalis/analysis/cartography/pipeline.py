@@ -19,7 +19,7 @@ from . import symbology as sym
 from .errors import CartographyError
 from .i18n import Translator
 from .layers import RasterLayer
-from .render import compose_sheet
+from .render import compose_sheet, uses_title_band
 from .resolve import ResolveContext, resolve_map_inputs
 from .spec import locales_of, validate_comparison_group, validate_map_spec
 
@@ -253,8 +253,14 @@ def render_map(spec: dict[str, Any], ctx: ResolveContext | None, out_root: Path,
     stage = bundle.Stage(Path(out_root), spec["governance"]["output_class"], spec["identity"]["map_id"], pres_id)
     sheets, artifacts, captions = [], [], {}
     try:
+        composed = {loc: compose_sheet(res, mapping, loc, target_dpi) for loc in locales_of(spec)}
+        if any(uses_title_band(s) for s in composed.values()):
+            # TR/EN tutarlılığı: bir dil çerçeve dışı başlık bandı gerektirdiyse tüm diller aynı düzeni kullanır
+            composed = {loc: s if uses_title_band(s) else compose_sheet(res, mapping, loc, target_dpi,
+                                                                        force_title_band=True)
+                        for loc, s in composed.items()}
         for loc in locales_of(spec):
-            sheet = compose_sheet(res, mapping, loc, target_dpi)
+            sheet = composed[loc]
             sheets.append(sheet)
             qa.sheet_checks(q, sheet, res, mapping)
             for prof_id in profiles:

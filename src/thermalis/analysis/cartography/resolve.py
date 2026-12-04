@@ -184,7 +184,12 @@ def source_attribution(desc: dict[str, Any]) -> dict[str, str]:
         return {"tr": owner, "en": owner}
     did = str(desc.get("dataset_id") or "")
     code = did.split("/")[1].split("_")[0] if did.count("/") >= 1 else did
-    return {"tr": f"{code}: sağlayıcı doğrulanmamış", "en": f"{code}: provider unverified"}
+    return {k: f"{code}: {v}" for k, v in UNVERIFIED_PROVIDER.items()}
+
+
+# otomatik "sağlayıcı doğrulanmamış" kaynak satırı (paftada tekrar ayıklaması bu metinlere dayanır)
+UNVERIFIED_PROVIDER = {"tr": "sağlayıcı doğrulanmamış", "en": "provider unverified"}
+UNVERIFIED_STEM = {"tr": "doğrulanmamış", "en": "unverified"}
 
 
 def data_source_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str, role: str, kind: str, band: int

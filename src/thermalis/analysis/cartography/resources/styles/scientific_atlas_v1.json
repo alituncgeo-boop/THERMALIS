@@ -1,7 +1,7 @@
 {
   "schema": "thermalis.cartography.style/1",
   "id": "SCIENTIFIC_ATLAS_V1",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "status": "candidate",
   "approval": {"owner_visual_acceptance": "PENDING", "approved_at": null, "approval_ref": null},
   "description": "Premium academic atlas profile derived from the owner's design reference (layout, hierarchy, typography character only; no data, colours of data, geometry, EPSG code or values are taken from the reference).",
@@ -20,7 +20,7 @@
     "quality_excluded": "#7C7C7C",
     "outside_domain": "#EDECE6",
     "context_no_coverage": "#F7F6F2",
-    "coverage_hatch": "#B3B0A6",
+    "coverage_hatch": "#C6C3B9",
     "unknown_surface": "#D9CDB8",
     "out_of_range_low": "#1B1B1B",
     "out_of_range_high": "#FFFFFF",
@@ -51,13 +51,14 @@
     "neighborhood": 0.07,
     "context": 0.14,
     "water_outline": 0.08,
-    "coverage_hatch": 0.1,
+    "coverage_hatch": 0.08,
     "graticule": 0.1,
     "graticule_tick": 0.15,
     "locator_country": 0.14,
     "locator_highlight": 0.35,
     "scale_bar_outline": 0.18,
-    "label_halo": 0.5
+    "label_halo": 0.65,
+    "title_knockout": 0.5
   },
   "line_alpha": {"district": 0.9, "neighborhood": 0.55, "graticule": 0.45},
   "typography": {
@@ -65,8 +66,8 @@
     "faces": {"title": "bold", "subtitle": "italic", "legend_title": "bold", "legend_label": "regular",
               "panel_text": "regular", "panel_heading": "bold", "graticule_label": "regular", "scale_label": "regular",
               "north_label": "bold", "place_label": "italic", "marker": "bold", "locator_label": "bold", "water_label": "italic"},
-    "water_label_tracking": "hair_space",
-    "letter_spacing_note": "matplotlib has no tracking control; sea names are letter-spaced with U+200A HAIR SPACE between characters (display only; records keep the plain name)"
+    "water_label_tracking": "thin_space",
+    "letter_spacing_note": "matplotlib has no tracking control; sea names are letter-spaced with U+2009 THIN SPACE between characters and U+2003 EM SPACE between words (display only; records keep the plain name)"
   },
   "spacing_mm": {
     "panel_padding": 3.0,
@@ -76,10 +77,15 @@
     "legend_label_gap": 2.2,
     "block_gap": 3.5,
     "title_inset": 4.0,
+    "title_clearance": 2.0,
+    "tools_clearance": 1.5,
     "element_inset": 5.0,
     "graticule_label_gap": 1.4,
-    "coverage_hatch_spacing": 1.3
+    "coverage_hatch_spacing": 1.9,
+    "colorbar_rows": 9.0,
+    "colorbar_width_factor": 1.3
   },
+  "placement_policy": "Title and north-arrow/scale block are placed only where their whole box plus a physical clearance lies on ONE uniform, unpatterned background (no thematic data, study area, coverage hatch, monochrome water pattern or background transition). Otherwise the title moves to a dedicated band outside the map frame and the tools to reserved legend space. No opaque boxes; the study area is never cropped.",
   "context_coverage_policy": "Context fills (sea, inland water, context land) are shown only inside the coverage their source declares. Outside it the sheet shows 'context data not available' (light neutral with a fine 45° hatch) so that dataset extent edges are never read as coastlines. No coastline, sea surface, elevation or bathymetry is fabricated; Natural Earth is not used as a land/water mask; no datum transformation is applied (OD-2).",
   "relief": {"hillshade_alpha": 0.45, "azimuth_deg": 315, "altitude_deg": 45, "z_factor": 1.0,
              "policy": "context only: hillshade is never multiplied into thematic colours; thematic layer is drawn opaque above it"},

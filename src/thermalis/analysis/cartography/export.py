@@ -85,12 +85,38 @@ def write(fig: Any, profile_id: str, path: Path) -> dict[str, Any]:
 # --- doğrulama -------------------------------------------------------------------------------------------------------
 
 def _pdf_streams(data: bytes) -> list[bytes]:
-    """PDF içerik akışları (FlateDecode açılır; açılamayan akış ham bırakılır)."""
+    """PDF içerik akışları (FlateDecode açılır; açılamayan akış ham bırakılır).
+
+    Akış uzunluğu sözlükteki doğrudan ``/Length`` değerinden alınır: sıkıştırılmış veri 0x0D baytıyla bitebilir ve
+    ``\\r?\\nendstream`` ayracına göre kesmek o baytı yutar (akış açılamaz). ``/Length`` dolaylı başvuruysa ayraç
+    araması yedek olarak kullanılır."""
     import zlib
 
     out = []
-    for m in re.finditer(rb"stream\r?\n(.*?)\r?\nendstream", data, flags=re.S):
-        raw = m.group(1)
+    kw = re.compile(rb">>\s*stream\r?\n")
+    pos = 0
+    while True:
+        m = kw.search(data, pos)
+        if m is None:
+            break
+        start = m.end()
+        head = data[max(0, m.start() - 4096):m.start()]
+        head = head[head.rfind(b" obj") + 1:] if b" obj" in head else head   # yalnız bu nesnenin sözlüğü
+        ln = re.search(rb"/Length\s+(\d+)\b(?!\s+\d+\s+R)", head)
+        n = int(ln.group(1)) if ln else -1
+        if ln is None:  # dolaylı uzunluk: "/Length 12 0 R" → "12 0 obj <n> endobj"
+            ref = re.search(rb"/Length\s+(\d+)\s+(\d+)\s+R", head)
+            if ref is not None:
+                ob = re.search(rb"(?:^|\s)" + ref.group(1) + rb"\s+" + ref.group(2) + rb"\s+obj\s+(\d+)\s+endobj", data)
+                n = int(ob.group(1)) if ob else -1
+        if n >= 0 and data[start + n:start + n + 12].lstrip(b"\r\n").startswith(b"endstream"):
+            raw = data[start:start + n]
+        else:
+            e = re.compile(rb"\r?\nendstream").search(data, start)
+            if e is None:
+                break
+            raw = data[start:e.start()]
+        pos = start + len(raw)
         try:
             out.append(zlib.decompress(raw))
         except zlib.error:

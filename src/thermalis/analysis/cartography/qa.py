@@ -178,9 +178,7 @@ def sheet_checks(q: Collector, sheet: Any, res: Any, mapping: sym.ColorMapping) 
             if _overlap(texts[i].box_mm, texts[j].box_mm, tol):
                 clashes.append([texts[i].text, texts[j].text])
     q.add("cartographic", f"{loc}.no_text_collisions", not clashes, value=clashes[:5], threshold=tol)
-    tp = rec.get("title_placement", {})
-    q.add("cartographic", f"{loc}.title_not_over_data", tp.get("choice") == "outside_top_band"
-          or tp.get("data_overlap_mm2") == 0.0, value=tp.get("choice"))
+    title_checks(q, loc, sheet)
     loc_rec = rec.get("locator")
     if loc_rec and loc_rec.get("mode") == "country_context":
         cc = loc_rec["consistency_check"]
@@ -219,6 +217,42 @@ def sheet_checks(q: Collector, sheet: Any, res: Any, mapping: sym.ColorMapping) 
     num_texts = [t.text for t in texts if t.element in ("graticule_label", "scale_label", "legend_label")
                  and re.search(r"\d" + re.escape(wrong) + r"\d", t.text)]
     q.add("localization", f"{loc}.decimal_separator", not num_texts, value=num_texts[:5], threshold=dec)
+
+
+TITLE_CLEAR_OF_ELEMENTS = ("north_scale", "legend", "locator", "info", "panel")
+
+
+def title_checks(q: Collector, loc: str, sheet: Any) -> None:
+    """Başlık yerleşimi (engelleyici): başlık + boşluk payı kutusu veri/çalışma alanı, kapsam dışı tarama, zemin
+    geçişi, başka metin (coğrafi ve graticule etiketleri dahil) ve başka pafta öğeleriyle kesişmez. Denetim
+    kayda yazılan kutudan ve paftanın gerçek metin kutularından yapılır (yerleşim aramasından bağımsız vektör
+    kesişimi + son metin listesi)."""
+    rec = sheet.record
+    tp = rec.get("title_placement") or {}
+    ver = tp.get("verification") or {}
+    cb = tp.get("clearance_box_mm")
+    q.add("cartographic", f"{loc}.title_not_over_data", ver.get("data_overlap_mm2") == 0.0,
+          value=ver.get("data_overlap_mm2"), threshold=0.0, note="title box + clearance vs study area and thematic data")
+    q.add("cartographic", f"{loc}.title_clear_of_no_coverage_hatch", ver.get("no_coverage_overlap_mm2") == 0.0,
+          value=ver.get("no_coverage_overlap_mm2"), threshold=0.0)
+    q.add("cartographic", f"{loc}.title_on_uniform_background", ver.get("background_uniform") is True,
+          value={"choice": tp.get("choice"), "background": ver.get("background"),
+                 "counts": ver.get("background_counts")},
+          note="one unpatterned background class under the whole box (no transition, hatch or monochrome pattern)")
+    if not cb:
+        q.add("cartographic", f"{loc}.title_clear_of_text_and_elements", False, value="no clearance box recorded")
+        return
+    texts = [t.text for t in sheet.texts if t.container != "title" and _overlap(t.box_mm, cb, 0.0)]
+    q.add("cartographic", f"{loc}.title_clear_of_text", not texts, value=texts[:5],
+          note="geographic, water, graticule and all other labels stay outside title + clearance")
+    els = [k for k in TITLE_CLEAR_OF_ELEMENTS if k in sheet.boxes and _overlap(sheet.boxes[k], cb, 0.0)]
+    q.add("cartographic", f"{loc}.title_clear_of_elements", not els, value=els)
+    tl = rec.get("tools_placement") or {}
+    tv = tl.get("verification") or {}
+    q.add("cartographic", f"{loc}.north_scale_on_uniform_background", tv.get("background_uniform") is True,
+          value={"choice": tl.get("choice"), "background": tv.get("background")}, blocking=False)
+    q.add("cartographic", f"{loc}.north_scale_not_over_data", tv.get("data_overlap_mm2", 0.0) == 0.0
+          and tv.get("no_coverage_overlap_mm2", 0.0) == 0.0, value=tv.get("data_overlap_mm2"), blocking=False)
 
 
 def critical_indices(spec_critical: dict[str, Any] | None, mapping: sym.ColorMapping) -> tuple[dict[int, Any], list[Any]]:

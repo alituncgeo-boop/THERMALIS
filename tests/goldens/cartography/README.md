@@ -22,7 +22,9 @@ Owner visual acceptance (CE06) may promote these to approved goldens; until then
 
 ## History
 
-- Current files: **CE06-B candidates** (STIX Two Text, balanced right panel, source-coverage hatch, em-based scale
-  label gap, two-line title fitting, colorbar clearance, atlas 8 pt / journal 6 pt type sizes). Not approved.
+- Current files: **CE06-B composition-correction candidates** (adaptive title placement on one uniform background
+  or in a dedicated band outside the map frame, locale-consistent title mode, north/scale block on clean background
+  or reserved legend space, lighter coverage hatch, taller colour bar, letter-spaced sea names). Not approved.
+- `history/ce06b/` — the first CE06-B candidates (head 5c45638), kept unchanged. Not read by tests.
 - `history/ce06a/` — the CE06-A candidates, kept unchanged for before/after comparison. Not read by tests.
 - `history/ce05/` — the CE05 candidates, kept unchanged. Not read by tests.

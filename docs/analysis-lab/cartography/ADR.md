@@ -123,3 +123,30 @@ ile ekrana indirgenir; sürekli rasterlarda k×k bloğun yalnız geçerli hücre
 (maske farkında). Durumlar (NoData, su, alan dışı, kalite dışı) değerlerden ayrı taşınır. Çıktı DPI'ı analitik
 çözünürlüğü artırmaz; sınıflı RGBA yeniden enterpole edilmez. Veri bağımlı sınırlar yalnız sunumdur, kayıtlıdır ve
 karşılaştırma gruplarında yasaktır.
+
+---
+
+## ADR-CE-008 — Uyarlanır başlık ve araç yerleşimi (CE06-B kompozisyon düzeltmesi)
+
+**Bağlam.** Sabit aday konumlar yalnız çalışma alanıyla örtüşmeyi denetliyordu; başlık kapsam dışı taramanın, tarama ↔
+deniz geçişinin veya monokrom su deseninin üstüne düşebiliyordu (sahip incelemesi: P1, DSM, dergi, monokrom).
+
+**Karar.** Harita çerçevesinin görsel arka plan sınıfları 0,25 mm ızgarada, çizimde kullanılan geometrilerden üretilir
+(`placement.BackgroundGrid`): bağlam dışı, deniz, bağlam karası, iç su, kapsam dışı tarama, tematik veri/çalışma alanı.
+Yasak sınıflar en son ve `ALL_TOUCHED` ile yakılır (korumacı). Başlık + alt çizgi + alt başlık/işaret satırlarının
+TAM kutusu fiziksel boşluk payıyla (`title_clearance`, 2 mm) genişletilir ve yalnız **tek bir izinli, desensiz**
+sınıfın içinde kalan konumlar aday olur (toplam alan tablolarıyla tam tarama; çerçevenin üst %40'ı; maliyet = üstten
+uzaklık + 0,35 × yatay merkez sapması). Monokromda su desenlidir, izinli değildir. Uygun iç konum yoksa harita çerçevesi
+aşağı alınır ve başlık çerçeve DIŞINDAKİ ayrılmış banda (üst graticule etiketlerinin üstüne) yazılır; panel tam
+yüksekliğini korur. Bir dil bandı gerektirirse tüm diller bandı kullanır (TR/EN tutarlılığı). Kuzey oku/ölçek bloğu
+aynı kuralla (1,5 mm pay) yerleşir; sıra: kenar adayları → alt/üst %35 bölgede arama → lejantta ayrılmış alan → son
+çare veri örtmeyen kenar konumu (uyarı bulgusu). Opak başlık kutusu yoktur; harfler yalnız kendi zemin renginde ince
+bir kesme halesi taşır. Çalışma alanı kırpılmaz, veri gizlenmez, bağlam uydurulmaz.
+
+**Doğrulama.** QA, yerleşim aramasından bağımsız olarak kayıtlı başlık+pay kutusunu vektör kesişimiyle (çalışma alanı,
+tematik geometri, kapsam dışı alan) ve paftanın son metin/öğe kutularıyla denetler; tümü engelleyicidir
+(`title_not_over_data`, `title_clear_of_no_coverage_hatch`, `title_on_uniform_background`, `title_clear_of_text`,
+`title_clear_of_elements`). Araç bloğu için aynı denetimler uyarı düzeyindedir.
+
+**Sonuçlar.** Başlık konumu veri ve bağlama göre paftadan paftaya değişebilir (belirlenimci). Sentetik aday goldenler
+yeniden üretildi; ilk CE06-B adayları `history/ce06b/` altında korunur.

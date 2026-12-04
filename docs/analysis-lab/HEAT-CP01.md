@@ -50,7 +50,8 @@ Aşamalar: S0 kurulum (CP00 grid'i en son tamamlanmış CP00 çalıştırmasınd
 hesaplanarak) → S1 envanter + uzlaştırma → S2 tüm uygun sahnelerin akışla değerlendirilmesi (raster tutulmaz; birikimler
 `state/` altında, `--resume` ile doğrulanarak sürdürülür) → S3 toplama → S4 deterministik tabakalı pilot (12–18 sahne;
 seçim girdileri yalnız meta veri + Q0 destek oranı, **sıcaklık istatistiği seçim girdisi değildir**; tohum protokolde) →
-S5 kayıtlar → kesinleştirme. Hata durumunda `state/failure.json` ve `runs_index.json` içinde `failed` + `resumable`.
+S5 kayıtlar → kesinleştirme. Hata durumunda kısmi klasörde `state/failure.json` ve `runs_index.json` içinde `failed` +
+`resumable`.
 Boş disk `--min-free-gib` altına düşerse çalıştırma durur.
 
 ## 4. Çıktı sözleşmesi
@@ -77,7 +78,18 @@ cross_crs_unresolved=True)` — İstanbul tavanı `PASS_WITH_LIMITATIONS`. Türe
 
 Uygulama kabul kontrolleri (`evidence/checks.json`): INV-01 envanter beklentisi (sahne sınırı varsa SKIPPED), INV-02
 tekilleştirme değişmezi, NUM-01/02/03 sayısal, GRID-01/02 grid, SUP-01 destek değişmezleri, GATE-01, ACC-01 erişim,
-DSP-01 sunum sınıfları.
+DSP-01 ST-RANGE-01 tartışmalı DN sayısı. Sonuç değerleri `PASS | FAIL | SKIPPED | REVIEW_REQUIRED`; `REVIEW_REQUIRED`
+uygulama hatası değildir ama geçti de sayılmaz — yöntem kabulünden önce sahip kararı gerekir ve `run_summary.json`
+`review_required` listesinde öne çıkarılır (DSP-01: sıfırdan büyük sayı).
+
+Destek kaybı: protokolün birincil metriği her iki kaybı da **Q0 desteğinin oranı** olarak verir
+(`support_loss_fraction_of_q0`); önceki profil paydalı oran (`support_loss_from_previous_fraction`) ek bilgidir.
+
+Bütünlük ve sürdürme: MTL dahil her üyede SHA uyuşmazlığı çalıştırmayı durdurur (yalnız DATA'nın 404 döndürdüğü veya
+ayrıştırılamayan MTL sahneyi `mtl_unavailable` ile dışlar). `--resume` kimliği `cp01-YYYYMMDDTHHMMSSZ-xxxxxx` biçiminde
+doğrulanır. Birikimler ve dahil sahne listesi tek atomik `state/accumulators.npz` içindedir; sürdürmede toplamlar sahne
+kayıtlarıyla uzlaşmazsa tüm sahneler yeniden hesaplanır. Pilot aşaması önceki denemenin pilot çıktılarını siler;
+tamamlanan çalıştırmadan `state/` kaldırılır (manifest dışı içerik kalmaz).
 
 Kalıcı kaynak boşluğu maskesi **üretilmez**: nedensel atıf (ASTER GED kapsamı) DATA üzerinden erişilebilir kanıt
 gerektirir; adaylar `evidence/gap_diagnostics.json` içinde çözülmemiş kaynak boşluğu olarak raporlanır.
@@ -85,7 +97,9 @@ gerektirir; adaylar `evidence/gap_diagnostics.json` içinde çözülmemiş kayna
 ## 5. Haritalar
 
 Haritalar yalnız SCE ile üretilir; MapSpec'leri `src/thermalis/analysis/presentation/heat_cp01.py` kurar (HEAT kod
-parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v1, **PROPOSED_NOT_LOCKED**):
+parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v1, **PROPOSED_NOT_LOCKED**). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
+ve çalıştırma kökü içinde olma koşuluyla doğrulanır. Harita başlıkları TR/EN olarak bu modülde tanımlıdır (SCE çeviri
+anahtarı değil; açık konu):
 
 - LST: `inferno`, pilot sahnelerin tamamına **tek ortak aralık** = havuzlanmış tip-7 P02/P98 (P02 aşağı, P98 yukarı tam
   °C'ye), uçlar uç renklerle; kırpılan kuyruklar sahne başına raporlanır. Harita yüzünde tarih yok.
@@ -98,10 +112,12 @@ rasterini yasaklar; belirsizlik dağılımlarla ve QA haritasındaki Q1/Q2 sın�
 
 ## 6. Testler
 
-`tests/test_heat_cp01.py` (38) — yöntem testleri T01.1–T01.5, bağımsız piksel referansıyla çapraz denetim, sentetik
-ikinci şehirle uçtan uca çalıştırma, determinizm, bütünlük hatası, doğrulamalı sürdürme, disk rezervi, CP00 bütünlüğü,
-şehirden bağımsızlık. `tests/test_presentation_heat_cp01.py` (4) — MapSpec doğrulaması, ortak LST aralığı, genel sonuç
-bağdaştırıcısı (bildirilmeyen öğe reddi), SCE ile çizim + doğrulama, HEAT kimliğinden bağımsızlık.
+`tests/test_heat_cp01.py` (43) — yöntem testleri T01.1–T01.5, bağımsız piksel referansıyla çapraz denetim, sentetik
+ikinci şehirle uçtan uca çalıştırma, determinizm, bütünlük hatası (bant ve MTL), doğrulamalı sürdürme, tutarsız birikimde
+yeniden hesaplama (çift sayım yok), çalıştırma kimliği doğrulaması, DSP-01 `REVIEW_REQUIRED`, boş destekte `null`,
+disk rezervi, CP00 bütünlüğü, şehirden bağımsızlık. `tests/test_presentation_heat_cp01.py` (5) — MapSpec doğrulaması,
+ortak LST aralığı, genel sonuç bağdaştırıcısı (bildirilmeyen öğe reddi), SCE ile çizim + doğrulama, kısmi çalıştırma ve
+kök dışı yol reddi, HEAT kimliğinden bağımsızlık.
 
 ## 7. Sınırlamalar
 

@@ -83,6 +83,19 @@ def test_p03_render_through_sce_and_validate(done):
     assert (done["tmp"] / "pres" / "presentation_index.json").is_file()
 
 
+def test_p05_load_run_rejects_partial_and_unmanifested_paths(done, tmp_path):
+    import shutil
+    part = tmp_path / ".partial-cp01-20261204T000000Z-abcdef"
+    shutil.copytree(done["run"], part)
+    with pytest.raises(P.MapSpecError) as e:
+        P.load_run(part)
+    assert e.value.code == "run_not_completed"
+    loaded = P.load_run(done["run"])
+    with pytest.raises(P.MapSpecError) as e:
+        P._verified(done["run"], "../outside.json", loaded["manifest"])
+    assert e.value.code == "run_artifact_integrity_failure"
+
+
 def test_p04_presentation_is_outside_heat_identity():
     from pathlib import Path
     heat_dir = Path(cp01.__file__).resolve().parent

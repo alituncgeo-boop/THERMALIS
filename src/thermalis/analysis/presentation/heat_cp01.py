@@ -44,13 +44,20 @@ def load_policy() -> dict[str, Any]:
 
 def _verified(run: Path, rel: str, manifest: dict[str, Any]) -> Path:
     e = next((f for f in manifest["files"] if f["path"] == rel), None)
-    if e is None or sha256_file(run / rel) != e["sha256"]:
+    p = (run / rel).resolve()
+    if e is None or not p.is_relative_to(run.resolve()) or not p.is_file() or sha256_file(p) != e["sha256"]:
         raise MapSpecError("run_artifact_integrity_failure", rel)
-    return run / rel
+    return p
 
 
 def load_run(run: Path) -> dict[str, Any]:
+    run = Path(run)
+    # yalnız tamamlanmış (yerine konmuş) çalıştırma: kısmi klasör veya manifest/özetsiz klasör reddedilir
+    if run.name.startswith(".partial-") or not (run / "manifest.json").is_file() or not (run / "run_summary.json").is_file():
+        raise MapSpecError("run_not_completed", str(run.name))
     manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("run_id") != run.name:
+        raise MapSpecError("run_id_mismatch", run.name)
     recs = json.loads(_verified(run, "evidence/results.json", manifest).read_text(encoding="utf-8"))["records"]
     inv = json.loads(_verified(run, "evidence/source_inventory.json", manifest).read_text(encoding="utf-8"))
     return {"run": run, "manifest": manifest, "records": recs,
@@ -220,8 +227,11 @@ def build_specs(run: Path, *, city_id: str, palette_versions: dict[str, str] | N
                     "LST Quality Classes — Single Landsat Scene (Q0/Q1/Q2 and Exclusion Reasons)"),
             comparison_group=None, policy=policy, palette_version=palette_versions["set2"]))
     n_pilot = len(_scene_records(loaded))
+    pilot_months = sorted({loaded["scenes"][_out(r, "lst_scene")["product_id"]]["month"] for r in _scene_records(loaded)})
     sup_sem = {"measurement_support": "registered 30 m grid cell", "spatial_resolution": 30,
-               "temporal_support": f"pilot subset of {n_pilot} scenes (JJA)", "acquisition_time": "not_applicable",
+               "temporal_support": f"pilot subset of {n_pilot} scenes (months: "
+                                   f"{','.join(str(m) for m in pilot_months)})",
+               "acquisition_time": "not_applicable",
                "analysis_period": "pilot subset; see caption and manifest", "aggregation_method": "count over pilot scenes",
                "uncertainty_policy": "not_applicable"}
     for item, qk, sem, norm, titles in (

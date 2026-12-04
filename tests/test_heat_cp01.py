@@ -282,11 +282,23 @@ def test_f12_nesting_and_common_support_invariance(seed):
     m, d = cp01.analyse_scene(b, np.ones(b["ST_B10"].shape, bool), cell_area_m2=900.0)
     inv = m["nesting_and_invariance"]
     assert inv["q1_not_in_q0"] == 0 and inv["q2_not_in_q1"] == 0
-    assert inv["bitwise_identical_on_common_support"] and inv["max_abs_diff_q0_q2_on_q2"] == 0.0
+    assert inv["bitwise_identical_on_common_support"]
+    assert inv["max_abs_diff_q0_q2_on_q2"] == (0.0 if m["profiles"]["Q2"]["valid_cells"] else None)
     assert all(m["reconciliation"].values())
     assert m["profiles"]["Q0"]["valid_cells"] >= m["profiles"]["Q1"]["valid_cells"] >= m["profiles"]["Q2"]["valid_cells"]
     # LST yalnız Q0 desteğinde tanımlı; geçersizde NaN
     assert np.isnan(d["lst"][~d["valid_Q0"]]).all() and np.isfinite(d["lst"][d["valid_Q0"]]).all()
+
+
+def test_f12b_empty_support_invariance_is_null_not_zero():
+    """İnceleme bulgusu: boş destekte fark 0 değil null (protokol: empty_support → null)."""
+    b = _random_bands(4)
+    b["QA_PIXEL"][:] = np.uint16((1 << 3) | (3 << 8))   # her hücre yüksek güvenli bulut
+    m, _ = cp01.analyse_scene(b, np.ones(b["ST_B10"].shape, bool), cell_area_m2=900.0)
+    inv = m["nesting_and_invariance"]
+    assert m["profiles"]["Q0"]["valid_cells"] == 0
+    assert inv["max_abs_diff_q0_q1_on_q1"] is None and inv["max_abs_diff_q0_q2_on_q2"] is None
+    assert m["support_loss"]["q1_to_q2_fraction_of_q0"] is None and m["profiles"]["Q0"]["lst"]["mean"] is None
 
 
 # F13 — istatistik sözleşmeleri
@@ -714,7 +726,8 @@ def test_f28_verified_resume_reuses_scene_states(env):
     run = _run(env, src)
     with pytest.raises(Exception):
         run.execute()
-    done = json.loads((run.work / "state/accumulators_scenes.json").read_text("utf-8"))["scenes"]
+    with np.load(run.work / "state/accumulators.npz", allow_pickle=False) as z:
+        done = json.loads(str(z["included_json"]))
     assert [x["product_id"] for x in done] == [SCENES[0][0]]
     src.fail_after = None
     src.calls = 0
@@ -725,6 +738,72 @@ def test_f28_verified_resume_reuses_scene_states(env):
     sf = fresh.execute()
     assert sf["computation_fingerprints"] == s["computation_fingerprints"]
     assert (fresh.final / "tables/scene_quality.csv").read_bytes() == (res.final / "tables/scene_quality.csv").read_bytes()
+    # tamamlanmış çalıştırmada manifest dışı sürdürme durumu kalmaz
+    assert not (res.final / "state").exists() and not (fresh.final / "state").exists()
+
+
+def _gap_bytes(run_dir: Path) -> bytes:
+    return (run_dir / "evidence/gap_diagnostics.json").read_bytes()
+
+
+def test_f33_resume_with_inconsistent_accumulators_recomputes_not_double_counts(env):
+    """İnceleme bulgusu: birikim ile dahil listesi arasında kopukluk sahneyi iki kez saydırmamalı."""
+    pytest.importorskip("pyarrow")
+    src = FakeData(env["tmp"] / "cache", fail_after=15)
+    run = _run(env, src)
+    with pytest.raises(Exception):
+        run.execute()
+    acc_p = run.work / "state/accumulators.npz"
+    with np.load(acc_p, allow_pickle=False) as z:
+        d = {k: z[k].copy() for k in z.files}
+    # öldürülmüş yazımı taklit et: birikim ikinci kez eklenmiş, liste aynı
+    for k in cp01.ACCUM_KEYS:
+        d[k] = d[k] * 2
+    np.savez(acc_p, **d)
+    src.fail_after = None
+    res = _run(env, src, resume_run_id=run.run_id)
+    msgs: list[str] = []
+    res.log = msgs.append
+    s = res.execute()
+    assert any("recomputing all scenes" in m for m in msgs)
+    fresh = _run(env, FakeData(env["tmp"] / "c2"))
+    sf = fresh.execute()
+    assert s["computation_fingerprints"] == sf["computation_fingerprints"]
+    assert _gap_bytes(res.final) == _gap_bytes(fresh.final)
+
+
+def test_f34_resume_run_id_is_validated(env):
+    """İnceleme bulgusu: kullanıcıdan gelen çalıştırma kimliği çıktı kökünden kaçamaz."""
+    for bad in ("a/../../x", "..", "cp01-20261204T000000Z-zzzzzz", "cp01-x", "", "cp01-20261204T000000Z-abcdef/.."):
+        with pytest.raises(cp01.CP01Error) as e:
+            _run(env, FakeData(env["tmp"] / "cache"), resume_run_id=bad)
+        assert e.value.code == "invalid_run_id"
+    assert cp01.RUN_ID_RE.fullmatch("cp01-20261204T134106Z-550e9c")
+
+
+def test_f35_mtl_integrity_failure_stops_inventory(env):
+    """İnceleme bulgusu: MTL SHA uyuşmazlığı sahne dışlamasına dönüşmez; çalıştırma durur."""
+    run = _run(env, FakeData(env["tmp"] / "cache", corrupt="MTL.json"))
+    with pytest.raises(cp01.CP01Error) as e:
+        run.execute()
+    assert e.value.code == "member_sha256_mismatch" and not run.final.exists()
+
+
+def test_f36_disputed_range_is_review_required_not_skipped(env):
+    pytest.importorskip("pyarrow")
+    run = _run(env, FakeData(env["tmp"] / "cache"))
+    s = run.execute()
+    chk = {c["test_id"]: c for c in json.loads((run.final / "evidence/checks.json").read_text("utf-8"))["checks"]}
+    d = chk["DSP-01"]
+    assert d["result"] == ("REVIEW_REQUIRED" if d["actual"] else "PASS")
+    assert [x["test_id"] for x in s["review_required"]] == (["DSP-01"] if d["actual"] else [])
+    assert all(c["result"] != "SKIPPED" for k, c in chk.items() if k != "INV-01")
+    # protokol birincil metriği: Q1→Q2 kaybı Q0 desteğinin oranı olarak da raporlanır
+    rows = {(r["product_id"], r["profile"]): r for r in csv.DictReader((run.final / "tables/scene_quality.csv").open(encoding="utf-8"))}
+    for (pid, p), r in rows.items():
+        if p == "Q2" and int(rows[(pid, "Q0")]["valid_cells"]):
+            q0, q1, q2 = (int(rows[(pid, x)]["valid_cells"]) for x in ("Q0", "Q1", "Q2"))
+            assert float(r["support_loss_fraction_of_q0"]) == pytest.approx((q1 - q2) / q0)
 
 
 def test_f29_disk_reserve_stops_safely(env):

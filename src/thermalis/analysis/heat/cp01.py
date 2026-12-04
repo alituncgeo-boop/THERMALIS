@@ -27,6 +27,7 @@ import json
 import math
 import os
 import platform
+import re
 import secrets
 import shutil
 import sys
@@ -57,6 +58,8 @@ STAT_KEYS = ("n", "min", "max", "mean", "median", "std", "p05", "p25", "p75", "p
 PROFILE_IDS = ("Q0", "Q1", "Q2")
 CELL_AREA_NOTE = "projected grid area on the registered CRS (cells x cell area); not geodesic area"
 DEFAULT_MIN_FREE_GIB = 30.0
+RUN_ID_RE = re.compile(r"cp01-\d{8}T\d{6}Z-[0-9a-f]{6}")
+REVIEW_REQUIRED = "REVIEW_REQUIRED"  # kontrol sonucu: uygulama hatası değil, ilerlemeden önce sahip kararı gerekir
 MEMBERS = ("MTL.json",) + L2.CORE_BANDS + L2.DIAGNOSTIC_BANDS
 RASTER_BANDS = L2.CORE_BANDS + L2.DIAGNOSTIC_BANDS
 EXPECTED_DTYPES = {"ST_B10": "UInt16", "QA_PIXEL": "UInt16", "QA_RADSAT": "UInt16", "ST_QA": "Int16",
@@ -457,8 +460,8 @@ def analyse_scene(bands: Mapping[str, np.ndarray | None], footprint: np.ndarray,
     inv = {
         "q1_not_in_q0": int(np.count_nonzero(valid["Q1"] & ~valid["Q0"])),
         "q2_not_in_q1": int(np.count_nonzero(valid["Q2"] & ~valid["Q1"])),
-        "max_abs_diff_q0_q1_on_q1": float(np.max(np.abs(lst_p["Q0"][valid["Q1"]] - lst_p["Q1"][valid["Q1"]]))) if valid["Q1"].any() else 0.0,
-        "max_abs_diff_q0_q2_on_q2": float(np.max(np.abs(lst_p["Q0"][common] - lst_p["Q2"][common]))) if common.any() else 0.0,
+        "max_abs_diff_q0_q1_on_q1": float(np.max(np.abs(lst_p["Q0"][valid["Q1"]] - lst_p["Q1"][valid["Q1"]]))) if valid["Q1"].any() else None,
+        "max_abs_diff_q0_q2_on_q2": float(np.max(np.abs(lst_p["Q0"][common] - lst_p["Q2"][common]))) if common.any() else None,
         "bitwise_identical_on_common_support": bool(np.array_equal(lst_p["Q0"][common].view(np.uint32), lst_p["Q2"][common].view(np.uint32))
                                                     and np.array_equal(lst_p["Q1"][valid["Q1"]].view(np.uint32), lst_p["Q0"][valid["Q1"]].view(np.uint32))),
     }
@@ -467,6 +470,8 @@ def analyse_scene(bands: Mapping[str, np.ndarray | None], footprint: np.ndarray,
     n0, n1 = prof["Q0"]["valid_cells"], prof["Q1"]["valid_cells"]
     loss = {"q0_to_q1_cells": int(np.count_nonzero(loss01)), "q1_to_q2_cells": int(np.count_nonzero(loss12)),
             "q0_to_q1_fraction_of_q0": (int(np.count_nonzero(loss01)) / n0) if n0 else None,
+            # protokol birincil metriği: her iki kayıp da Q0 desteğinin oranı; Q1 paydalı oran ek bilgi
+            "q1_to_q2_fraction_of_q0": (int(np.count_nonzero(loss12)) / n0) if n0 else None,
             "q1_to_q2_fraction_of_q1": (int(np.count_nonzero(loss12)) / n1) if n1 else None}
     partitions = {"retained_q1": prof["Q1"]["lst"], "excluded_q0_not_q1": describe(lst[loss01]),
                   "retained_q2": prof["Q2"]["lst"], "excluded_q1_not_q2": describe(lst[loss12])}
@@ -757,6 +762,8 @@ class CP01Run:
                  log: Callable[[str], None] = print, resume_run_id: str | None = None, scene_limit: int | None = None,
                  min_free_gib: float = DEFAULT_MIN_FREE_GIB, verify_local_sha: bool = True,
                  city_config: Path | None = None, owner_decisions: Path | None = None):
+        if resume_run_id is not None and not RUN_ID_RE.fullmatch(resume_run_id):
+            raise CP01Error("invalid_run_id", resume_run_id)   # yol bileşeni olarak kullanılmadan önce doğrulanır
         self.city = load_city(city_id, city_config)
         if "cp01" not in self.city:
             raise CP01Error("city_config_missing_cp01")
@@ -771,7 +778,7 @@ class CP01Run:
         self.verify_local_sha = verify_local_sha
         self.protocol = load_protocol()
         self.decisions = load_owner_decisions(city_id, owner_decisions)
-        if resume_run_id:
+        if resume_run_id is not None:
             self.run_id = resume_run_id
         else:
             self.run_id = f"cp01-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
@@ -826,6 +833,10 @@ class CP01Run:
                 fn()
                 self.timings[name] = round(time.perf_counter() - t0, 3)
             summary = self.stage_finalize(started)
+            # tam arşiv birikimleri yalnız sürdürme durumudur (Kapı 1 öncesi ürün değil): tamamlanmış çalıştırmada
+            # manifest dışı içerik bırakılmaz
+            if (self.work / "state").exists():
+                shutil.rmtree(self.work / "state")
             os.replace(self.work, self.final)
             self._index("completed", summary)
             return summary
@@ -875,7 +886,11 @@ class CP01Run:
                 try:
                     p = self._member_path(ds_id, it["item_id"], "MTL.json", _asset(item, "MTL.json"))
                     mtl = json.loads(Path(p).read_text(encoding="utf-8"))
-                except (DataAccessError, CP01Error, ValueError) as exc:
+                except (DataAccessError, ValueError) as exc:
+                    # yalnız gerçekten bulunamayan (404) veya doğrulanmış ama ayrıştırılamayan MTL dışlanır; bütünlük,
+                    # bağlantı ve diğer tüm hatalar çalıştırmayı durdurur (sessiz envanter küçülmesi yok)
+                    if isinstance(exc, DataAccessError) and exc.status != 404:
+                        raise
                     self.log(f"[CP01] MTL unavailable {it['item_id']}: {getattr(exc, 'code', exc)}")
             records.append(scene_record(item, mtl, self.pin, self.grid, self.grid_crs, self.cfg))
         # erişim sınıfı: öğe kayıtlarının en kısıtlayıcısı (sınıfsız öğe → UNKNOWN; PUBLIC sayılmaz)
@@ -955,19 +970,29 @@ class CP01Run:
         sdir = self.work / "state" / "scenes"
         sdir.mkdir(parents=True, exist_ok=True)
         acc_p = self.work / "state" / "accumulators.npz"
-        acc_list_p = self.work / "state" / "accumulators_scenes.json"
         elig = [r for r in self.records if r["eligible"]]
         keys = {r["product_id"]: self.scene_spec(r).computation_fingerprint() for r in elig}
         acc = None
         included: list[str] = []
-        if self.resume and acc_p.is_file() and acc_list_p.is_file():
-            listed = json.loads(acc_list_p.read_text(encoding="utf-8"))
+        if self.resume and acc_p.is_file():
+            # birikimler ve dahil sahne listesi TEK atomik dosyada; ayrıca toplamlar sahne kayıtlarıyla uzlaştırılır
+            try:
+                with np.load(acc_p, allow_pickle=False) as z:
+                    acc_r = {k: z[k].copy() for k in ACCUM_KEYS}
+                    listed = json.loads(str(z["included_json"]))
+            except (OSError, ValueError, KeyError):
+                acc_r, listed = {}, [{"product_id": "", "scene_key": ""}]  # okunamayan durum → hepsi yeniden hesaplanır
             ok = all(keys.get(x["product_id"]) == x["scene_key"] and (sdir / f"{x['product_id']}.json").is_file()
-                     for x in listed["scenes"])
+                     for x in listed)
             if ok:
-                with np.load(acc_p) as z:
-                    acc = {k: z[k].copy() for k in ACCUM_KEYS}
-                included = [x["product_id"] for x in listed["scenes"]]
+                ms = {x["product_id"]: json.loads((sdir / f"{x['product_id']}.json").read_text(encoding="utf-8")) for x in listed}
+                ok = (all(ms[x["product_id"]].get("scene_key") == x["scene_key"] for x in listed)
+                      and int(acc_r["opportunity"].sum(dtype=np.int64)) == sum(m["opportunity_cells"] for m in ms.values())
+                      and all(int(acc_r[f"valid_{p}"].sum(dtype=np.int64)) == sum(m["profiles"][p]["valid_cells"] for m in ms.values())
+                              for p in PROFILE_IDS))
+            if ok:
+                acc = acc_r
+                included = [x["product_id"] for x in listed]
                 self.log(f"[CP01] resume: {len(included)} verified scene states reused")
             else:
                 self.log("[CP01] resume: state does not match current inputs/method → recomputing all scenes")
@@ -992,9 +1017,9 @@ class CP01Run:
             self.scene_metrics[pid] = metrics
             included.append(pid)
             tmp = self.work / "state" / "accumulators.tmp.npz"
-            np.savez(tmp, **acc)
+            np.savez(tmp, **acc, included_json=np.array(json.dumps(
+                [{"product_id": x, "scene_key": keys[x]} for x in included], sort_keys=True)))
             os.replace(tmp, acc_p)
-            write_json(acc_list_p, {"scenes": [{"product_id": x, "scene_key": keys[x]} for x in included]})
             del bands, derived
             self.log(f"[CP01] {i + 1}/{len(elig)} {pid} opp={metrics['opportunity_cells']} "
                      f"Q0={metrics['profiles']['Q0']['valid_cells']} ({metrics['elapsed_s']} s)")
@@ -1023,6 +1048,10 @@ class CP01Run:
     def stage_pilot(self) -> None:
         sel = self.selection["selected"]
         by = {r["product_id"]: r for r in self.records}
+        # sürdürmede önceki denemenin (farklı seçimli) pilot çıktıları manifeste sızmasın
+        for d in ("lst_scene", "qa_scene", "maps", "coverage"):
+            if (self.work / d).exists():
+                shutil.rmtree(self.work / d)
         H, W = self.grid.height, self.grid.width
         cnt = {k: np.zeros((H, W), dtype=np.uint16) for k in ("opportunity", "valid_Q0")}
         self.pilot_outputs: dict[str, list[dict[str, Any]]] = {}
@@ -1179,7 +1208,10 @@ class CP01Run:
     def stage_finalize(self, started: str) -> dict[str, Any]:
         checks = acceptance_checks(self)
         write_json(self.work / "evidence" / "checks.json", {"checks": checks})
-        tech = "TECHNICAL_PASS" if all(c["result"] in ("PASS", "SKIPPED") for c in checks) else "TECHNICAL_FAIL"
+        tech = ("TECHNICAL_PASS" if all(c["result"] in ("PASS", "SKIPPED", REVIEW_REQUIRED) for c in checks)
+                else "TECHNICAL_FAIL")
+        review = [{"test_id": c["test_id"], "description": c["description"], "actual": c["actual"]}
+                  for c in checks if c["result"] == REVIEW_REQUIRED]
         manifest_files = []
         for p in sorted(self.work.rglob("*")):
             if p.is_file() and "state" not in p.relative_to(self.work).parts:
@@ -1194,7 +1226,7 @@ class CP01Run:
                               "output_sizes": sizes})
         fps = sorted(r["computation_fingerprint"] for r in self.result_records)
         summary = {"run_id": self.run_id, "city_id": self.city_id, "checkpoint": CHECKPOINT,
-                   "implementation_acceptance": tech, "scientific_status": "EXPERIMENTAL",
+                   "implementation_acceptance": tech, "review_required": review, "scientific_status": "EXPERIMENTAL",
                    "approval_status": "PENDING_OWNER_REVIEW", "gate": {k: self.gate[k] for k in ("ceiling", "approval_allowed", "constraints")},
                    "derived_access": self.derived, "publication_id": None,
                    "inventory": self.inventory_ev["reconciliation"], "pilot": self.selection["selected"],
@@ -1294,6 +1326,7 @@ SCENE_QUALITY_SCHEMA = [
     ("valid_area_m2", "float64", False, "projected grid area on the registered CRS, not geodesic"),
     ("support_loss_from_previous_cells", "int64", True, "Q0->Q1 for Q1, Q1->Q2 for Q2; null for Q0"),
     ("support_loss_from_previous_fraction", "float64", True, "fraction of previous profile support"),
+    ("support_loss_fraction_of_q0", "float64", True, "pre-registered primary metric: loss as a fraction of Q0 support; null for Q0"),
     ("lst_min_degC", "float64", True, ""), ("lst_max_degC", "float64", True, ""), ("lst_mean_degC", "float64", True, ""),
     ("lst_median_degC", "float64", True, "type 7"), ("lst_std_degC", "float64", True, "ddof 0"),
     ("lst_p05_degC", "float64", True, "type 7"), ("lst_p25_degC", "float64", True, ""), ("lst_p75_degC", "float64", True, ""),
@@ -1317,6 +1350,8 @@ def _quality_row(r: Mapping[str, Any], m: Mapping[str, Any], p: str) -> dict[str
             "grid_cells": m["grid_cells"], "opportunity_cells": m["opportunity_cells"], "valid_cells": pr["valid_cells"],
             "invalid_cells": pr["invalid_cells"], "valid_fraction": pr["valid_fraction"], "valid_area_m2": float(pr["valid_area_m2"]),
             "support_loss_from_previous_cells": loss_c, "support_loss_from_previous_fraction": loss_f,
+            "support_loss_fraction_of_q0": {"Q0": None, "Q1": m["support_loss"]["q0_to_q1_fraction_of_q0"],
+                                            "Q2": m["support_loss"]["q1_to_q2_fraction_of_q0"]}[p],
             "lst_min_degC": s["min"], "lst_max_degC": s["max"], "lst_mean_degC": s["mean"], "lst_median_degC": s["median"],
             "lst_std_degC": s["std"], "lst_p05_degC": s["p05"], "lst_p25_degC": s["p25"], "lst_p75_degC": s["p75"],
             "lst_p95_degC": s["p95"], "water_flag_valid_cells": pr["water_flag_cells"],
@@ -1391,8 +1426,10 @@ def sensitivity_tables(records: list[dict[str, Any]], metrics: Mapping[str, Any]
                           "scenes_with_support": len(md)}
             l1 = [x["support_loss"]["q0_to_q1_fraction_of_q0"] for x in ms if x["support_loss"]["q0_to_q1_fraction_of_q0"] is not None]
             l2 = [x["support_loss"]["q1_to_q2_fraction_of_q1"] for x in ms if x["support_loss"]["q1_to_q2_fraction_of_q1"] is not None]
-            row["median_loss_q0_q1"] = median(l1)
-            row["median_loss_q1_q2"] = median(l2)
+            l2q0 = [x["support_loss"]["q1_to_q2_fraction_of_q0"] for x in ms if x["support_loss"]["q1_to_q2_fraction_of_q0"] is not None]
+            row["median_loss_q0_q1"] = median(l1)               # payda Q0 (protokol)
+            row["median_loss_q1_q2_of_q0"] = median(l2q0)       # payda Q0 (protokol)
+            row["median_loss_q1_q2"] = median(l2)               # payda Q1 (ek bilgi)
             row["median_shift_scene_median_q1_minus_q0"] = median(
                 [x["profiles"]["Q1"]["lst"]["median"] - x["profiles"]["Q0"]["lst"]["median"] for x in ms
                  if x["profiles"]["Q1"]["lst"]["median"] is not None and x["profiles"]["Q0"]["lst"]["median"] is not None])
@@ -1409,9 +1446,10 @@ def sensitivity_tables(records: list[dict[str, Any]], metrics: Mapping[str, Any]
 def acceptance_checks(run: CP01Run) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
 
-    def add(tid: str, desc: str, expected: str, actual: Any, passed: bool | None, kind: str = "implementation") -> None:
+    def add(tid: str, desc: str, expected: str, actual: Any, passed: bool | str | None, kind: str = "implementation") -> None:
+        result = passed if isinstance(passed, str) else ("SKIPPED" if passed is None else ("PASS" if passed else "FAIL"))
         rows.append({"test_id": tid, "kind": kind, "description": desc, "expected": expected, "actual": actual,
-                     "result": "SKIPPED" if passed is None else ("PASS" if passed else "FAIL")})
+                     "result": result})
 
     rec = run.inventory_ev["reconciliation"]
     add("INV-01", "inventory reconciliation against expected values", json.dumps(rec["expected"]),
@@ -1445,6 +1483,8 @@ def acceptance_checks(run: CP01Run) -> list[dict[str, Any]]:
     add("ACC-01", "derived access inherits the most restrictive input", run.derived["classification"],
         run.derived["classification"], ACCESS_RANK.get(run.derived["classification"], 1) >= ACCESS_RANK.get(run.access_class, 1))
     disp = sum(m["disputed_range"]["cells_otherwise_q0_eligible"] for m in ms)
+    # protokol: sıfır olmayan sayı yöntem kabulünden önce SAHİP İNCELEMESİ ister → ayrı sonuç (geçti sayılmaz, uygulama
+    # hatası da değildir); run_summary.review_required içinde öne çıkarılır
     add("DSP-01", "disputed ST DN (61441-65535) in otherwise-eligible cells (ST-RANGE-01)", "reported; owner review if > 0",
-        disp, None if disp else True, "data_reconciliation")
+        disp, REVIEW_REQUIRED if disp else True, "data_reconciliation")
     return rows

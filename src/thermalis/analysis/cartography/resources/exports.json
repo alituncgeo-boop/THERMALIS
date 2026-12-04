@@ -1,0 +1,19 @@
+{
+  "schema": "thermalis.cartography.export-profiles/1",
+  "version": "0.1.0",
+  "status": "candidate",
+  "notes": "Output DPI never increases the analytical resolution of a raster. Raster layers are embedded at display-raster resolution (no re-interpolation of classified RGBA). PNG/TIFF: lossless, sRGB ICC profile embedded. The page TIFF is NOT an analytical GeoTIFF and carries no georeferencing.",
+  "profiles": {
+    "screen_preview": {"format": "png", "dpi": 150, "color_profile": "sRGB", "compression": "deflate"},
+    "publication_300_png": {"format": "png", "dpi": 300, "color_profile": "sRGB", "compression": "deflate"},
+    "publication_600_png": {"format": "png", "dpi": 600, "color_profile": "sRGB", "compression": "deflate"},
+    "publication_300_tiff": {"format": "tiff", "dpi": 300, "color_profile": "sRGB", "compression": "tiff_lzw"},
+    "publication_600_tiff": {"format": "tiff", "dpi": 600, "color_profile": "sRGB", "compression": "tiff_lzw"},
+    "hybrid_pdf": {"format": "pdf", "dpi": 300, "font_embedding": "truetype_type42", "color_profile": "sRGB (DeviceRGB)",
+                   "note": "vector frame, boundaries, legend, north arrow, scale bar, graticule and text; thematic raster as image XObject"},
+    "portable_svg": {"format": "svg", "dpi": 300, "text": "paths",
+                     "note": "glyphs converted to paths: no font dependency, text not editable"},
+    "editable_svg": {"format": "svg", "dpi": 300, "text": "text_elements", "support": "supported_with_external_font_dependency",
+                     "note": "real <text> elements with font-family STIXGeneral; renders correctly only where that font is installed"}
+  }
+}

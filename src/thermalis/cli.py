@@ -963,6 +963,11 @@ def main(argv: list[str] | None = None) -> int:
     from .analysis.heat.cli import register as _register_analysis
 
     _register_analysis(sub)
+    # SCE, HEAT paketinin dışında kayıt olur (HEAT kod parmak izi ve CP00 hesap kimlikleri değişmez)
+    from .analysis.cartography.cli import register as _register_carto
+
+    _an = sub.choices["analysis"]
+    _register_carto(next(a for a in _an._actions if isinstance(a, argparse._SubParsersAction)))
 
     args = parser.parse_args(argv)
     return args.func(args)

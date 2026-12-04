@@ -101,7 +101,14 @@ Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
 ### DATA'ya iletilen CP00 bulguları (DATA sorumluluğu; ANALYSIS LAB değiştirmez)
 Tam liste ve öncelik (sahip kararı OD-8 ile onaylı): [analysis-lab/HEAT-CP00-DATA-HANDOFF.md](analysis-lab/HEAT-CP00-DATA-HANDOFF.md) (HD21 zaman
 sürekliliği ve boş tablolar, HD12 karışık referans tarihi, HD08 tanımlayıcı CRS'i, HD10 yinelenen göller, HD01 kayıt dışı
-ebeveyn dışı alanlar, HD04/ERA5 okuyucu gereksinimleri, eksik kaynak öncelikleri, jeodezik kanıt talebi).
+ebeveyn dışı alanlar, HD04/ERA5 okuyucu gereksinimleri, eksik kaynak öncelikleri, jeodezik kanıt talebi, doğrulanmış
+kıyı çizgisi gereksinimi).
+
+### Haritalar: ortak kartografik motor (SCE)
+ANALYSIS LAB haritaları yalnız `src/thermalis/analysis/cartography` ile üretilir (stil `SCIENTIFIC_ATLAS_V1` 1.0.0,
+sahip kabulü 2026-12-04). Motor DATA'yı yalnız Read API ile okur, sonuçları çalıştırma manifestinden SHA doğrulamalı
+alır ve çıktıyı veri kökünde tutar; R2'ye yüklemez. Arayüz ve checkpoint gereksinimleri:
+[analysis-lab/cartography/README.md](analysis-lab/cartography/README.md).
 
 ## 5. DATA'nın garanti ettiği / etmediği
 

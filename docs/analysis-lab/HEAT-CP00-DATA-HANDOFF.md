@@ -49,3 +49,15 @@
 ITRF96 TM30 verisinin gerçekleştirim ve **koordinat epoku** belgesi (İBB CBS/MAKS) veya her iki sistemde koordinatı bilinen
 bağımsız kontrol noktaları (+ gerekirse hız modeli). Bu olmadan yerel vektör ↔ Landsat (EPSG:32635) dönüşümü yalnız
 ballpark'tır; ilgili aileler kabul kapısında `INSUFFICIENT_EVIDENCE` tavanında kalır ve sahip onayı alamaz.
+
+## 5. Doğrulanmış kıyı çizgisi (SCE sahip kabulü, 2026-12-04)
+
+Kartografik motor (SCE) kabulü sırasında kayıt altına alındı; DATA eylemi gerektirir, ANALYSIS LAB uygulamaz.
+
+| Gereksinim | Ayrıntı |
+| --- | --- |
+| Eksik | Doğrulanmış kara/deniz kıyı çizgisi. HD10 deniz poligonları DATA tanımlayıcısının `spatial_extent` kapsamında düz kenarla kesilir (Karadeniz ~184 km ve ~42 km, Marmara ~161 km); kapsam dışı alan paftada "No context data (outside source coverage)" olarak gösterilir. |
+| Kaynak koşulları | Lisansı belgelenmiş (yeniden dağıtım ve türev koşulları dahil), sağlayıcısı ve üretim tarihi bilinen, ölçeği/konumsal doğruluğu beyan edilmiş kıyı/deniz kaynağı. |
+| Jeodezik koşullar | Yönetim CRS'iyle (ITRF96 TM30) **aynı datumda** veya OD-2 kanıtıyla (gerçekleştirim + koordinat epoku, gerekirse hız modeli) bilinen doğruluklu, ballpark olmayan dönüşümle bağlanabilir; dikey referans (ortometrik / elipsoidal) beyan edilmiş. |
+| Kullanılmayacaklar | Natural Earth yalnız kartografik bağlamdır; maske, kıyı çizgisi veya kara/su sınıflaması olarak kullanılmaz. Kıyı tamamlanmaz, uydurulmaz. |
+| Etki | Kıyı bağlamı tam paftalar; #6 bağımsız kara/su sınıflamasıyla birlikte değerlendirilebilir. |

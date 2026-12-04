@@ -1,0 +1,41 @@
+{
+  "schema": "thermalis.cartography.layout-profiles/1",
+  "version": "0.2.0",
+  "status": "candidate",
+  "notes": "All dimensions are physical (mm, pt). The data extent is expanded to the map-frame aspect ratio; geometry is never stretched. panel_fraction is a starting value (about 80/20). min_font_pt applies at the profile's own page size; reduction_tests_mm measure the effective size when the sheet is printed reduced to that width (QA rule typography.reduced_absolute_min_pt). intended_print_width_mm is the physical width the profile is designed for.",
+  "profiles": {
+    "wide_atlas": {
+      "page_mm": [400.0, 205.0], "margin_mm": 4.0, "gutter_mm": 8.0, "panel_fraction": 0.2, "panel_gap_mm": 4.0,
+      "intended_print_width_mm": 400.0, "text_class": "atlas",
+      "fonts_pt": {"title": 24.0, "subtitle": 11.0, "legend_title": 11.0, "legend_label": 9.5, "panel_text": 8.0,
+                   "panel_heading": 8.5, "graticule_label": 8.0, "scale_label": 8.0, "north_label": 10.0,
+                   "place_label": 9.0, "marker": 9.5, "locator_label": 8.0, "water_label": 9.5},
+      "min_font_pt": 8.0, "reduction_tests_mm": [297.0]
+    },
+    "a3_landscape": {
+      "page_mm": [420.0, 297.0], "margin_mm": 5.0, "gutter_mm": 8.5, "panel_fraction": 0.2, "panel_gap_mm": 4.0,
+      "intended_print_width_mm": 420.0, "text_class": "atlas",
+      "fonts_pt": {"title": 24.0, "subtitle": 11.0, "legend_title": 11.0, "legend_label": 9.5, "panel_text": 8.0,
+                   "panel_heading": 8.5, "graticule_label": 8.0, "scale_label": 8.0, "north_label": 10.0,
+                   "place_label": 9.0, "marker": 9.5, "locator_label": 8.0, "water_label": 9.5},
+      "min_font_pt": 8.0, "reduction_tests_mm": [297.0]
+    },
+    "a4_landscape": {
+      "page_mm": [297.0, 210.0], "margin_mm": 4.0, "gutter_mm": 6.5, "panel_fraction": 0.23, "panel_gap_mm": 3.0,
+      "intended_print_width_mm": 297.0, "text_class": "atlas_small_format",
+      "fonts_pt": {"title": 16.0, "subtitle": 8.5, "legend_title": 8.5, "legend_label": 7.5, "panel_text": 7.0,
+                   "panel_heading": 7.5, "graticule_label": 7.0, "scale_label": 7.0, "north_label": 8.0,
+                   "place_label": 7.0, "marker": 7.5, "locator_label": 7.0, "water_label": 7.5},
+      "min_font_pt": 7.0, "reduction_tests_mm": []
+    },
+    "journal_figure": {
+      "page_mm": [180.0, 112.0], "margin_mm": 2.0, "gutter_mm": 5.0, "panel_fraction": 0.33, "panel_gap_mm": 2.5,
+      "intended_print_width_mm": 180.0, "text_class": "journal",
+      "locator_height_fraction": 0.38, "info_style": "compact", "north_arrow_scale": 0.75,
+      "fonts_pt": {"title": 9.0, "subtitle": 6.5, "legend_title": 7.0, "legend_label": 6.5, "panel_text": 6.0,
+                   "panel_heading": 6.5, "graticule_label": 6.0, "scale_label": 6.0, "north_label": 6.5,
+                   "place_label": 6.0, "marker": 6.5, "locator_label": 6.0, "water_label": 6.5},
+      "min_font_pt": 6.0, "reduction_tests_mm": []
+    }
+  }
+}

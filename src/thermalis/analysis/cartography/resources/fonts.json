@@ -1,0 +1,58 @@
+{
+  "schema": "thermalis.cartography.font-registry/1",
+  "registry_id": "fonts",
+  "version": "0.2.0",
+  "status": "candidate",
+  "notes": "Fonts are resolved ONLY from pinned locations (the matplotlib-base package data directory or this package's resources/fonts) and verified by SHA-256. System fonts and silent fallback are never used. A font may declare ONE explicit symbol_fallback font for glyphs it lacks (per-glyph, recorded in the manifest); every lookup must resolve to exactly the pinned files or rendering stops. STIX Two Text was acquired after owner decision CE06-B from the official STIX Fonts repository (OFL-1.1).",
+  "fonts": {
+    "stix_two_text": {
+      "family": "STIX Two Text",
+      "license": "SIL Open Font License 1.1 (resources/fonts/stix_two_text/OFL.txt)",
+      "source": {"kind": "package_resources", "path_in_package": "resources/fonts/stix_two_text",
+                 "upstream": "https://github.com/stipub/stixfonts", "release_tag": "v2.13b171",
+                 "upstream_commit": "744a22a4dd626cd14d75728aef34fc8ad7c85db0", "upstream_path": "fonts/static_ttf",
+                 "font_version": "Version 2.13 b171",
+                 "license_file": {"file": "OFL.txt", "git_blob_sha1": "11b7b8e8892a6ec8fbe709cc10fa7a12d53a4501"},
+                 "verification": "each file's git blob SHA-1 matched the upstream tree at the pinned commit; SHA-256 pinned below"},
+      "symbol_fallback": "stix_general",
+      "symbol_fallback_reason": "STIX Two Text has no U+2264/U+2265/U+2248/U+2260 (these are in STIX Two Math); legend interval signs use the STIXGeneral glyphs",
+      "embedding": "OS/2 fsType 0 (installable); TrueType glyf outlines → PDF Type 42 subsets",
+      "faces": {
+        "regular": {"file": "STIXTwoText-Regular.ttf", "sha256": "0566a1be411c0b2463fad8563b33f1c299442b8882c7fce9ef95e079f43233da", "git_blob_sha1": "3f2f957f34dddb4c2e7536282b4140690a0885d7"},
+        "bold": {"file": "STIXTwoText-Bold.ttf", "sha256": "89adbb9907c40465e061f084598dbebd5a802e30c6e2d38612205b9c87281cae", "git_blob_sha1": "5f138f73bda2f57aa8e407a41d228dceab6a53b8"},
+        "italic": {"file": "STIXTwoText-Italic.ttf", "sha256": "5a0ed1c0c1d3d4f83f2d00bcd4a0a991a7b0755beacee0a57b26762327a84c22", "git_blob_sha1": "b8b5e8442c875b02a51c5e551a461a8d05c39b9c"},
+        "bold_italic": {"file": "STIXTwoText-BoldItalic.ttf", "sha256": "f11eced04bcd8919ad92ccc0251878be9a46fa45fa76c514e3abfbf605a3160f", "git_blob_sha1": "93524e4f5b7233bedeee0e337ed3db974cfc4a9c"}
+      }
+    },
+    "stix_general": {
+      "family": "STIXGeneral",
+      "license": "SIL Open Font License 1.1 (LICENSE_STIX in matplotlib mpl-data/fonts/ttf)",
+      "source": {"package": "matplotlib-base", "package_version": "3.11", "path_in_package": "mpl-data/fonts/ttf"},
+      "faces": {
+        "regular": {"file": "STIXGeneral.ttf", "sha256": "167378031e2dddc6216d67819c9260e9a06ffc4c478e4e23cb98a6fd44b183c2"},
+        "bold": {"file": "STIXGeneralBol.ttf", "sha256": "e8533dc7083fa346bda1933d60ea4a83b67d0945bceaf1b3541f82b4a0e2c6a0"},
+        "italic": {"file": "STIXGeneralItalic.ttf", "sha256": "6cfcb333d22b7c3c623bdfd40174f14c85c3d6731ca6166c1edc80140eae8527"},
+        "bold_italic": {"file": "STIXGeneralBolIta.ttf", "sha256": "98788fd4ba48dfbb2bd026c0e20a247a8b06c7372879628b7a6bb0d5bb09736c"}
+      }
+    },
+    "dejavu_serif": {
+      "family": "DejaVu Serif",
+      "license": "Bitstream Vera / DejaVu public licence (LICENSE_DEJAVU in matplotlib mpl-data/fonts/ttf)",
+      "source": {"package": "matplotlib-base", "package_version": "3.11", "path_in_package": "mpl-data/fonts/ttf"},
+      "faces": {
+        "regular": {"file": "DejaVuSerif.ttf", "sha256": "107244956e9962b9e96faccdc551825e0ae0898ae13737133e1b921a2fd35ffa"},
+        "bold": {"file": "DejaVuSerif-Bold.ttf", "sha256": "c3753f2ed6bc673f15846dc45addbeb3b9c872f32fb18fd53a21f1bef1ed7676"},
+        "italic": {"file": "DejaVuSerif-Italic.ttf", "sha256": "3e7994fbc54fa10ce3352a42d548fadd7d9cadb69cb1109bc9d960f6dac57f04"}
+      }
+    },
+    "dejavu_sans": {
+      "family": "DejaVu Sans",
+      "license": "Bitstream Vera / DejaVu public licence (LICENSE_DEJAVU in matplotlib mpl-data/fonts/ttf)",
+      "source": {"package": "matplotlib-base", "package_version": "3.11", "path_in_package": "mpl-data/fonts/ttf"},
+      "faces": {
+        "regular": {"file": "DejaVuSans.ttf", "sha256": "3fdf69cabf06049ea70a00b5919340e2ce1e6d02b0cc3c4b44fb6801bd1e0d22"},
+        "bold": {"file": "DejaVuSans-Bold.ttf", "sha256": "b184b89e3c1075f22f6b71575b6fc20d4972b3cfd3b23322ca6fd596dcaef167"}
+      }
+    }
+  }
+}

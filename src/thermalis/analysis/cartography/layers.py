@@ -82,7 +82,9 @@ class RasterLayer:
         b = self.ds.GetRasterBand(self.band)
         return {"crs_id": hcrs.crs_id(self.crs), "geotransform": [float(v) for v in self.gt],
                 "size": [self.ds.RasterXSize, self.ds.RasterYSize], "dtype": gdal.GetDataTypeName(b.DataType),
-                "nodata": self.nodata, "orientation": "north_up",
+                # NaN NoData (kayan noktalı bilimsel raster) kanonik JSON'da sayı olamaz → açık "NaN" belirteci
+                "nodata": "NaN" if isinstance(self.nodata, float) and self.nodata != self.nodata else self.nodata,
+                "orientation": "north_up",
                 "pixel_registration": (self.ds.GetMetadataItem("AREA_OR_POINT") or "Area").lower(),
                 "cell_size": [float(self.gt[1]), float(-self.gt[5])]}
 

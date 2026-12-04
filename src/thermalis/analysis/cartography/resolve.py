@@ -115,11 +115,63 @@ def find_heat_result(analysis_root: Path, result_id: str) -> tuple[dict[str, Any
     raise CartographyError("scientific_result_not_found", result_id)
 
 
+def _result_prov(rec: dict[str, Any], run: Path, manifest: dict[str, Any], item: str, rel: str) -> Provenance:
+    sha = next(f["sha256"] for f in manifest["files"] if f["path"] == rel)
+    da = rec.get("derived_access") or {}
+    return Provenance(
+        kind="heat_result",
+        ident={"result_id": rec["result_id"], "run_id": run.name, "item": item,
+               "computation_fingerprint": rec.get("computation_fingerprint"), "artifact_sha256": sha},
+        access=da.get("classification") or "UNKNOWN", license=rec.get("license") or "unknown",
+        content_sha256=sha, attribution=None, scientific_status=rec.get("scientific_status"),
+        approval_status=rec.get("approval_status"), limitations=list(rec.get("limitations") or []),
+        gate=rec.get("acceptance_gate"))
+
+
+def declared_output_layer(rec: dict[str, Any], run: Path, manifest: dict[str, Any], ref: dict[str, Any], *,
+                          layer_id: str, role: str, kind: str) -> RasterLayer | VectorLayer:
+    """Genel sonuç çıktısı: sonuç kaydının ``outputs`` listesinde ``item`` adıyla BİLDİRİLMİŞ, manifestte SHA'lı
+    dosya (raster: ``band``; vektör: ``layers``). Kayıtta bildirilmeyen dosya okunmaz; bant/katman seçimi kayıttan gelir."""
+    out = next((o for o in rec.get("outputs") or [] if o.get("item") == ref["item"]), None)
+    if out is None:
+        raise CartographyError("result_item_mismatch", {"item": ref["item"], "subtask": rec["identity"]["subtask_id"]})
+    rel = str(out.get("path") or "")
+    p = _verified(run, rel, manifest)
+    prov = _result_prov(rec, run, manifest, ref["item"], rel)
+    if out.get("kind") == "raster":
+        if not kind.startswith("raster") and role not in ("valid_data_mask", "quality_exclusion_mask"):
+            raise CartographyError("result_item_kind_mismatch", {"item": ref["item"], "kind": kind})
+        ds = gdal.Open(str(p), gdal.GA_ReadOnly)
+        w = ds.GetProjection()
+        if not w:
+            raise CartographyError("missing_crs", ref["item"])
+        s = hcrs.parse(w); s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        return RasterLayer(layer_id, role, kind, ds, int(out.get("band") or 1), s, prov)
+    if out.get("kind") == "vector":
+        ds = ogr.Open(str(p), 0)
+        feats: list[tuple[ogr.Geometry, dict[str, Any]]] = []
+        srs = None
+        for lname in out.get("layers") or []:
+            lyr = ds.GetLayerByName(lname)
+            if lyr is None:
+                raise CartographyError("result_layer_missing", lname)
+            srs = srs or lyr.GetSpatialRef()
+            feats.extend((f.GetGeometryRef().Clone() if f.GetGeometryRef() else None, {k: f.GetField(k) for k in f.keys()})
+                         for f in lyr)
+        if srs is None:
+            raise CartographyError("missing_crs", ref["item"])
+        s = srs.Clone(); s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        return VectorLayer(layer_id, role, kind, feats, s, prov)
+    raise CartographyError("result_item_kind_unsupported", {"item": ref["item"], "kind": out.get("kind")})
+
+
 def heat_result_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str, role: str, kind: str
-                      ) -> VectorLayer:
+                      ) -> RasterLayer | VectorLayer:
     if ctx.analysis_root is None:
         raise CartographyError("analysis_root_not_configured")
     rec, run, manifest = find_heat_result(ctx.analysis_root, ref["result_id"])
+    if ref["item"] not in CP00_ITEMS and rec["identity"].get("checkpoint_id") != "CP00":
+        return declared_output_layer(rec, run, manifest, ref, layer_id=layer_id, role=role, kind=kind)
     item = CP00_ITEMS.get(ref["item"])
     sub = rec["identity"]["subtask_id"]
     if item is None or item[0] != sub:

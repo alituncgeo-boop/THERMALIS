@@ -114,6 +114,12 @@ class HttpDataSource:
         """Doğrulanmış, salt okunur yerel yol. Önbellek tahliye edilebilir: yol kalıcı saklanmaz, her kullanımda istenir."""
         return self._req("POST", "/api/data/v1/materialize", json={"id": dataset_id, "version": version})
 
+    def materialize_member(self, dataset_id: str, version: str, item: str, asset: str) -> dict[str, Any]:
+        """Raster koleksiyonu üyesi (ör. tek Landsat bandı): DATA üyeyi koleksiyon kaydındaki SHA-256'ya karşı doğrular
+        ve salt okunur önbellek yolunu döndürür. Yol kalıcı saklanmaz; çağıran ayrıca yerel baytları yeniden özetler."""
+        return self._req("POST", "/api/data/v1/materialize",
+                         json={"id": dataset_id, "version": version, "item": item, "asset": asset})
+
 
 def pin_from_descriptor(desc: dict[str, Any]) -> InputPin:
     """Yetkili DATA kimliklerinden sabitlenmiş girdi. İçerik kimliği yoksa REDDEDİLİR (yeni kimlik uydurulmaz)."""

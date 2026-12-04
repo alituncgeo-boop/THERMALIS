@@ -1,0 +1,292 @@
+"""HEAT CP01 pilot haritaları için MapSpec üreticisi + SCE ile çizim/doğrulama sürücüsü.
+
+Çizim YALNIZ ortak Bilimsel Kartografya Motoru (SCE: ``render_map`` + ``validate_map_artifacts``) ile yapılır; burada
+çizim kodu yoktur. MapSpec'ler tamamlanmış CP01 yürütmesinin manifest-doğrulamalı sonuç kayıtlarından ve önceden
+kaydedilmiş sunum politikasından (``resources/heat_cp01_presentation.json``) üretilir. Bu modül HEAT paketinin
+DIŞINDADIR: sunum değişikliği HEAT kod parmak izini, LST değerlerini, sonuç kimliklerini veya kabul statüsünü değiştirmez.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from ..cartography.spec import SCHEMA as MAP_SPEC_VERSION
+from ..heat.contracts import canonical_json, sha256_file
+
+RESOURCES = Path(__file__).resolve().parent / "resources"
+POLICY_FILE = "heat_cp01_presentation.json"
+HIST_STEP = 0.001          # °C; havuzlanmış histogram kutusu
+HIST_RANGE = (-150.0, 150.0)
+ATTRIBUTION = [{"tr": "USGS Landsat 8-9 Collection 2 Level-2 Yüzey Sıcaklığı (ST_B10, QA_PIXEL, QA_RADSAT, ST_QA, ST_CDIST)",
+                "en": "USGS Landsat 8-9 Collection 2 Level-2 Surface Temperature (ST_B10, QA_PIXEL, QA_RADSAT, ST_QA, ST_CDIST)"}]
+QA_CATEGORIES = [  # (kod, çeviri anahtarı, set2 renk dizini)
+    (1, "class.lstq_q2_valid", 0), (2, "class.lstq_q1_not_q2", 4), (3, "class.lstq_q0_not_q1", 5),
+    # bulut: set2 indeks 6 (bej). İndeks 7 (gri) SCE "veri yok" grisiyle ayırt edilemiyordu (görsel inceleme bulgusu)
+    (4, "class.lstq_cloud", 6), (5, "class.lstq_cloud_shadow", 2), (6, "class.lstq_st_value", 1),
+    (7, "class.lstq_snow_terrain", 3)]
+
+
+class MapSpecError(RuntimeError):
+    def __init__(self, code: str, detail: Any = None):
+        super().__init__(code)
+        self.code, self.detail = code, detail
+
+
+def load_policy() -> dict[str, Any]:
+    return json.loads((RESOURCES / POLICY_FILE).read_text(encoding="utf-8"))
+
+
+def _verified(run: Path, rel: str, manifest: dict[str, Any]) -> Path:
+    e = next((f for f in manifest["files"] if f["path"] == rel), None)
+    p = (run / rel).resolve()
+    if e is None or not p.is_relative_to(run.resolve()) or not p.is_file() or sha256_file(p) != e["sha256"]:
+        raise MapSpecError("run_artifact_integrity_failure", rel)
+    return p
+
+
+def load_run(run: Path) -> dict[str, Any]:
+    run = Path(run)
+    # yalnız tamamlanmış (yerine konmuş) çalıştırma: kısmi klasör veya manifest/özetsiz klasör reddedilir
+    if run.name.startswith(".partial-") or not (run / "manifest.json").is_file() or not (run / "run_summary.json").is_file():
+        raise MapSpecError("run_not_completed", str(run.name))
+    manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("run_id") != run.name:
+        raise MapSpecError("run_id_mismatch", run.name)
+    recs = json.loads(_verified(run, "evidence/results.json", manifest).read_text(encoding="utf-8"))["records"]
+    inv = json.loads(_verified(run, "evidence/source_inventory.json", manifest).read_text(encoding="utf-8"))
+    return {"run": run, "manifest": manifest, "records": recs,
+            "scenes": {s["product_id"]: s for s in inv["scenes"]}}
+
+
+def _read(path: Path) -> np.ndarray:
+    from osgeo import gdal
+    gdal.UseExceptions()
+    ds = gdal.Open(str(path), gdal.GA_ReadOnly)
+    return ds.GetRasterBand(1).ReadAsArray()
+
+
+def pooled_range(loaded: dict[str, Any]) -> dict[str, Any]:
+    """Politika: tüm pilot sahnelerin Q0-geçerli LST hücrelerinin havuzlanmış tip-7 P02/P98'i, tam °C'ye
+    aşağı/yukarı yuvarlanır. Kesin değer yerine 0.001 °C histogram kutusu kullanılır (tam dereceye yuvarlama öncesi)."""
+    nb = int(round((HIST_RANGE[1] - HIST_RANGE[0]) / HIST_STEP))
+    hist = np.zeros(nb, dtype=np.int64)
+    out_of_hist = 0
+    for r in _scene_records(loaded):
+        a = _read(_verified(loaded["run"], _out(r, "lst_scene")["path"], loaded["manifest"]))
+        v = a[np.isfinite(a)].astype(np.float64)
+        out_of_hist += int(np.count_nonzero((v < HIST_RANGE[0]) | (v >= HIST_RANGE[1])))
+        h, _ = np.histogram(v, bins=nb, range=HIST_RANGE)
+        hist += h
+    if out_of_hist:
+        raise MapSpecError("lst_outside_histogram_range", out_of_hist)
+    n = int(hist.sum())
+    if n == 0:
+        raise MapSpecError("no_valid_lst_in_pilot")
+    cum = np.cumsum(hist)
+
+    def q(p: float) -> float:
+        # tip 7 sıra konumu h = (n-1)p; içeren kutunun alt kenarı (P02) / üst kenarı (P98) muhafazakâr sınırdır
+        k = int(math.floor((n - 1) * p))
+        i = int(np.searchsorted(cum, k + 1))
+        return HIST_RANGE[0] + i * HIST_STEP, HIST_RANGE[0] + (i + 1) * HIST_STEP
+
+    lo_bin, hi_bin = q(0.02)[0], q(0.98)[1]
+    return {"n_cells": n, "p02_bin_lower": lo_bin, "p98_bin_upper": hi_bin,
+            "vmin": float(math.floor(lo_bin)), "vmax": float(math.ceil(hi_bin))}
+
+
+def clipped_tails(loaded: dict[str, Any], r: dict[str, Any], vmin: float, vmax: float) -> dict[str, Any]:
+    a = _read(_verified(loaded["run"], _out(r, "lst_scene")["path"], loaded["manifest"]))
+    v = a[np.isfinite(a)]
+    n = int(v.size)
+    lo, hi = int(np.count_nonzero(v < vmin)), int(np.count_nonzero(v > vmax))
+    return {"valid_cells": n, "below_vmin": lo, "above_vmax": hi,
+            "below_fraction": (lo / n) if n else None, "above_fraction": (hi / n) if n else None}
+
+
+def _out(rec: dict[str, Any], item: str) -> dict[str, Any]:
+    o = next((x for x in rec["outputs"] if x["item"] == item), None)
+    if o is None:
+        raise MapSpecError("result_output_missing", item)
+    return o
+
+
+def _scene_records(loaded: dict[str, Any]) -> list[dict[str, Any]]:
+    return sorted((r for r in loaded["records"] if r["identity"]["subtask_id"] == "scene_lst"),
+                  key=lambda r: r["identity"]["temporal"]["acquisition_datetime_utc"] or "")
+
+
+def _support_record(loaded: dict[str, Any]) -> dict[str, Any]:
+    s = [r for r in loaded["records"] if r["identity"]["subtask_id"] == "observation_support"]
+    if len(s) != 1:
+        raise MapSpecError("observation_support_record_missing")
+    return s[0]
+
+
+def _limitations(*recs: dict[str, Any]) -> list[str]:
+    out: list[str] = []
+    for r in recs:
+        for x in r.get("limitations") or []:
+            if x not in out:
+                out.append(x)
+    return out
+
+
+def _slug(s: str) -> str:
+    return "".join(c if c.isalnum() else "-" for c in s.lower()).strip("-")
+
+
+def base_spec(*, map_id: str, result: dict[str, Any], support: dict[str, Any], item: str, kind: str, variable_id: str,
+              city_id: str, semantics: dict[str, Any], symbology: dict[str, Any], titles: tuple[str, str],
+              comparison_group: str | None, policy: dict[str, Any], palette_version: str) -> dict[str, Any]:
+    th_ref = {"kind": "heat_result", "result_id": result["result_id"], "item": item}
+    sa_ref = {"kind": "heat_result", "result_id": support["result_id"], "item": "grid_window"}
+    refs = [th_ref] if th_ref == sa_ref else [th_ref, sa_ref]
+    sym = {"palette_version": palette_version,
+           "comparison_color_policy": "shared_group" if comparison_group else "not_applicable",
+           "comparison_extent_policy": "shared_group" if comparison_group else "not_applicable", **symbology}
+    return {
+        "map_spec_version": MAP_SPEC_VERSION,
+        "identity": {"map_id": map_id, "scientific_result_id": result["result_id"], "analysis_id": "HEAT",
+                     "analysis_stage": "CP01", "product_id": f"cp01-{_slug(variable_id)}", "product_type": "scientific_result",
+                     "variable_id": variable_id, "study_area_id": _slug(city_id), "comparison_group_id": comparison_group},
+        "semantics": {**semantics, "scientific_acceptance_status": f"{result['scientific_status']}:{result['approval_status']}",
+                      "validity_limitations": _limitations(result, support)},
+        "spatial": {"input_dataset_refs": [], "upstream_result_refs": refs, "study_area_geometry_ref": "grid_window",
+                    "geographic_context_refs": [], "source_crs": "from_inputs", "display_crs": {"native_of": "thematic"},
+                    "coordinate_operation_refs": [], "grid_ref": "from_input",
+                    "map_extent": {"mode": "study_area", "margin_fraction": 0.02}, "geometry_type": "raster",
+                    "thematic_layers": [{"layer_id": "thematic", "role": "thematic", "kind": kind, "ref": th_ref}],
+                    "reference_layers": [{"layer_id": "grid_window", "role": "study_area", "kind": "polygon", "ref": sa_ref}],
+                    "overlay_policy": "verified_only"},
+        "masks": {"valid_data_mask": "not_applicable", "nodata_mask": "from_raster_nodata",
+                  "quality_exclusion_mask": "not_applicable", "physical_surface_mask": "not_applicable",
+                  "outside_domain_policy": "show_as_outside_domain", "unknown_surface_policy": "not_applicable",
+                  "water_policy": "values_shown"},
+        "symbology": sym,
+        "presentation": {"title_tr": titles[0], "title_en": titles[1], "subtitle_tr": None, "subtitle_en": None,
+                         "locale": "both", "style_profile": "SCIENTIFIC_ATLAS_V1", "layout_profile": policy["layout"],
+                         "export_profiles": list(policy["exports"]), "annotation_policy": "none",
+                         "temporal_display_policy": "undated_caption_required", "district_labels": False},
+        "governance": {"output_class": policy["output_class"], "source_restrictions": "inherit",
+                       "derived_access_class": "inherit", "licenses": [], "required_attribution": ATTRIBUTION,
+                       "software_provenance": "engine_recorded", "input_fingerprints": "engine_recorded", "approval_refs": []},
+    }
+
+
+def _scene_semantics(scene: dict[str, Any], **kw: Any) -> dict[str, Any]:
+    return {"measurement_support": "30 m delivered grid cell (nominal TIRS thermal support approximately 100 m)",
+            "spatial_resolution": 30, "temporal_support": "instantaneous single-scene acquisition",
+            "acquisition_time": scene["acquisition_datetime_utc"], "analysis_period": "not_applicable",
+            "aggregation_method": "none (single scene, no compositing)", **kw}
+
+
+def build_specs(run: Path, *, city_id: str, palette_versions: dict[str, str] | None = None) -> dict[str, Any]:
+    """Tüm pilot MapSpec'leri + sunum kanıtı (paylaşılan aralık, kırpılan kuyruklar)."""
+    if palette_versions is None:
+        from ..cartography import registry
+        palette_versions = {p: registry.palette(p)["version"] for p in ("inferno", "set2", "batlow")}
+    policy = load_policy()
+    loaded = load_run(run)
+    support = _support_record(loaded)
+    rng = pooled_range(loaded)
+    specs: list[dict[str, Any]] = []
+    tails = {}
+    for r in _scene_records(loaded):
+        pid = _out(r, "lst_scene")["product_id"]
+        scene = loaded["scenes"][pid]
+        stamp = scene["acquisition_datetime_utc"][:10].replace("-", "")
+        sc = scene["spacecraft"].lower().replace("landsat_", "l")
+        tails[pid] = clipped_tails(loaded, r, rng["vmin"], rng["vmax"])
+        specs.append(base_spec(
+            map_id=f"heat-{_slug(city_id)}-cp01-lst-{stamp}-{sc}", result=r, support=support, item="lst_scene",
+            kind="raster_continuous", variable_id="lst_scene", city_id=city_id,
+            semantics=_scene_semantics(scene, quantity_kind="land_surface_temperature",
+                                       quantity_semantics="interval_sequential", unit="degC",
+                                       uncertainty_policy="separate_map"),
+            symbology={"classification_method": "continuous", "normalization": {"vmin": rng["vmin"], "vmax": rng["vmax"]},
+                       "palette_id": "inferno", "under_over_policy": "extend_end_colors"},
+            titles=("Yer Yüzeyi Sıcaklığı — tek Landsat sahnesi, Q0 desteği",
+                    "Land Surface Temperature — Single Landsat Scene, Q0 Support"),
+            comparison_group=policy["absolute_lst"]["comparison_group"], policy=policy,
+            palette_version=palette_versions["inferno"]))
+        specs.append(base_spec(
+            map_id=f"heat-{_slug(city_id)}-cp01-qa-{stamp}-{sc}", result=r, support=support, item="qa_display",
+            kind="raster_categorical", variable_id="lst_quality_class", city_id=city_id,
+            semantics=_scene_semantics(scene, quantity_kind="lst_quality_class", quantity_semantics="nominal", unit="1",
+                                       uncertainty_policy="not_represented_documented"),
+            symbology={"classification_method": "categorical", "palette_id": "set2", "under_over_policy": "not_applicable",
+                       "categories": [{"code": c, "label_key": k, "color_index": i} for c, k, i in QA_CATEGORIES]},
+            titles=("YST kalite sınıfları — tek Landsat sahnesi (Q0/Q1/Q2 ve dışlama nedenleri)",
+                    "LST Quality Classes — Single Landsat Scene (Q0/Q1/Q2 and Exclusion Reasons)"),
+            comparison_group=None, policy=policy, palette_version=palette_versions["set2"]))
+    n_pilot = len(_scene_records(loaded))
+    pilot_months = sorted({loaded["scenes"][_out(r, "lst_scene")["product_id"]]["month"] for r in _scene_records(loaded)})
+    sup_sem = {"measurement_support": "registered 30 m grid cell", "spatial_resolution": 30,
+               "temporal_support": f"pilot subset of {n_pilot} scenes (months: "
+                                   f"{','.join(str(m) for m in pilot_months)})",
+               "acquisition_time": "not_applicable",
+               "analysis_period": "pilot subset; see caption and manifest", "aggregation_method": "count over pilot scenes",
+               "uncertainty_policy": "not_applicable"}
+    for item, qk, sem, norm, titles in (
+            ("valid_observation_fraction", "valid_observation_fraction", "ratio_sequential", (0.0, 1.0),
+             ("Geçerli gözlem oranı (Q0) — pilot sahne alt kümesi", "Valid Observation Fraction (Q0) — Pilot Scene Subset")),
+            ("observation_opportunity_count", "observation_count", "ratio_sequential", (0.0, float(n_pilot)),
+             ("Gözlem fırsatı sayısı — pilot sahne alt kümesi", "Observation Opportunity Count — Pilot Scene Subset")),
+            ("valid_observation_count", "observation_count", "ratio_sequential", (0.0, float(n_pilot)),
+             ("Geçerli gözlem sayısı (Q0) — pilot sahne alt kümesi", "Valid Observation Count (Q0) — Pilot Scene Subset"))):
+        specs.append(base_spec(
+            map_id=f"heat-{_slug(city_id)}-cp01-{item.replace('_', '-')}-pilot", result=support, support=support,
+            item=item, kind="raster_continuous", variable_id=item, city_id=city_id,
+            semantics={**sup_sem, "quantity_kind": qk, "quantity_semantics": sem, "unit": "1"},
+            symbology={"classification_method": "continuous", "normalization": {"vmin": norm[0], "vmax": norm[1]},
+                       "palette_id": "batlow", "under_over_policy": "error"},
+            titles=titles, comparison_group=None, policy=policy, palette_version=palette_versions["batlow"]))
+    return {"policy": {"id": policy["policy_id"], "version": policy["policy_version"], "status": policy["status"],
+                       "sha256": sha256_file(RESOURCES / POLICY_FILE)},
+            "lst_range": rng, "clipped_tails": tails, "specs": specs}
+
+
+def _atomic_json(p: Path, data: Any) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8", newline="\n")
+    os.replace(tmp, p)
+
+
+def render_all(run: Path, *, city_id: str, analysis_root: Path, out_root: Path, index_dir: Path,
+               only: set[str] | None = None, log: Any = print) -> dict[str, Any]:
+    """MapSpec'leri üretir, SCE ile çizer (karşılaştırma grubu birlikte), her bundle'ı bağımsız doğrular ve sunum
+    dizinini (``index_dir/presentation_index.json``) atomik yazar. Hiçbir şey yayınlanmaz veya onaylanmaz."""
+    from ..cartography import render_map, validate_map_artifacts
+    from ..cartography.resolve import ResolveContext
+
+    built = build_specs(run, city_id=city_id)
+    ctx = ResolveContext(analysis_root=analysis_root)
+    group = [s for s in built["specs"] if s["identity"]["comparison_group_id"]]
+    maps = []
+    for s in built["specs"]:
+        mid = s["identity"]["map_id"]
+        _atomic_json(index_dir / "mapspecs" / f"{mid}.json", s)
+        if only is not None and mid not in only:
+            continue
+        log(f"[CP01 maps] {mid}")
+        kw = {"comparison_group": group} if s["identity"]["comparison_group_id"] else {}
+        out = render_map(s, ctx, out_root, **kw)
+        rep = validate_map_artifacts(out_root / out["bundle"])
+        maps.append({"map_id": mid, "scientific_result_id": s["identity"]["scientific_result_id"],
+                     "item": s["spatial"]["thematic_layers"][0]["ref"]["item"], "render": out, "validation": rep})
+    index = {"schema": "thermalis.analysis.presentation.heat-cp01-index/1", "run_id": run.name,
+             "policy": built["policy"], "lst_range": built["lst_range"], "clipped_tails": built["clipped_tails"],
+             "spec_sha256": {s["identity"]["map_id"]: hashlib.sha256(canonical_json(s).encode("utf-8")).hexdigest()
+                             for s in built["specs"]},
+             "maps": maps}
+    _atomic_json(index_dir / "presentation_index.json", index)
+    return index

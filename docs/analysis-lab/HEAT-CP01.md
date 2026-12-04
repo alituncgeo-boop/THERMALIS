@@ -1,0 +1,133 @@
+# HEAT CP01 — Landsat yüzey sıcaklığı (LST): gözlem düzeyi ürün ve kalite duyarlılık deneyi
+
+> Sahibi: ANALYSIS LAB. Durum: **uygulandı, Kapı 1'de duruyor** — bilimsel statü `EXPERIMENTAL`,
+> onay `PENDING_OWNER_REVIEW`. Üretim profili (Q0/Q1/Q2) ve mutlak LST sunum aralığı **kilitlenmedi**; 81 sahnelik kalıcı
+> üretim arşivi başlatılmadı; R2 yayını yok. Otorite: *THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY* CP01 + Ek A (K01) + Ek B.
+
+## 1. Kapsam
+
+- Kaynak: Landsat 8/9 Collection 2 Level-2 Science Product (L2SP), Tier 1, ST_B10 (yüzey sıcaklığı).
+  Şehir yapılandırması belirler (İstanbul: WRS-2 180/031, Haziran–Ağustos 2013–2026). Kod şehirden bağımsızdır
+  (`resources/cities/<şehir>.json` → `cp01` bloğu; test f32 sabit şehir dizgisi olmadığını denetler).
+- DATA okuması yalnız Read API ile: koleksiyon öğeleri, üye başına `POST /api/data/v1/materialize
+  {id, version, item, asset}` ve ardından **yerel SHA-256 yeniden doğrulaması** (uyuşmazlık → sahne değil çalıştırma durur).
+- Uzamsal destek: CP00'da kayıtlı 30 m grid; yalnız **tam sayı ofsetli pencere** çıkarımı (yeniden örnekleme yok).
+  Penceresi tam sayı hizalı olmayan sahne `grid_misaligned` nedeniyle dışlanır. 30 m dağıtım aralığıdır; TIRS nominal
+  termal desteği ≈100 m'dir — bina/sokak ölçeği iddiası yoktur.
+
+## 2. Yöntem
+
+| Adım | Kural (kaynak: `landsat_l2.py`, `cp01.py`) |
+| --- | --- |
+| Dönüşüm | `LST_K = DN × 0.00341802 + 149.0`; `°C = K − 273.15`; DN 0 → NoData (T01.1: DN 45000 → 29.6609 °C) |
+| QA nedenleri | Çok nedenli `UInt32` bit maskesi (`thermalis.analysis.heat.cp01.quality-reasons/1`, `landsat_l2.REASONS`, bit 0–22; 23–31 ayrılmış). Q0'ı geçersiz kılan: iz dışı (QA_PIXEL bit 0), ST dolgu (DN 0), ST < 293, ST-RANGE-01 tartışmalı DN 61441–65535, genişletilmiş bulut, sirrus, bulut, bulut gölgesi, kar/buz (QA_PIXEL bit 1–5), arazi gölgelemesi (QA_RADSAT bit 11). Q1/Q2'yi geçersiz kılan: ST_QA/ST_CDIST eksik ve eşik nedenleri. Bilgi amaçlı: su biti (tek başına bulut değildir, T01.2), optik doygunluk, kullanılmayan RADSAT biti, güven alanı tutarsızlığı, EMIS/EMSD eksik |
+| Q0 | Yukarıdaki Q0 nedenlerinden hiçbiri olmayan iz içi hücre |
+| Q1 | Q0 ∧ ST_QA DN ≤ 500 ∧ ST_CDIST DN ≥ 50 (ölçeklemeden önce tamsayı karşılaştırma; 5 K / 0,5 km — T01.3) |
+| Q2 | Q0 ∧ ST_QA DN ≤ 200 ∧ ST_CDIST DN ≥ 100 |
+| İç içelik | Q2 ⊆ Q1 ⊆ Q0 yapı gereği; LST sahne başına bir kez hesaplanır; ortak destekte bit düzeyinde değişmezlik doğrulanır |
+| Maskeleme | Maskelenmiş değer yeniden örnekleme ile geçerli olamaz (yeniden örnekleme yok; T01.4) |
+| Tekilleştirme | Kimlik: uydu + WRS yol/sıra + tarih + sahne merkez zamanı. Aynı gözlemin işlem revizyonları ikisi birden `unresolved_processing_revision` ile dışlanır (sessiz seçim yok); aynı arşiv SHA'sı `duplicate_archive_of:` (T01.5) |
+| Fiziksel makullük | Sıcaklık eşiğiyle kesme **yok** |
+
+Ön kayıt: `resources/cp01_protocol.json` (`CP01-K01-QUALITY-SENSITIVITY` v1, `PRE_REGISTERED`) herhangi bir sıcaklık
+dağılımı sonucu hesaplanmadan önce commit'lendi (c1d0730). Kaynak referansları (USGS L8/L9 C2 L2 Science Product
+Guide, Tablo 6-1 vb.) ve DATA karar kayıtları: `resources/cp01_references.json`. Protokol değişikliği yeni
+`protocol_version` üretir.
+
+İstatistik kuralları: Hyndman–Fan tip 7 nicelikler (tam dizi, yaklaşık değil), nüfus std (ddof 0), float64 birikim;
+boş destek → tüm istatistikler `null` (0 değil). Alan = hücre sayısı × 900 m² kayıtlı CRS'te izdüşümsel alan (jeodezik değil).
+Komşu 30 m hücreler bağımsız örnek değildir: piksel sayısına dayalı anlamlılık testi veya güven aralığı yok.
+
+## 3. Çalıştırma
+
+```
+pixi run python -m thermalis analysis heat cp01 run --city istanbul [--api http://127.0.0.1:8765] [--resume RUN_ID] [--min-free-gib 30]
+```
+
+(`cwd = src`; `pixi run` zorunludur — etkinleştirilmemiş ortam Python'u Windows'ta MKL/OpenMP DLL çözümlemesinde çöker.)
+
+Aşamalar: S0 kurulum (CP00 grid'i en son tamamlanmış CP00 çalıştırmasından, manifest SHA'ları ve `grid_id` yeniden
+hesaplanarak) → S1 envanter + uzlaştırma → S2 tüm uygun sahnelerin akışla değerlendirilmesi (raster tutulmaz; birikimler
+`state/` altında, `--resume` ile doğrulanarak sürdürülür) → S3 toplama → S4 deterministik tabakalı pilot (12–18 sahne;
+seçim girdileri yalnız meta veri + Q0 destek oranı, **sıcaklık istatistiği seçim girdisi değildir**; tohum protokolde) →
+S5 kayıtlar → kesinleştirme. Hata durumunda kısmi klasörde `state/failure.json` ve `runs_index.json` içinde `failed` +
+`resumable`.
+Boş disk `--min-free-gib` altına düşerse çalıştırma durur.
+
+## 4. Çıktı sözleşmesi
+
+Yerleşim: `<veri kökü>/analysis_lab/HEAT/<şehir>/CP01/runs/<run_id>/` (değişmez; `manifest.json` her dosyanın SHA-256'sı,
+`state/` hariç).
+
+| Yol | İçerik |
+| --- | --- |
+| `lst_scene/<product_id>.tif` | Pilot sahne LST (°C, Float32, NaN + iç maske, döşemeli DEFLATE, overview yok) |
+| `qa_scene/<product_id>_qa.tif` | Çok nedenli UInt32 QA maskesi |
+| `maps/data/<product_id>_qa_display.tif` | 7 sınıflı QA sunum rasteri (`thermalis.analysis.heat.cp01.qa-display/1`, NoData 255) |
+| `coverage/*.tif` | Pilot alt kümesi gözlem fırsatı / Q0 geçerli sayısı / geçerli oran |
+| `source_inventory.parquet` | Tüm aday sahneler, uygunluk ve dışlama nedeni |
+| `tables/scene_quality.{parquet,csv}` | Sahne × profil destek ve dağılım metrikleri |
+| `tables/temporal_inventory.parquet` | Yıl × ay × uydu |
+| `uncertainty/source_refs.parquet` | Belirsizlik ve yardımcı bantların kaynak başvuruları (ST_QA = ürün belirsizlik tahmini, bağımsız doğrulama hatası değil) |
+| `evidence/` | `results.json`, `scene_metrics.json`, `checks.json`, `protocol.json`, `references.json`, `source_inventory.json`, `pilot_selection.json`, `sensitivity.json`, `gap_diagnostics.json`, `observation_support.json`, `grid_window.gpkg` |
+| `run_summary.json` | Kimlikler, kapı, erişim, süreler, tepe bellek, çıktı boyutları |
+
+Sonuç kayıtları: `thermalis.analysis.heat.result/1`, düğüm `CP01.scene_lst`; kapı `acceptance.gates(...,
+cross_crs_unresolved=True)` — İstanbul tavanı `PASS_WITH_LIMITATIONS`. Türetilmiş erişim CP00 grid sonucundan
+**RESTRICTED** kalıtılır: pafta, raster, tablo ve günlük repoya girmez.
+
+Uygulama kabul kontrolleri (`evidence/checks.json`): INV-01 envanter beklentisi (sahne sınırı varsa SKIPPED), INV-02
+tekilleştirme değişmezi, NUM-01/02/03 sayısal, GRID-01/02 grid, SUP-01 destek değişmezleri, GATE-01, ACC-01 erişim,
+DSP-01 ST-RANGE-01 tartışmalı DN sayısı. Sonuç değerleri `PASS | FAIL | SKIPPED | REVIEW_REQUIRED`; `REVIEW_REQUIRED`
+uygulama hatası değildir ama geçti de sayılmaz — yöntem kabulünden önce sahip kararı gerekir ve `run_summary.json`
+`review_required` listesinde öne çıkarılır (DSP-01: sıfırdan büyük sayı).
+
+Destek kaybı: protokolün birincil metriği her iki kaybı da **Q0 desteğinin oranı** olarak verir
+(`support_loss_fraction_of_q0`); önceki profil paydalı oran (`support_loss_from_previous_fraction`) ek bilgidir.
+
+Bütünlük ve sürdürme: MTL dahil her üyede SHA uyuşmazlığı çalıştırmayı durdurur (yalnız DATA'nın 404 döndürdüğü veya
+ayrıştırılamayan MTL sahneyi `mtl_unavailable` ile dışlar). `--resume` kimliği `cp01-YYYYMMDDTHHMMSSZ-xxxxxx` biçiminde
+doğrulanır. Birikimler ve dahil sahne listesi tek atomik `state/accumulators.npz` içindedir; sürdürmede toplamlar sahne
+kayıtlarıyla uzlaşmazsa tüm sahneler yeniden hesaplanır. Pilot aşaması önceki denemenin pilot çıktılarını siler;
+tamamlanan çalıştırmadan `state/` kaldırılır (manifest dışı içerik kalmaz).
+
+Kalıcı kaynak boşluğu maskesi **üretilmez**: nedensel atıf (ASTER GED kapsamı) DATA üzerinden erişilebilir kanıt
+gerektirir; adaylar `evidence/gap_diagnostics.json` içinde çözülmemiş kaynak boşluğu olarak raporlanır.
+
+## 5. Haritalar
+
+Haritalar yalnız SCE ile üretilir; MapSpec'leri `src/thermalis/analysis/presentation/heat_cp01.py` kurar (HEAT kod
+parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v1, **PROPOSED_NOT_LOCKED**). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
+ve çalıştırma kökü içinde olma koşuluyla doğrulanır. Harita başlıkları TR/EN olarak bu modülde tanımlıdır (SCE çeviri
+anahtarı değil; açık konu):
+
+- LST: `inferno`, pilot sahnelerin tamamına **tek ortak aralık** = havuzlanmış tip-7 P02/P98 (P02 aşağı, P98 yukarı tam
+  °C'ye), uçlar uç renklerle; kırpılan kuyruklar sahne başına raporlanır. Harita yüzünde tarih yok.
+- QA sınıfları: `set2` (kategorik). Destek haritaları: `batlow`.
+- Bağlam katmanları çizilmez (OD-2: çapraz CRS çözülmedi).
+- Çıktı: `<veri kökü>/analysis_lab/cartography/previews/...` (SCE paketleri) + sunum dizini `presentation_index.json`.
+
+ST_QA belirsizlik haritası yoktur: SCE yalnız sonuç kaydında bildirilen öğeleri okur ve yönerge kaynak bantların kopya
+rasterini yasaklar; belirsizlik dağılımlarla ve QA haritasındaki Q1/Q2 sınıflarıyla temsil edilir.
+
+## 6. Testler
+
+`tests/test_heat_cp01.py` (43) — yöntem testleri T01.1–T01.5, bağımsız piksel referansıyla çapraz denetim, sentetik
+ikinci şehirle uçtan uca çalıştırma, determinizm, bütünlük hatası (bant ve MTL), doğrulamalı sürdürme, tutarsız birikimde
+yeniden hesaplama (çift sayım yok), çalıştırma kimliği doğrulaması, DSP-01 `REVIEW_REQUIRED`, boş destekte `null`,
+disk rezervi, CP00 bütünlüğü, şehirden bağımsızlık. `tests/test_presentation_heat_cp01.py` (5) — MapSpec doğrulaması,
+ortak LST aralığı, genel sonuç bağdaştırıcısı (bildirilmeyen öğe reddi), SCE ile çizim + doğrulama, kısmi çalıştırma ve
+kök dışı yol reddi, HEAT kimliğinden bağımsızlık.
+
+## 7. Sınırlamalar
+
+Protokoldeki sınırlamalar aynen geçerlidir: arşiv DATA'nın tekilleştirilmiş sürümüdür; grid kapsamı PROVISIONAL (OD-2);
+pencere deniz ve iç suları içerir (CP00 geçici kara maskesi kullanılmaz); bağımsız LST doğrulama verisi yoktur; ST-RANGE-01
+sahip kararını bekler. Profil farkları tutulan hücre seçim etkisidir, fiziksel sıcaklık düzeltmesi değildir. Sahne
+dağılımları iklim eğilimi değildir.
+
+## 8. Kapı 1 (sahip kararları)
+
+Ajan kanıt ve öneri üretir; şunları **yapmaz**: profil kilitleme, sunum aralığı kilitleme, üretim arşivini başlatma,
+sonuç onayı, CP00 sınırlamalarını aşma, birleştirme, R2 yayını, CP02. Kapı 1 raporu repoya girmez (RESTRICTED türetilmiş
+içerik); veri kökünde tutulur.

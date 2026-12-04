@@ -1,0 +1,31 @@
+{
+  "schema": "thermalis.analysis.heat.cp01.presentation-policy/1",
+  "policy_id": "CP01-PILOT-PRESENTATION",
+  "policy_version": 1,
+  "status": "PROPOSED_NOT_LOCKED",
+  "registration_rule": "Declared and committed before any CP01 map is rendered. Presentation settings never change LST values, result identities or acceptance status; a later presentation change creates a new policy_version and new presentation identities only.",
+  "absolute_lst": {
+    "palette": "inferno (SCIENTIFIC_ATLAS_V1 owner default for land_surface_temperature)",
+    "method": "continuous",
+    "range_rule": "one shared range for every pilot LST map (comparison group): pooled Hyndman-Fan type-7 P02 and P98 of all Q0-valid LST cells of all pilot scenes, P02 floored and P98 ceiled to a whole degree Celsius",
+    "quantile_computation": "pooled histogram with 0.001 degC bins over the Q0-valid cells of every pilot scene; the floor/ceil to whole degrees is applied to the bin edge containing the quantile",
+    "tails": "values below/above the range are drawn with the end colours (under_over_policy extend_end_colors) and the clipped fractions are reported per map; values are never altered",
+    "comparison_group": "cp01-pilot-lst",
+    "range_status": "PROPOSED; owner decision at Gate 1; not a locked production range"
+  },
+  "quality_classes": {
+    "source": "qa_display raster (thermalis.analysis.heat.cp01.qa-display/1), a deterministic presentation mapping of the authoritative UInt32 reason bitmask",
+    "palette": "set2 (registered categorical)",
+    "precedence": "cloud family > cloud shadow > snow-ice / terrain occlusion > ST value invalid; valid cells by the strictest profile they pass"
+  },
+  "observation_support": {
+    "fraction": "continuous 0..1, palette batlow",
+    "counts": "continuous 0..number of pilot scenes, palette batlow",
+    "scope": "pilot subset only"
+  },
+  "overlays": "administrative and water overlays are omitted: they are in a different geodetic CRS and the transformation is blocked by CP00 OD-2; the study-area outline is the registered analysis grid window (PROVISIONAL extent) in the grid's own CRS",
+  "time": "acquisition time appears in the file name (map_id), the caption and the manifest; never on the map face",
+  "exports": ["screen_preview", "publication_300_png"],
+  "layout": "a4_landscape",
+  "output_class": "local_preview"
+}

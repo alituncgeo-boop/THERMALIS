@@ -195,6 +195,13 @@ def palette(palette_id: str) -> dict[str, Any]:
     return out
 
 
+def default_palette(quantity_kind: str, style_id: str = "SCIENTIFIC_ATLAS_V1") -> str | None:
+    """Stilin sahip onaylı varsayılan paleti (``palette_defaults``); tanımsızsa None — üretici paleti açıkça seçer."""
+    data, _ = style(style_id)
+    pid = data.get("palette_defaults", {}).get(quantity_kind)
+    return pid if isinstance(pid, str) else None
+
+
 def palette_ref(p: dict[str, Any]) -> dict[str, Any]:
     return {"palette_id": p["palette_id"], "version": p["version"], "semantic_type": p["semantic_type"],
             "direction": p["direction"], "table_sha256": p["table_sha256"], "status": p["status"],

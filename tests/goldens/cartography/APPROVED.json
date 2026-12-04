@@ -1,0 +1,139 @@
+{
+  "schema": "thermalis.cartography.golden-approval/1",
+  "status": "approved",
+  "owner_visual_acceptance": "ACCEPTED_WITH_LIMITATIONS",
+  "approved_at": "2026-12-04",
+  "approval_ref": "docs/analysis-lab/cartography/APPROVAL.md",
+  "engine_version": "0.1.0",
+  "style": {
+    "id": "SCIENTIFIC_ATLAS_V1",
+    "version": "1.0.0",
+    "status": "approved",
+    "resource": "styles/scientific_atlas_v1.json",
+    "sha256": "25d0a3f3bfc758811944e0e372953f08995e19b6ff617b56bf8575228d3e37a1"
+  },
+  "hash_rule": "SHA-256 of the file bytes; .json files with CRLF normalized to LF",
+  "scope": "synthetic acceptance set only (examples.ACCEPTANCE_SET); no real observations, no restricted data",
+  "goldens": [
+    {
+      "map_id": "synthetic-coastal-lst",
+      "variable": "lst",
+      "palette_id": "inferno",
+      "layout_profile": "wide_atlas",
+      "files": {
+        "synthetic-coastal-lst.layout.json": "874c5dbbdbf5242f9f01af9f0330170bc2d79b11ddbbacd6d5fe3c21264d13ee",
+        "synthetic-coastal-lst.en.png": "268a0890280fb39aa4e0141d46ef45774012e72ebda67d77577d4266b70ad37a"
+      }
+    },
+    {
+      "map_id": "synthetic-elongate-lst-wide",
+      "variable": "lst",
+      "palette_id": "inferno",
+      "layout_profile": "wide_atlas",
+      "files": {
+        "synthetic-elongate-lst-wide.layout.json": "db3284ec612409ee6d8aff5c7d45eb04b2d5c8203c9d6054bef27a316ac93838",
+        "synthetic-elongate-lst-wide.en.png": "a02fffedf130c66e94628ca09f585b385f26662c6fdbf25b0c686ca67b200907"
+      }
+    },
+    {
+      "map_id": "synthetic-coastal-lst_continuous",
+      "variable": "lst_continuous",
+      "palette_id": "inferno",
+      "layout_profile": "a3_landscape",
+      "files": {
+        "synthetic-coastal-lst_continuous.layout.json": "6103e29a76e981b8435e73ccdb8b64c8b9f8bad702bb3f66035e97b11df0dd81",
+        "synthetic-coastal-lst_continuous.en.png": "60f77735e1de1692b7f71099676e5440786b6a7ce8864752f71641b6f0041357"
+      }
+    },
+    {
+      "map_id": "synthetic-coastal-lst_quantile",
+      "variable": "lst_quantile",
+      "palette_id": "inferno",
+      "layout_profile": "journal_figure",
+      "files": {
+        "synthetic-coastal-lst_quantile.layout.json": "a2dd002cb973877e62ceb9e4fa3070847e7eb75b8266c4fe896c952f65459736",
+        "synthetic-coastal-lst_quantile.en.png": "6bcca4481fbe12fdb41944576adaaf7b665be72d1e6a397573ced173f2a93ba9"
+      }
+    },
+    {
+      "map_id": "synthetic-coastal-anomaly",
+      "variable": "anomaly",
+      "palette_id": "roma_r",
+      "layout_profile": "a4_landscape",
+      "files": {
+        "synthetic-coastal-anomaly.layout.json": "2dd94f82ff08147958c68ab794b50f5da5b51269f5ecde2ac78761b800325144",
+        "synthetic-coastal-anomaly.en.png": "78db1934aa95e0a3d7e42b070b7b86f31d19bdb3edfedb391d09125a8a490f92"
+      }
+    },
+    {
+      "map_id": "synthetic-coastal-landcover",
+      "variable": "landcover",
+      "palette_id": "set2",
+      "layout_profile": "a4_landscape",
+      "files": {
+        "synthetic-coastal-landcover.layout.json": "6e3933ea2a5f6e8b66d22653e3a5a6fbadbe430d7105511ce2f600e51e4547c0",
+        "synthetic-coastal-landcover.en.png": "d43649f3d0f40686defbc85d568de312c9e194952baa16c00aeed46f9cf06655"
+      }
+    },
+    {
+      "map_id": "synthetic-elongate-rank",
+      "variable": "rank",
+      "palette_id": "devon_r",
+      "layout_profile": "a4_landscape",
+      "files": {
+        "synthetic-elongate-rank.layout.json": "fd986b5ab34e604476cbd56481c0a85253e4d3a00b5f75d643fd3edfe93a5bb7",
+        "synthetic-elongate-rank.en.png": "65f36cdab572c4d2796a20227c71ccfb24bf6d6792e7ba1fbee29a8e5feb9cc3"
+      }
+    },
+    {
+      "map_id": "synthetic-coastal-flag",
+      "variable": "flag",
+      "palette_id": "binary_presence",
+      "layout_profile": "a4_landscape",
+      "files": {
+        "synthetic-coastal-flag.layout.json": "55dee46e81bec75be85d1bc249a3b2f52792fc01d41a4b8e38a90937de0afab3",
+        "synthetic-coastal-flag.en.png": "a0082729436a662adcd2e3b2883b716e2407c445a3b99fd1a6bfa52cf4a031c5"
+      }
+    },
+    {
+      "map_id": "synthetic-coastal-direction",
+      "variable": "direction",
+      "palette_id": "romaO",
+      "layout_profile": "a4_landscape",
+      "files": {
+        "synthetic-coastal-direction.layout.json": "a86938e0d59aadb37d83e2ee82b7f11ef08b43f58dfa934e10d48c80af86ec05",
+        "synthetic-coastal-direction.en.png": "afbcd825e8504ea30ada21f2f10f868a7511eea81ab0aaa243bc19f382289aee"
+      }
+    },
+    {
+      "map_id": "synthetic-elongate-stderr",
+      "variable": "stderr",
+      "palette_id": "grayC_r",
+      "layout_profile": "a4_landscape",
+      "files": {
+        "synthetic-elongate-stderr.layout.json": "bf901e07762f1d6e3528183216e3130f2c5efeb8ff3d40f8ff47e5b1c63c6d88",
+        "synthetic-elongate-stderr.en.png": "da5d90088237fb74f76f4ef85cbcd079a5f5adc0789599bcce68593714901929"
+      }
+    },
+    {
+      "map_id": "synthetic-elongate-dem",
+      "variable": "dem",
+      "palette_id": "batlow",
+      "layout_profile": "wide_atlas",
+      "files": {
+        "synthetic-elongate-dem.layout.json": "1fd095e2712e713dc80ba4bc7b70bbe806ff64dea935542fe1cc215214265cae",
+        "synthetic-elongate-dem.en.png": "d4950ad80603ef733bf55a91a474b8dd1090fad1b3d57e799546729b71bfe6dd"
+      }
+    },
+    {
+      "map_id": "synthetic-coastal-density",
+      "variable": "density",
+      "palette_id": "bilbao_r",
+      "layout_profile": "a4_landscape",
+      "files": {
+        "synthetic-coastal-density.layout.json": "0095298f8fca08a4bfcc01671bbe48b0b8b3751537dd473223bf45a928a35b71",
+        "synthetic-coastal-density.en.png": "107c268641494bf8bfcddd42aa3aefd30918d52954929645e6ce81ef499e000d"
+      }
+    }
+  ]
+}

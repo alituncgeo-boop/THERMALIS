@@ -20,6 +20,9 @@
 10. HEAT etiketleri yalnız mevcut girdi envanterini gösterir; otomatik bilimsel uygunluk veya aşamaya özgü gereklilik
     anlamına gelmez.
 11. Yöntem verilmeden bilimsel algoritma **uygulanmaz**.
+12. Tüm checkpoint haritaları ortak **Scientific Cartographic Engine** ile üretilir (stil `SCIENTIFIC_ATLAS_V1` 1.0.0,
+    sahip kabulü 2026-12-04); checkpoint'e özgü ayrı render kodu yazılmaz. Arayüz ve gereksinimler:
+    [cartography/README.md](cartography/README.md) "HEAT checkpoint'leri (CP01 ve sonrası) için zorunlu kullanım".
 
 ## Aşamalar
 
@@ -32,4 +35,5 @@ sırası numaraya değil bağımlılığa göredir (`src/thermalis/analysis/heat
 | CP01–CP23 | Uygulanmadı (NOT_RUN); hazırlık ve kabul tavanları CP00 `data_readiness.csv`; kabul kapıları `result_record` tarafından zorlanır | — |
 
 Her yeni checkpoint için eklenecek: amaç, girdi bileşenleri (kimlik + sürüm), yönteme özgü veri gereklilikleri,
-parametreler, doğrulama ölçütleri, çıktılar (TR/EN), gerçek veri çalıştırma kaydı, operatör onayı.
+parametreler, doğrulama ölçütleri, çıktılar (TR/EN; haritalar SCE MapSpec'leriyle), gerçek veri çalıştırma kaydı,
+operatör onayı.

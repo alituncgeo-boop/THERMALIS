@@ -1,7 +1,8 @@
 # SCE CE06 — görsel ve teknik kabul raporu (sahip incelemesi için)
 
-Durum: **PENDING_OWNER_VISUAL_REVIEW.** Bu rapor kabul VERMEZ; sahibin incelemesi için kanıtı ve kontrol listesini
-toplar. Sahip görsel kabulü, GitHub birleştirmesi ve R2 yayını üç ayrı yetkidir.
+Durum: **Kapandı — sahip kabulü ACCEPTED_WITH_LIMITATIONS (2026-12-04), kayıt: [APPROVAL.md](APPROVAL.md).** Aşağıdaki
+tablo inceleme anındaki kanıttır (tarihsel); kabulden sonra mutlak LST vakaları sahip kararıyla `inferno` kullanır.
+Sahip görsel kabulü, GitHub birleştirmesi ve R2 yayını üç ayrı yetkidir; R2 yayını verilmedi.
 
 ## 1. İncelenecek çıktılar (yerel; repoya girmez)
 

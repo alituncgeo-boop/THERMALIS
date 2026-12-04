@@ -1,7 +1,9 @@
 # THERMALIS Scientific Cartographic Engine (SCE) — entegrasyon rehberi
 
-Durum: **CE00–CE05 uygulandı; CE06 sahip görsel ve teknik kabulü BEKLİYOR.** Stil, düzen, palet ve QA kuralları
-`candidate` durumundadır. Motor hiçbir haritayı onaylamaz, yayınlamaz veya yüklemez.
+Durum: **CE00–CE06 tamamlandı; geliştirme kapandı.** Stil profili `SCIENTIFIC_ATLAS_V1` **1.0.0 approved**
+(sahip kabulü 2026-12-04, ACCEPTED_WITH_LIMITATIONS — [APPROVAL.md](APPROVAL.md)); onaylı sentetik golden kümesi
+`tests/goldens/cartography/APPROVED.json`. Motor hiçbir haritayı onaylamaz, yayınlamaz veya yüklemez; stil onayı tekil
+haritanın sahip onayı veya yayın yetkisi değildir.
 
 İlke: *bilimsel analiz sonucu hesaplar; bilimsel kartografya sonucu iletir.* SCE, ANALYSIS LAB'in ortak, şehirden ve
 analizden bağımsız pafta üretim katmanıdır (`src/thermalis/analysis/cartography`). Bilimsel değerleri, yöntemleri,
@@ -12,12 +14,13 @@ eşikleri, kabul statülerini veya kaynak verileri değiştirmez; yalnız MapSpe
 | Belge | İçerik |
 | --- | --- |
 | [MAP-SPEC.md](MAP-SPEC.md) | MapSpec sözleşmesi (alan tablosu koddan üretilir, test eşleşmeyi denetler) |
-| [ADR.md](ADR.md) | Mimari kararlar (ADR-CE-001 … 007) |
+| [ADR.md](ADR.md) | Mimari kararlar (ADR-CE-001 … 009) |
 | [DESIGN-RATIONALE.md](DESIGN-RATIONALE.md) | Stil, palet, düzen ve QA eşiklerinin gerekçesi ve kökeni |
 | [RTM.md](RTM.md) | Gereksinim izlenebilirlik matrisi (gereksinim → kod → test) |
 | [LICENSES.md](LICENSES.md) | Palet, yazı tipi ve yazılım lisansları |
 | [LIMITATIONS.md](LIMITATIONS.md) | Bilinen sınırlılıklar ve açık sahip kararları |
 | [VISUAL-ACCEPTANCE.md](VISUAL-ACCEPTANCE.md) | CE06 görsel kabul raporu ve sahip kontrol listesi |
+| [APPROVAL.md](APPROVAL.md) | Sahip kabulü: stil sürüm kilidi, palet ve yazı tipi kararları, onaylı golden SHA-256'ları, kalan sınırlılıklar |
 
 ## Genel arayüz
 
@@ -88,6 +91,32 @@ aşan yol `output_path_too_long` ile reddedilir.
 `publication_eligibility_status` (motor her zaman `NOT_ELIGIBLE` + gerekçeler yazar),
 `publication_authorization_status` (her zaman `NOT_AUTHORIZED`). Sahip görsel onayı, GitHub birleştirmesi ve R2 yayını
 ayrı yetkilerdir; motor hiçbirini üretmez.
+
+## HEAT checkpoint'leri (CP01 ve sonrası) için zorunlu kullanım
+
+Tüm HEAT checkpoint'leri haritalarını **yalnız bu ortak motorla** üretir. Checkpoint başına ayrı çizim/render kodu
+(matplotlib, GDAL, ayrı stil dosyası, elle lejant) **yazılmaz**; bir eksik görülürse SCE'ye ayrı bir PR ile eklenir.
+
+Arayüz (CP01 dahil):
+
+1. **Girdi:** checkpoint sonucu kendi çalıştırma manifestine (`<veri kökü>/analysis_lab/HEAT/<şehir>/CP<nn>/runs/<run_id>/`,
+   SHA'lı) yazılır. MapSpec tematik katmanı `{"kind": "heat_result", ...}` başvurusuyla ve alan seçimiyle (bant /
+   alt katman / `value_field`) bu manifeste işaret eder; dosya yolu veya URL verilmez. Bağlam katmanları yalnız
+   `data_source` (DATA Read API, sürüm sabit) ile gelir.
+2. **Stil:** `presentation.style_id = "SCIENTIFIC_ATLAS_V1"` (onaylı 1.0.0). Stil dosyası değiştirilmez.
+3. **Palet:** `symbology.palette_id = registry.default_palette(quantity_kind)`; mutlak LST → `inferno`, DSM → `batlow`,
+   LST anomalisi → `roma_r`. Varsayılanı olmayan nicelikte anlamı uygun, kayıtlı, QA'dan geçen palet açıkça seçilir.
+4. **Bilim:** sınıf sınırları, eşikler, normalizasyon aralığı (`vmin`/`vmax`), `valid_range` ve kabul statüsü
+   checkpoint'in **kendi** bilimsel kararıdır; MapSpec'e olduğu gibi yazılır. SCE ve stil onayı bunları onaylamaz.
+   Veri bağımlı sınıflama yalnız `presentation_only: true`.
+5. **Statü kalıtımı:** `semantics.scientific_acceptance_status` ve `validity_limitations` checkpoint manifestiyle
+   birebir; CP00 kapıları (ör. OD-2 → `INSUFFICIENT_EVIDENCE` tavanı) aynen taşınır.
+6. **Üretim:** `render_map(spec_dict, ctx, out_root)` veya CLI `analysis carto render --spec ... --api http://127.0.0.1:8765`;
+   çıktı veri kökünde kalır. Ardından `validate_map_artifacts(bundle)`.
+7. **Kabul:** QA `FAIL` (engelleyici) olan pafta kullanılmaz; eşik gevşetilmez. Monokrom veya küçültülmüş profil
+   QA'da engellenirse o profil o pafta için uygun değildir. Her yeni harita `PENDING_OWNER_VISUAL_REVIEW` ile çıkar;
+   yayın ayrı sahip yetkisidir. R2'ye otomatik yükleme yoktur.
+8. **Erişim:** `RESTRICTED` girdiden üretilen pafta, manifest, ekran görüntüsü veya günlük repoya girmez.
 
 ## Yeni bir analizin SCE kullanması
 

@@ -20,7 +20,7 @@ VARIABLES: dict[str, dict[str, Any]] = {
                       "unit": "degC"},
         "symbology": {"classification_method": "fixed_thresholds",
                       "class_breaks": [20.0, 22.5, 25.0, 27.5, 30.0, 32.5, 35.0, 37.5],
-                      "open_ended": {"low": True, "high": True}, "palette_id": "batlow",
+                      "open_ended": {"low": True, "high": True}, "palette_id": "inferno",
                       "under_over_policy": "not_applicable", "valid_range": [-40.0, 80.0]},
         "title": ("Sentetik Yüzey Sıcaklığı Dağılımı", "Synthetic Land Surface Temperature Distribution"),
     },
@@ -29,7 +29,7 @@ VARIABLES: dict[str, dict[str, Any]] = {
         "semantics": {"quantity_kind": "land_surface_temperature", "quantity_semantics": "interval_sequential",
                       "unit": "degC"},
         "symbology": {"classification_method": "continuous", "normalization": {"vmin": 20.0, "vmax": 38.0},
-                      "palette_id": "batlow", "under_over_policy": "extend_end_colors", "valid_range": [-40.0, 80.0]},
+                      "palette_id": "inferno", "under_over_policy": "extend_end_colors", "valid_range": [-40.0, 80.0]},
         "title": ("Sentetik Yüzey Sıcaklığı (Sürekli Ölçek)", "Synthetic Land Surface Temperature (Continuous Scale)"),
     },
     "lst_quantile": {
@@ -37,7 +37,7 @@ VARIABLES: dict[str, dict[str, Any]] = {
         "semantics": {"quantity_kind": "land_surface_temperature", "quantity_semantics": "interval_sequential",
                       "unit": "degC"},
         "symbology": {"classification_method": "quantile", "n_classes": 6, "presentation_only": True,
-                      "palette_id": "lajolla_r", "under_over_policy": "distinct_out_of_range"},
+                      "palette_id": "inferno", "under_over_policy": "distinct_out_of_range"},
         "title": ("Sentetik Yüzey Sıcaklığı (Çeyreklik Sunum Sınıfları)", "Synthetic Land Surface Temperature (Quantile Presentation Classes)"),
     },
     "anomaly": {

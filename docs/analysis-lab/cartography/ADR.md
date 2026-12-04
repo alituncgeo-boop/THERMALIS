@@ -150,3 +150,21 @@ tematik geometri, kapsam dışı alan) ve paftanın son metin/öğe kutularıyla
 
 **Sonuçlar.** Başlık konumu veri ve bağlama göre paftadan paftaya değişebilir (belirlenimci). Sentetik aday goldenler
 yeniden üretildi; ilk CE06-B adayları `history/ce06b/` altında korunur.
+
+---
+
+## ADR-CE-009 — Stil sürüm kilidi ve sahip seçimli palet varsayılanları
+
+**Bağlam.** Sahip 2026-12-04'te CE06-B inceleme setini ACCEPTED_WITH_LIMITATIONS olarak kabul etti; mutlak LST için
+inferno'yu varsayılan seçti, DSM için batlow'u ve anomali için roma_r'yi korudu.
+
+**Karar.** `SCIENTIFIC_ATLAS_V1` 1.0.0 `status: approved`; onay alanları (karar, tarih, kapsam, sınırlılıklar) stil
+dosyasındadır. Varsayılan paletler `palette_defaults` (nicelik türüne göre) alanındadır ve `registry.default_palette`
+ile okunur; MapSpec paleti yine açıkça adlandırır, anlam ve palet QA'sı değişmez. Stil dosyasının ve onaylı goldenlerin
+SHA-256'sı `tests/goldens/cartography/APPROVED.json` içinde kilitlidir (`test_cartography_style_lock.py`). Stil onayı
+yalnız `style_profile_not_owner_approved` gerekçesini kaldırır; tekil harita `PENDING_OWNER_VISUAL_REVIEW`, yayın
+`NOT_ELIGIBLE` / `NOT_AUTHORIZED` kalır (ADR-CE-006 değişmez).
+
+**Sonuçlar.** Stil değişikliği yeni sürüm ve yeni sahip kararı gerektirir. Dört mutlak LST goldeni inferno ile yeniden
+üretildi (yetkili sunum değişikliği; düzen kutuları değişmedi); önceki adaylar `history/ce06b_ef7a120/` altında.
+Kayıt: [APPROVAL.md](APPROVAL.md).

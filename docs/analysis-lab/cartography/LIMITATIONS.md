@@ -8,9 +8,9 @@ bilinçli olarak bırakılmıştır.
 | # | Konu | Durum | Etki | Gerekli karar |
 | --- | --- | --- | --- | --- |
 | L1 | Konum haritası (locator) ülke geometrisi | Natural Earth (kamu malı) sürümlü, yalnız bağlam (sahip kararı CE06-B); TR ve EN'de "Türkiye" (sahip kararı); sınır çizgisi çizilmez | ITRF96 paftada çerçeve dış hattı çizilmez (yalnız işaret) | OD-2 (datum) |
-| L2 | Yazı tipi ailesi | STIX Two Text (sahip kararı CE06-B; upstream etiket + SHA'lı, paket içi) | ≤ ≥ ≈ ≠ STIX Two Text'te yok → bildirilmiş STIXGeneral yedeğinden çizilir (kayıtlı) | Görsel kabul |
-| L3 | Stil, paletler, düzenler, QA eşikleri | `candidate` | Tüm paftalar `style_profile_not_owner_approved` gerekçesiyle yayına uygun değil | CE06 görsel ve teknik kabul |
-| L4 | Görsel regresyon altın örnekleri | `candidate`, sentetik | Regresyon çapası; onaylı görünüm değil | CE06 sonrası onaylı altın örneğe yükseltme |
+| L2 | Yazı tipi ailesi | STIX Two Text **onaylı** (sahip kabulü 2026-12-04; upstream etiket + SHA'lı, paket içi) | ≤ ≥ ≈ ≠ STIX Two Text'te yok → bildirilmiş STIXGeneral yedeğinden çizilir (kayıtlı; onaylı) | — |
+| L3 | Stil profili ve diğer kayıtlar | `SCIENTIFIC_ATLAS_V1` 1.0.0 **approved** (ACCEPTED_WITH_LIMITATIONS, [APPROVAL.md](APPROVAL.md)); palet, düzen, dışa aktarım ve QA kural kayıtları kendi `candidate` statülerini korur (onay, stilde seçilen varsayılanlar ve kabul edilen paftalar kapsamındadır) | Stil onayı tekil haritayı onaylamaz: her harita `owner_visual_approval_pending` ve `NOT_ELIGIBLE` kalır | Yeni stil sürümü = yeni sahip kararı |
+| L4 | Görsel regresyon altın örnekleri | **Onaylı**, sentetik (`tests/goldens/cartography/APPROVED.json`, SHA-256 kilitli) | Gerçek gözlem değildir; yalnız motorun onaylı görünümünü sabitler | — |
 
 ## Bilinçli V1 sınırları
 

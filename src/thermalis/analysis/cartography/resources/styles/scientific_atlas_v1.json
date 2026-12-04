@@ -1,9 +1,23 @@
 {
   "schema": "thermalis.cartography.style/1",
   "id": "SCIENTIFIC_ATLAS_V1",
-  "version": "0.2.0",
-  "status": "candidate",
-  "approval": {"owner_visual_acceptance": "PENDING", "approved_at": null, "approval_ref": null},
+  "version": "1.0.0",
+  "status": "approved",
+  "approval": {
+    "owner_visual_acceptance": "ACCEPTED_WITH_LIMITATIONS",
+    "approved_at": "2026-12-04",
+    "approval_ref": "owner decision 2026-12-04 on the CE06-B review set rendered from PR #23 head ef7a120 (docs/analysis-lab/cartography/APPROVAL.md)",
+    "scope": "presentation only: layout, typography, colours of context elements, placement policy and the palette defaults below. It does NOT approve scientific classification thresholds, normalization ranges, CP01 scientific parameters or any individual map; every rendered map keeps owner_visual_approval_status PENDING_OWNER_VISUAL_REVIEW and publication NOT_ELIGIBLE/NOT_AUTHORIZED.",
+    "limitations": ["docs/analysis-lab/cartography/LIMITATIONS.md"],
+    "version_lock": "any change to this file requires a new style version and a new owner decision (tests/test_cartography_style_lock.py)"
+  },
+  "palette_defaults": {
+    "notes": "Owner-selected default palette per quantity_kind. A MapSpec still names its palette explicitly; producers take the default from here (registry.default_palette). Other quantities keep variable-specific scientific palette selection.",
+    "land_surface_temperature": "inferno",
+    "surface_elevation_dsm": "batlow",
+    "lst_anomaly": "roma_r"
+  },
+  "font_identity": {"primary": "stix_two_text", "symbol_fallback": "stix_general", "registry": "fonts.json"},
   "description": "Premium academic atlas profile derived from the owner's design reference (layout, hierarchy, typography character only; no data, colours of data, geometry, EPSG code or values are taken from the reference).",
   "colors": {
     "page_background": "#F8F7F3",

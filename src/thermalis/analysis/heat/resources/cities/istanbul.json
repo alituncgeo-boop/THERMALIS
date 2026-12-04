@@ -583,6 +583,18 @@
    }
   ]
  },
+ "cp01": {
+  "source_role": "landsat_l2sp_st",
+  "dataset_version": "1.0.0-rc1",
+  "grid_alias": "istanbul_g30_epsg32635",
+  "expected_inventory": {"scenes": 81, "by_spacecraft": {"LANDSAT_8": 58, "LANDSAT_9": 23},
+                         "status": "expected values from the methodology (D1 HD02_HD03_LANDSAT_81_SAHNE); verified at run time, never assumed"},
+  "acquisition_filter": {"spacecraft": ["LANDSAT_8", "LANDSAT_9"], "collection_number": "02", "processing_level": "L2SP",
+                         "collection_category": "T1", "wrs_path": "180", "wrs_row": "31", "months": [6, 7, 8],
+                         "years": [2013, 2026]},
+  "native_crs_epsg": 32635,
+  "note": "city-specific CP01 values only; the CP01 method, QA schema and protocol are city-independent"
+ },
  "second_city_note": "Shared CP00 code reads ALL city-specific values (ids, fields, CRS, grids, sources) from this file.",
  "excluded_components": {
   "THERMALIS_DATA/HD08_COPERNICUS_DSM/ISTANBUL/ISTANBUL_COPDEM_GLO30_MOSAIC": "published lineage intermediate (catalog_role lineage_intermediate_mosaic); prepared product ISTANBUL_TERRAIN_30M is the configured DSM input",

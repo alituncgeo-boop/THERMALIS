@@ -1,0 +1,87 @@
+{
+  "schema": "thermalis.analysis.heat.cp01.references/1",
+  "retrieved_at_utc": "2026-12-04",
+  "retrieval_note": "Pages retrieved with an anonymous HTTP client. HTML byte hashes change with page chrome; main_text_sha256 is SHA-256 of the whitespace-normalised visible text of the <main> element (tags, scripts and styles removed). Fingerprints are evidence of what was read on the retrieval date, not a USGS-issued identifier.",
+  "methodology": {
+    "id": "THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY.docx",
+    "sections": ["CP01", "Annex A K00-02 / K01", "Annex B", "Annex C"],
+    "file_sha256": "d86d8c460a57ee3cb5f99b8f7e4155613890e9f1deefa79475d8635083fd10c1",
+    "bytes": 77810
+  },
+  "references": [
+    {
+      "id": "R1", "title": "Landsat 8-9 Collection 2 Level 2 Science Product Guide", "document": "LSDS-1619", "version": "6.0",
+      "date": "May 2024 (landing page dated May 23, 2024)",
+      "landing_url": "https://www.usgs.gov/media/files/landsat-8-9-collection-2-level-2-science-product-guide",
+      "file_url": "https://d9-wret.s3.us-west-2.amazonaws.com/assets/palladium/production/s3fs-public/media/files/LSDS-1619_Landsat8-9-Collection2-Level2-Science-Product-Guide-v6.pdf",
+      "file_sha256": "98ca9baafa118629c009130d6dcd7730127d81bd612337873459286a5264602e", "file_bytes": 3092375,
+      "landing_main_text_sha256": "c681991ee0c5b92ff1df76bd39804b9369adcabbe2d9116e6dbfa1377f6e3667",
+      "used_sections": {
+        "Table 6-1": "band specifications. Machine-extracted rows: ST_B10 UINT16, data range 1-65535, valid range 293-61440, fill 0, scale 0.00341802, offset 149; ST_QA INT16 Kelvin, valid 0-32767, fill -9999, scale 0.01; QA_PIXEL UINT16 bit index, valid 21824-65534, fill 1; QA_RADSAT UINT16 bit index, valid 0-3829. Rows ST_CDIST, ST_EMIS, ST_EMSD could NOT be machine-extracted from the PDF (table text not recoverable without a PDF library); their values in CP01 are the owner-directive values and are marked unverified-against-document.",
+        "Section 6.1.1 / Table 6-2": "QA_PIXEL bit 0 fill, 1 dilated cloud, 2 cirrus (high confidence), 3 cloud (high confidence), 4 cloud shadow (high confidence), 5 snow (high confidence), 6 clear, 7 water ('0 for land or cloud, 1 for water'); bits 8-9 cloud confidence 00/01/10/11; bits 10-11, 12-13, 14-15 shadow/snow/cirrus confidence where 10 is reserved; flags in bits 2, 4, 5 match the confidence fields and may be used interchangeably; CFMask 3.3.1",
+        "Table 6-3": "common QA_PIXEL values (e.g. 21824 clear with lows set, 21888 water with lows set, 22280 high-confidence cloud, 23888 high-confidence cloud shadow)",
+        "Table 6-4": "Landsat 8-9 QA_RADSAT: bits 0-6 band 1-7 saturation, bit 7 unused, bit 8 band 9 saturation, bits 9-10 unused, bit 11 terrain occlusion, bits 12-15 unused; no Band 10 thermal saturation bit"
+      }
+    },
+    {
+      "id": "R2", "title": "Landsat Collection 2 Quality Assessment Bands",
+      "url": "https://www.usgs.gov/landsat-missions/landsat-collection-2-quality-assessment-bands",
+      "main_text_sha256": "b0342f02b4652ffbceff8f614dd98a87770198f558e31b53a879be1e91b73569",
+      "used_sections": {"Landsat 8-9 QA_PIXEL Bit Index": "consistent with R1 Table 6-2 (bit 7 water: '0 land or cloud, 1 water')", "QA_RADSAT": "QA_PIXEL and QA_RADSAT carried unchanged from Level-1 into the Level-2 package"}
+    },
+    {
+      "id": "R3", "title": "Landsat Collection 2 Surface Temperature",
+      "url": "https://www.usgs.gov/landsat-missions/landsat-collection-2-surface-temperature",
+      "main_text_sha256": "873e99119c214c27184fd13552dd3f657a6820ac08953b2c37ed2c50e748e399",
+      "used_sections": {"inputs": "ASTER GED and ASTER NDVI; atmospheric profiles: GEOS IT from January 1, 2024; GEOS FP-IT January 1, 2000 - December 31, 2023; MERRA-2 1982-1999", "known issues pointers": "missing ASTER GED gaps; blockiness; vegetation-adjustment anomaly in emissivity"}
+    },
+    {
+      "id": "R4", "title": "Landsat Collection 2 Known Issues",
+      "url": "https://www.usgs.gov/landsat-missions/landsat-collection-2-known-issues",
+      "main_text_sha256": "e2c008fe6fe6a5d990b2529ce450ab5deb8346e33800b0d1f48db92a81ecb44b",
+      "used_sections": {"Surface Temperature Issues": "(a) data gaps due to missing ASTER GED; (b) blockiness artifact traced to the EMIS band from 100 m ASTER GEDv3 emissivity and NDVI nearest-neighbour interpolated to 30 m, worse with ASTER/Landsat mis-registration; (c) vegetation adjustment anomaly in surface emissivity (ASTER bare pixels NDVI < 0.5 overwritten with bare-soil emissivity) causing erroneous ST where vegetation changed since 2000-2008"}
+    },
+    {
+      "id": "R5", "title": "Landsat Collection 2 Surface Temperature data gaps due to missing ASTER GED",
+      "url": "https://www.usgs.gov/landsat-missions/landsat-collection-2-surface-temperature-data-gaps-due-missing-aster-ged",
+      "main_text_sha256": "f7bae6ba5c2973697e6c2a16c92092a52ff874a39063430ae2594136a9492af6",
+      "used_sections": {"statement": "pixels with no ASTER GED input or unphysical emissivity (< 0.6) have missing ST; the missing ST pixels are consistent through time (1982-present) because ASTER GED is a static 2000-2008 climatology"}
+    },
+    {
+      "id": "R6", "title": "How do I use a scale factor with Landsat Level-2 science products? (USGS FAQ)",
+      "url": "https://www.usgs.gov/faqs/how-do-i-use-a-scale-factor-landsat-level-2-science-products",
+      "main_text_sha256": "8ea200f4c66a5be590852887f0c6117b103811cf77cb29d3f6aac7ea0261aa10",
+      "used_sections": {"table 'Scale factors, fill values, data type, and valid range'": "Collection 2 Surface Temperature: scale 0.00341802, offset 149, fill 0, unsigned 16-bit, valid range 293 - 65535"}
+    },
+    {
+      "id": "R7", "title": "Landsat Collection 2 Atmospheric Auxiliary Data",
+      "url": "https://www.usgs.gov/landsat-missions/landsat-collection-2-atmospheric-auxiliary-data",
+      "main_text_sha256": "0c17b0c3c1af4899c9f591926b40eadc084eb19abd8cd30a55ccd52ebc3d5084",
+      "used_sections": {"ST atmospheric inputs": "January 1, 2024 to present: GEOS IT; January 1, 2000 to December 31, 2023: GEOS FP-IT; August 22, 1982 to December 31, 1999: MERRA-2"}
+    }
+  ],
+  "decision_records": [
+    {
+      "decision_id": "ST-RANGE-01",
+      "subject": "ST_B10 upper valid DN",
+      "discrepancy": "R1 (LSDS-1619 v6.0 Table 6-1, sensor-specific) valid range 293-61440; R6 (generic scale-factor FAQ, Collection 2 all sensors) valid range 293-65535",
+      "chosen_interpretation": "proposed pilot baseline uses the sensor-specific guide range 293-61440; DN 61441-65535 are flagged with the distinct reason ST_DISPUTED_RANGE (bit 3) and excluded from the Q0 baseline, never clipped or remapped",
+      "justification": "the product guide is the sensor-specific primary product specification and the newer, versioned document; the FAQ is a cross-sensor summary. The effect of the choice is measured (counts, locations, LST equivalents of disputed DN in otherwise-eligible cells) and presented before method acceptance.",
+      "affected_data": "ST_B10 cells with DN 61441-65535 (scaled equivalent approximately 359.01-373.00 K, i.e. 85.86-99.85 degC; exact values computed by the code); counts reported per scene in evidence",
+      "status": "PROPOSED_PENDING_OWNER_DECISION"
+    },
+    {
+      "decision_id": "AUX-PERIOD-01",
+      "subject": "atmospheric auxiliary lineage",
+      "statement": "R3/R7 date the GEOS FP-IT -> GEOS IT change to January 1, 2024; per-scene lineage is taken from MTL LEVEL2_PROCESSING_RECORD.DATA_SOURCE_REANALYSIS when present and otherwise recorded as 'inferred_from_acquisition_date' (never silently asserted)",
+      "chosen_interpretation": "lineage is recorded and used as a stratum; no discontinuity is assumed and no correction is applied",
+      "status": "RECORDED"
+    },
+    {
+      "decision_id": "HD02-HD03-01",
+      "subject": "HD02 / HD03 relationship",
+      "statement": "methodology source roles landsat_l2sp_st and landsat_l2sp_sr both resolve to THERMALIS_DATA/HD02_LANDSAT_LST/ISTANBUL_180031/SCENES; SR bands are members of the same L2SP TAR archives (no separate HD03 collection in the DATA catalog). Each TAR is counted once.",
+      "status": "RECORDED"
+    }
+  ]
+}

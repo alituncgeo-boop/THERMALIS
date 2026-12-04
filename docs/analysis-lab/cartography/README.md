@@ -102,7 +102,9 @@ Arayüz (CP01 dahil):
 1. **Girdi:** checkpoint sonucu kendi çalıştırma manifestine (`<veri kökü>/analysis_lab/HEAT/<şehir>/CP<nn>/runs/<run_id>/`,
    SHA'lı) yazılır. MapSpec tematik katmanı `{"kind": "heat_result", ...}` başvurusuyla ve alan seçimiyle (bant /
    alt katman / `value_field`) bu manifeste işaret eder; dosya yolu veya URL verilmez. Bağlam katmanları yalnız
-   `data_source` (DATA Read API, sürüm sabit) ile gelir.
+   `data_source` (DATA Read API, sürüm sabit) ile gelir. CP00 dışındaki sonuçlar için genel bağdaştırıcı
+   (`resolve.declared_output_layer`) yalnız sonuç kaydının `outputs` listesinde bildirilen öğeyi okur; bildirilmeyen öğe
+   `result_item_mismatch` ile reddedilir. Raster grid kaydında NaN NoData kanonik JSON'da `"NaN"` simgesiyle yazılır.
 2. **Stil:** `presentation.style_id = "SCIENTIFIC_ATLAS_V1"` (onaylı 1.0.0). Stil dosyası değiştirilmez.
 3. **Palet:** `symbology.palette_id = registry.default_palette(quantity_kind)`; mutlak LST → `inferno`, DSM → `batlow`,
    LST anomalisi → `roma_r`. Varsayılanı olmayan nicelikte anlamı uygun, kayıtlı, QA'dan geçen palet açıkça seçilir.

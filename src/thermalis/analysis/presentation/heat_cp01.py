@@ -28,7 +28,8 @@ ATTRIBUTION = [{"tr": "USGS Landsat 8-9 Collection 2 Level-2 Yüzey Sıcaklığ�
                 "en": "USGS Landsat 8-9 Collection 2 Level-2 Surface Temperature (ST_B10, QA_PIXEL, QA_RADSAT, ST_QA, ST_CDIST)"}]
 QA_CATEGORIES = [  # (kod, çeviri anahtarı, set2 renk dizini)
     (1, "class.lstq_q2_valid", 0), (2, "class.lstq_q1_not_q2", 4), (3, "class.lstq_q0_not_q1", 5),
-    (4, "class.lstq_cloud", 7), (5, "class.lstq_cloud_shadow", 2), (6, "class.lstq_st_value", 1),
+    # bulut: set2 indeks 6 (bej). İndeks 7 (gri) SCE "veri yok" grisiyle ayırt edilemiyordu (görsel inceleme bulgusu)
+    (4, "class.lstq_cloud", 6), (5, "class.lstq_cloud_shadow", 2), (6, "class.lstq_st_value", 1),
     (7, "class.lstq_snow_terrain", 3)]
 
 

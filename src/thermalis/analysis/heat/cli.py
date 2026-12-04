@@ -25,6 +25,38 @@ def register(sub: argparse._SubParsersAction) -> None:
     st.add_argument("--city", default="istanbul")
     st.add_argument("--out", default=None)
     st.set_defaults(func=_status)
+    c1 = heat_sub.add_parser("cp01", help="CP01 — Landsat LST (pilot; Kapı 1'de durur / stops at Gate 1)")
+    c1_sub = c1.add_subparsers(dest="cp01_command", required=True)
+    r1 = c1_sub.add_parser("run", help="Tüm arşiv Q0/Q1/Q2 akış değerlendirmesi + deterministik pilot paketi (yayın yok)")
+    r1.add_argument("--city", default="istanbul")
+    r1.add_argument("--api", default="http://127.0.0.1:8765", help="Çalışan THERMALIS DATA API'si (yalnız yerel)")
+    r1.add_argument("--out", default=None, help="Çıktı kökü (varsayılan: <veri kökü>/analysis_lab/HEAT/<şehir>/CP01/runs)")
+    r1.add_argument("--resume", default=None, metavar="RUN_ID", help="Başarısız/kesilmiş yürütmeyi doğrulayarak sürdür")
+    r1.add_argument("--min-free-gib", type=float, default=None, help="Disk güvenlik payı (GiB)")
+    r1.set_defaults(func=_run_cp01)
+
+
+def _run_cp01(args: argparse.Namespace) -> int:
+    from .cp01 import DEFAULT_MIN_FREE_GIB, CP01Error, CP01Run, default_analysis_root, default_out_root
+    from .data_client import DataAccessError, HttpDataSource
+
+    src = HttpDataSource(args.api)
+    try:
+        run = CP01Run(city_id=args.city, source=src, out_root=Path(args.out) if args.out else default_out_root(args.city),
+                      analysis_root=default_analysis_root(), resume_run_id=args.resume,
+                      min_free_gib=args.min_free_gib if args.min_free_gib is not None else DEFAULT_MIN_FREE_GIB,
+                      log=lambda m: print(m, file=sys.stderr, flush=True))
+        summary = run.execute()
+    except (CP01Error, DataAccessError) as exc:
+        print(json.dumps({"status": "failed", "error": exc.code, "run_id": getattr(locals().get("run"), "run_id", None)},
+                         ensure_ascii=False))
+        return 2
+    finally:
+        src.close()
+    print(json.dumps({"status": "completed", "run_dir": str(run.final), "run_id": summary["run_id"],
+                      "implementation_acceptance": summary["implementation_acceptance"],
+                      "inventory": summary["inventory"], "pilot": summary["pilot"]}, ensure_ascii=False, indent=2))
+    return 0 if summary["implementation_acceptance"] == "TECHNICAL_PASS" else 1
 
 
 def _root(args: argparse.Namespace) -> Path:

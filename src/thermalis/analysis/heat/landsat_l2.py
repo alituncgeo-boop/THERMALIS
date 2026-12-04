@@ -303,25 +303,30 @@ def exclusive_invalidation_counts(reasons: np.ndarray, within: np.ndarray) -> di
     return out
 
 
-# Kategorik QA SUNUMU için belgelenmiş görüntü önceliği (yetkili bit maskesi tüm nedenleri korur).
+# Kategorik QA SUNUMU (yalnız görüntü; yetkili bit maskesi tüm nedenleri korur). Bir pikselde birden çok Q0 nedeni
+# varsa belgelenmiş öncelikle TEK sınıf gösterilir: bulut ailesi > bulut gölgesi > kar/buz + arazi örtme > ST değer
+# sorunu. Geçerli pikseller en katı geçtiği profile göre sınıflanır. Edinim izi dışı → 255 (NoData).
+DISPLAY_SCHEMA_ID = "thermalis.analysis.heat.cp01.qa-display/1"
+DISPLAY_NODATA = 255
+DISPLAY_CLASSES = {1: "q2_valid", 2: "q1_valid_not_q2", 3: "q0_valid_not_q1", 4: "cloud_family", 5: "cloud_shadow",
+                   6: "st_value_invalid", 7: "snow_ice_or_terrain"}
 DISPLAY_PRECEDENCE = (
-    (1, "OUTSIDE_FOOTPRINT"), (2, "ST_FILL"), (3, "TERRAIN_OCCLUSION"), (4, "CLOUD"), (4, "DILATED_CLOUD"),
-    (4, "CIRRUS"), (5, "CLOUD_SHADOW"), (6, "SNOW_ICE"), (7, "ST_DISPUTED_RANGE"), (7, "ST_BELOW_VALID_RANGE"),
-    (8, "ST_QA_MISSING"), (8, "ST_CDIST_MISSING"), (9, "Q1_UNCERTAINTY_EXCEEDED"), (9, "Q1_CDIST_NOT_MET"),
-    (10, "Q2_UNCERTAINTY_EXCEEDED"), (10, "Q2_CDIST_NOT_MET"),
+    (4, ("DILATED_CLOUD", "CIRRUS", "CLOUD")), (5, ("CLOUD_SHADOW",)), (7, ("SNOW_ICE", "TERRAIN_OCCLUSION")),
+    (6, ("ST_FILL", "ST_BELOW_VALID_RANGE", "ST_DISPUTED_RANGE")),
 )
-DISPLAY_CLASSES = {0: "valid_q2", 1: "outside_footprint", 2: "st_fill", 3: "terrain_occlusion", 4: "cloud",
-                   5: "cloud_shadow", 6: "snow_ice", 7: "st_range", 8: "ancillary_missing", 9: "fails_q1",
-                   10: "fails_q2_only"}
 
 
 def display_class(reasons: np.ndarray) -> np.ndarray:
-    """İlk eşleşen öncelik sınıfı (sunum). 0 = Q2 geçerli. NoData → 255."""
-    out = np.zeros(reasons.shape, dtype=np.uint8)
-    done = reasons == QA_NODATA
-    out[done] = 255
-    for cls, code in DISPLAY_PRECEDENCE:
-        hit = ~done & ((reasons & BIT[code]) != 0)
+    """Sunum sınıfı (UInt8, 1..7; NoData 255). Bilimsel sınıflama DEĞİLDİR; yalnız harita için deterministik eşleme."""
+    out = np.full(reasons.shape, DISPLAY_NODATA, dtype=np.uint8)
+    outside = (reasons == QA_NODATA) | ((reasons & BIT["OUTSIDE_FOOTPRINT"]) != 0)
+    done = outside.copy()
+    for cls, codes in DISPLAY_PRECEDENCE:
+        hit = ~done & ((reasons & _mask(*codes)) != 0)
         out[hit] = cls
         done |= hit
+    v0, v1, v2 = (profile_valid(reasons, p) for p in ("Q0", "Q1", "Q2"))
+    out[~done & v2] = 1
+    out[~done & v1 & ~v2] = 2
+    out[~done & v0 & ~v1] = 3
     return out

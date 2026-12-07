@@ -171,8 +171,11 @@ def test_p10_review_maps_render_through_sce(done):
     pids = [P._out(r, "lst_scene")["product_id"] for r in P._scene_records(P.load_run(done["run"]))][:2]
     idx = P.render_lst_review(done["run"], city_id="testville", analysis_root=done["ar"], out_root=done["tmp"] / "rv",
                               index_dir=done["tmp"] / "rvi", product_ids=pids, vmin=10.0, vmax=40.0,
-                              range_basis={"rule": "test"}, log=lambda m: None)
-    assert len(idx["maps"]) == 2
+                              range_basis={"rule": "test"}, profile="Q1", log=lambda m: None)
+    assert len(idx["maps"]) == 2 and idx["profile"] == "Q1"
+    spec = json.loads((done["tmp"] / "rvi" / "mapspecs" / f"{idx['maps'][0]['map_id']}.json").read_text("utf-8"))
+    assert spec["masks"]["quality_exclusion_mask"] == "profile_exclusion"
+    assert "Q1" in spec["presentation"]["subtitle_tr"] and "Q1" in spec["presentation"]["subtitle_en"]
     for m in idx["maps"]:
         assert m["validation"]["status"] in ("PASS", "WARN"), m["validation"]
         man = (done["tmp"] / "rv" / m["render"]["bundle"] / "manifest.json").read_text("utf-8")

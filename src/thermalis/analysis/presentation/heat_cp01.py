@@ -267,7 +267,8 @@ def build_specs(run: Path, *, city_id: str, palette_versions: dict[str, str] | N
 
 
 def build_lst_review_specs(run: Path, *, city_id: str, product_ids: list[str], vmin: float, vmax: float,
-                           range_basis: dict[str, Any], palette_version: str | None = None) -> dict[str, Any]:
+                           range_basis: dict[str, Any], profile: str = "Q0",
+                           palette_version: str | None = None) -> dict[str, Any]:
     """Kapı 1 düzeltmesi (politika v3): seçilen pilot sahnelerinin LST MapSpec'leri.
 
     - çalışma alanı katmanı = sahnenin bildirilmiş ``acquisition_support`` poligonu (gerçek edinim kapsamı;
@@ -282,6 +283,8 @@ def build_lst_review_specs(run: Path, *, city_id: str, product_ids: list[str], v
         palette_version = registry.palette("inferno")["version"]
     if not (math.isfinite(vmin) and math.isfinite(vmax) and vmin < vmax):
         raise MapSpecError("invalid_lst_range", [vmin, vmax])
+    if profile not in ("Q0", "Q1", "Q2"):
+        raise MapSpecError("invalid_profile", profile)
     loaded = load_run(run)
     by_pid = {_out(r, "lst_scene")["product_id"]: r for r in _scene_records(loaded)}
     missing = [p for p in product_ids if p not in by_pid]
@@ -310,25 +313,36 @@ def build_lst_review_specs(run: Path, *, city_id: str, product_ids: list[str], v
         s["spatial"]["upstream_result_refs"] = [s["spatial"]["thematic_layers"][0]["ref"], sa_ref]
         s["spatial"]["reference_layers"] = [{"layer_id": "data_coverage", "role": "study_area", "kind": "polygon",
                                              "ref": sa_ref}]
+        if profile != "Q0":
+            # profil görünümü: Q0-geçerli ama profil dışı hücreler SCE "kalite nedeniyle dışlandı" sembolüyle
+            ex_ref = {"kind": "heat_result", "result_id": r["result_id"], "item": f"{profile.lower()}_exclusion"}
+            _out(r, ex_ref["item"])
+            s["spatial"]["upstream_result_refs"].append(ex_ref)
+            s["spatial"]["reference_layers"].append({"layer_id": "profile_exclusion", "role": "quality_exclusion_mask",
+                                                     "kind": "raster_categorical", "ref": ex_ref})
+            s["masks"]["quality_exclusion_mask"] = "profile_exclusion"
         s["spatial"]["study_area_geometry_ref"] = "data_coverage"
         s["spatial"]["map_extent"] = {"mode": "study_area", "margin_fraction": rv["margin_fraction"]}
-        s["presentation"].update({"layout_profile": rv["layout"], "subtitle_tr": rv["subtitle_tr"],
-                                  "subtitle_en": rv["subtitle_en"], "study_area_semantics": "data_coverage"})
+        s["presentation"].update({"layout_profile": rv["layout"],
+                                  "subtitle_tr": rv["subtitle_tr"].format(profile=profile),
+                                  "subtitle_en": rv["subtitle_en"].format(profile=profile),
+                                  "study_area_semantics": "data_coverage"})
         specs.append(s)
     return {"policy": {"id": policy["policy_id"], "version": policy["policy_version"], "status": policy["status"],
                        "sha256": sha256_file(RESOURCES / POLICY_FILE)},
-            "lst_range": {"vmin": vmin, "vmax": vmax, "basis": range_basis}, "clipped_tails": tails, "specs": specs}
+            "profile": profile, "lst_range": {"vmin": vmin, "vmax": vmax, "basis": range_basis},
+            "clipped_tails": tails, "specs": specs}
 
 
 def render_lst_review(run: Path, *, city_id: str, analysis_root: Path, out_root: Path, index_dir: Path,
                       product_ids: list[str], vmin: float, vmax: float, range_basis: dict[str, Any],
-                      log: Any = print) -> dict[str, Any]:
+                      profile: str = "Q0", log: Any = print) -> dict[str, Any]:
     """Sınırlı görsel inceleme: ``build_lst_review_specs`` paftalarını SCE ile çizer ve doğrular (yayın yok)."""
     from ..cartography import render_map, validate_map_artifacts
     from ..cartography.resolve import ResolveContext
 
     built = build_lst_review_specs(run, city_id=city_id, product_ids=product_ids, vmin=vmin, vmax=vmax,
-                                   range_basis=range_basis)
+                                   range_basis=range_basis, profile=profile)
     ctx = ResolveContext(analysis_root=analysis_root, context_root=analysis_root / "cartography" / "context")
     group = [s for s in built["specs"] if s["identity"]["comparison_group_id"]]
     maps = []
@@ -342,7 +356,7 @@ def render_lst_review(run: Path, *, city_id: str, analysis_root: Path, out_root:
         maps.append({"map_id": mid, "scientific_result_id": s["identity"]["scientific_result_id"],
                      "render": out, "validation": rep})
     index = {"schema": "thermalis.analysis.presentation.heat-cp01-review-index/1", "run_id": run.name,
-             "policy": built["policy"], "lst_range": built["lst_range"], "clipped_tails": built["clipped_tails"],
+             "policy": built["policy"], "profile": built["profile"], "lst_range": built["lst_range"], "clipped_tails": built["clipped_tails"],
              "spec_sha256": {s["identity"]["map_id"]: hashlib.sha256(canonical_json(s).encode("utf-8")).hexdigest()
                              for s in built["specs"]},
              "maps": maps}

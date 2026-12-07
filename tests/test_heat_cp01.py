@@ -686,7 +686,8 @@ def test_f25_result_records_gate_access_and_identity(env, tmp_path):
     for r in allrecs:
         assert r["scientific_status"] == "EXPERIMENTAL" and r["approval_status"] == "PENDING_OWNER_REVIEW"
     for r in recs:
-        assert {o["item"] for o in r["outputs"]} == {"lst_scene", "qa_scene", "qa_display", "acquisition_support"}
+        assert {o["item"] for o in r["outputs"]} == {"lst_scene", "qa_scene", "qa_display", "acquisition_support",
+                                                     "q1_exclusion", "q2_exclusion"}
         assert r["acceptance_gate"]["ceiling"] == "PASS_WITH_LIMITATIONS"
         assert "OD-3: grid extent provisional" in r["limitations"]
         assert r["derived_access"]["classification"] == "RESTRICTED"     # CP00 ızgara sonucundan miras
@@ -712,6 +713,12 @@ def test_f39_acquisition_support_polygon_is_exact_cell_coverage(env, tmp_path):
         n_opp = next(s for s in m["scenes"] if s["product_id"] == pid)["opportunity_cells"]
         assert o["cells"] == n_opp and area == pytest.approx(n_opp * run.cell_area)
         assert lyr.GetSpatialRef().IsSame(run.grid_crs)   # ızgara CRS'i; dönüşüm yok
+        # profil dışlama maskeleri = bit maskesinden birebir: Q0-geçerli ∧ ¬profil-geçerli
+        qa = gdal.Open(str(run.final / next(x for x in r["outputs"] if x["item"] == "qa_scene")["path"])).ReadAsArray()
+        for prof in ("Q1", "Q2"):
+            ex = gdal.Open(str(run.final / next(x for x in r["outputs"] if x["item"] == f"{prof.lower()}_exclusion")["path"])).ReadAsArray()
+            want = L2.profile_valid(qa, "Q0") & ~L2.profile_valid(qa, prof)
+            assert ex.dtype == np.uint8 and np.array_equal(ex.astype(bool), want)
     # boş maske: poligon yok, alan 0; alan uyuşmazlığı denetimi çalışır
     g = run.grid
     z = np.zeros((g.height, g.width), dtype=bool)

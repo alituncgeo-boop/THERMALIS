@@ -1134,6 +1134,19 @@ class CP01Run:
                                                   "QA_PIXEL fill bit 0); not an administrative boundary or coastline")
             if sup["cells"] != self.scene_metrics[pid]["opportunity_cells"]:
                 raise CP01Error("support_polygon_cells_differ_from_metrics", pid)
+            # profil dışlama maskeleri (UInt8: 1 = Q0-geçerli ama profil dışı, 0 = değil); LST rasterı Q0 değerlerini
+            # taşır, Q1/Q2 görünümü değer değiştirmeden bu maskeyle elde edilir (bit maskesinden deterministik türev)
+            excl_out = []
+            for prof in ("Q1", "Q2"):
+                ex = (d["valid_Q0"] & ~d[f"valid_{prof}"]).astype(np.uint8)
+                ex_rel = f"qa_scene/{pid}_{prof.lower()}_exclusion.tif"
+                write_geotiff(self.work / ex_rel, ex, self.grid, nodata=255, valid_mask=None,
+                              tags={**tags, "QA_SCHEMA": L2.QA_SCHEMA_ID, "PROFILE": prof,
+                                    "VALUES": f"1 = Q0-valid cell excluded by {prof}; 0 otherwise"},
+                              predictor=2, band_description=f"{prof} exclusion of Q0-valid cells")
+                excl_out.append({"item": f"{prof.lower()}_exclusion", "path": ex_rel, "kind": "raster", "band": 1,
+                                 "quantity": "profile_exclusion_mask", "unit": "1", "profile": prof,
+                                 "cells": int(ex.sum()), "derived_from": "qa_scene bitmask", "product_id": pid})
             cnt["opportunity"] += d["opportunity"]
             cnt["valid_Q0"] += d["valid_Q0"]
             self.pilot_outputs[pid] = [
@@ -1147,7 +1160,8 @@ class CP01Run:
                 {"item": "acquisition_support", "path": sup_rel, "kind": "vector", "layers": ["acquisition_support"],
                  "quantity": "scene_observation_opportunity_extent", "cells": sup["cells"], "polygons": sup["polygons"],
                  "note": "exact cell-edge polygon of this scene's observation opportunity on the registered grid; "
-                         "data-coverage layer for maps, not an administrative boundary or coastline", "product_id": pid}]
+                         "data-coverage layer for maps, not an administrative boundary or coastline", "product_id": pid},
+                *excl_out]
             del bands, d
         # gözlem desteği ürünleri — YALNIZ pilot alt kümesi (üretim çapında ürün Kapı 1 yetkisi ister)
         opp, val = cnt["opportunity"], cnt["valid_Q0"]

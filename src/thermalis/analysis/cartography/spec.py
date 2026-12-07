@@ -39,7 +39,8 @@ COMPARISON_POLICIES = ("not_applicable", "shared_group")
 WATER_POLICIES = ("values_shown", "masked_as_water", "not_applicable")
 SURFACE_STATUS = ("provisional", "verified")
 COLOR_MODES = ("colour", "monochrome")
-STUDY_AREA_SEMANTICS = ("study_area", "data_coverage")
+STUDY_AREA_SEMANTICS = ("study_area", "data_coverage", "administrative_boundary")
+LOCATOR_FRAME_OUTLINE = ("auto", "none")
 CRITICAL_STATES = ("nodata", "quality_excluded", "unknown_surface", "water", "out_of_range_low", "out_of_range_high")
 UNITS = ("degC", "K", "m", "km", "deg", "percent", "persons_per_km2", "1")
 
@@ -130,12 +131,15 @@ FIELDS: list[tuple[str, str, str, bool, str]] = [
      "sign encoding for classified diverging maps; continuous diverging and categorical maps below the lightness "
      "separation rule fail QA"),
     ("presentation", "locator", "object|null", False,
-     "{'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name} — country locator from the "
-     "Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed)"),
+     "{'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name, optional 'frame_outline': "
+     + "|".join(LOCATOR_FRAME_OUTLINE) + " (default auto = main-frame outline only when the display datum equals the "
+     "context datum; none = marker only)} — country locator from the Geographic Context Registry (cartographic context "
+     "only, WGS 84; restricted geometries are never transformed)"),
     ("presentation", "study_area_semantics", "enum", False,
      "|".join(STUDY_AREA_SEMANTICS) + " (default study_area); data_coverage = the study_area layer is the declared data "
-     "coverage of the thematic result (not an administrative or analysis-area boundary); only the legend wording of "
-     "its outline and of the outside fill changes"),
+     "coverage of the thematic result (not an administrative or analysis-area boundary); administrative_boundary = the "
+     "study_area layer is an administrative unit boundary used for presentation clipping (not a physical land mask); "
+     "only the legend wording of its outline and of the outside fill changes"),
     ("governance", "output_class", "enum", True, "|".join(OUTPUT_CLASSES)),
     ("governance", "source_restrictions", "'inherit'", True, "restrictions are always inherited from inputs"),
     ("governance", "derived_access_class", "'inherit'|PUBLIC|RESTRICTED|UNKNOWN", True, "explicit value must equal the inherited class"),
@@ -499,7 +503,8 @@ def validate_map_spec(spec: Any) -> dict[str, Any]:
         v.err("invalid_study_area_semantics", "presentation.study_area_semantics", PR.get("study_area_semantics"))
     loc = PR.get("locator")
     if loc is not None:
-        if not (isinstance(loc, dict) and set(loc) == {"country_code", "place"}
+        if not (isinstance(loc, dict) and {"country_code", "place"} <= set(loc) <= {"country_code", "place", "frame_outline"}
+                and loc.get("frame_outline", "auto") in LOCATOR_FRAME_OUTLINE
                 and isinstance(loc.get("country_code"), str) and re.fullmatch(r"[A-Z]{3}", loc["country_code"])
                 and isinstance(loc.get("place"), str) and 0 < len(loc["place"]) <= 80):
             v.err("invalid_locator", "presentation.locator", loc)

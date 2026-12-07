@@ -334,6 +334,150 @@ def build_lst_review_specs(run: Path, *, city_id: str, product_ids: list[str], v
             "clipped_tails": tails, "specs": specs}
 
 
+def od2_authorized_operation(decision: dict[str, Any], target_crs_id: str) -> dict[str, Any]:
+    """OD-2 sahip kararından (``ACCEPTED_FIT_FOR_PURPOSE``) SCE yetkili koordinat işlemi kaydı. Karar kabul
+    edilmemişse veya işlem tanımı eksikse hata: yetki yalnız sahip kararından gelir, burada üretilmez."""
+    if decision.get("status") not in ("ACCEPTED", "ACCEPTED_FIT_FOR_PURPOSE"):
+        raise MapSpecError("od2_not_accepted", decision.get("status"))
+    op = decision.get("authorized_operation") or {}
+    try:
+        return {"operation_id": op["operation_id"], "source_crs_id": op["source_crs_id"], "target_crs_id": target_crs_id,
+                "proj_pipeline": op["proj_pipeline"],
+                "decision_ref": f"HEAT OD-2 v{decision['version']}", "decision_status": decision["status"],
+                "authorized_applications": list(op["authorized_applications"]),
+                "accuracy_statement": op["accuracy_statement"]}
+    except KeyError as exc:
+        raise MapSpecError("od2_authorized_operation_incomplete", str(exc)) from None
+
+
+def build_final_lst_specs(run: Path, *, city_id: str, product_ids: list[str], vmin: float, vmax: float,
+                          range_basis: dict[str, Any], admin_union_result_id: str, admin_districts_result_id: str,
+                          context_sources: list[dict[str, Any]] | None = None,
+                          extra_limitations: list[str] | None = None,
+                          palette_version: str | None = None) -> dict[str, Any]:
+    """Son İstanbul atlas paftası (politika v4): kanonik Q0 LST, sunum için CP00 idari birleşimine kırpılır.
+
+    - çalışma alanı = CP00 ``admin_union_domain`` (``study_area_semantics: administrative_boundary``); fiziksel kara
+      maskesi DEĞİLDİR (alan içindeki Q0-geçerli su bayraklı hücreler değerleriyle kalır; kaynak raster değişmez);
+    - ilçe sınırları ikincil bağlam (etiketsiz); isteğe bağlı DATA deniz/iç su katmanları (bildirilmiş kapsamlarıyla);
+    - vektörler Landsat CRS'ine yalnız çağıranın ``ResolveContext.authorized_operations`` ile verdiği OD-2 işlemiyle
+      taşınır (bu fonksiyon yetki üretmez);
+    - başlıkta profil, kimlik veya tarih yok; kimlik/zaman dosya adı, altyazı ve manifesttedir."""
+    policy = load_policy()
+    fl = policy["final_lst"]
+    if palette_version is None:
+        from ..cartography import registry
+        palette_version = registry.palette("inferno")["version"]
+    if not (math.isfinite(vmin) and math.isfinite(vmax) and vmin < vmax):
+        raise MapSpecError("invalid_lst_range", [vmin, vmax])
+    loaded = load_run(run)
+    by_pid = {_out(r, "lst_scene")["product_id"]: r for r in _scene_records(loaded)}
+    missing = [p for p in product_ids if p not in by_pid]
+    if missing:
+        raise MapSpecError("final_scene_not_in_run_outputs", missing)
+    group = fl["comparison_group"] if len(product_ids) >= 2 else None
+    sa_ref = {"kind": "heat_result", "result_id": admin_union_result_id, "item": "admin_union_domain"}
+    di_ref = {"kind": "heat_result", "result_id": admin_districts_result_id, "item": "admin_districts"}
+    ctx_layers, ds_refs = [], []
+    for c in context_sources or []:
+        if c.get("role") not in ("sea", "inland_water"):
+            raise MapSpecError("invalid_context_role", c.get("role"))
+        ref = {"kind": "data_source", "dataset_id": c["dataset_id"], "version": c["version"]}
+        ds_refs.append(ref)
+        ctx_layers.append({"layer_id": c["role"], "role": c["role"], "kind": "polygon", "ref": ref})
+    specs, tails = [], {}
+    for pid in product_ids:
+        r = by_pid[pid]
+        scene = loaded["scenes"][pid]
+        stamp = scene["acquisition_datetime_utc"][:10].replace("-", "")
+        sc = scene["spacecraft"].lower().replace("landsat_", "l")
+        tails[pid] = clipped_tails(loaded, r, vmin, vmax)
+        s = base_spec(
+            map_id=f"heat-{_slug(city_id)}-cp01-lst-q0-{stamp}-{sc}-v{policy['policy_version']}", result=r, support=r,
+            item="lst_scene", kind="raster_continuous", variable_id="lst_scene", city_id=city_id,
+            semantics=_scene_semantics(scene, quantity_kind="land_surface_temperature",
+                                       quantity_semantics="interval_sequential", unit="degC",
+                                       uncertainty_policy="separate_map"),
+            symbology={"classification_method": "continuous", "normalization": {"vmin": vmin, "vmax": vmax},
+                       "palette_id": "inferno", "under_over_policy": "extend_end_colors"},
+            titles=(fl["title_tr"], fl["title_en"]), comparison_group=group, policy=policy,
+            palette_version=palette_version)
+        th_ref = s["spatial"]["thematic_layers"][0]["ref"]
+        s["spatial"]["upstream_result_refs"] = [th_ref, sa_ref, di_ref]
+        s["spatial"]["input_dataset_refs"] = list(ds_refs)
+        s["spatial"]["reference_layers"] = [
+            {"layer_id": "admin_domain", "role": "study_area", "kind": "polygon", "ref": sa_ref},
+            {"layer_id": "districts", "role": "admin_district", "kind": "polygon_outline", "ref": di_ref},
+            *ctx_layers]
+        s["spatial"]["study_area_geometry_ref"] = "admin_domain"
+        s["spatial"]["map_extent"] = {"mode": "study_area", "margin_fraction": fl["margin_fraction"]}
+        lims = s["semantics"]["validity_limitations"]
+        for x in [fl["study_area"]] + list(extra_limitations or []):
+            if x not in lims:
+                lims.append(x)
+        s["presentation"].update({"layout_profile": fl["layout"], "subtitle_tr": None, "subtitle_en": None,
+                                  "study_area_semantics": "administrative_boundary", "district_labels": False})
+        s["presentation"]["locator"] = {**(s["presentation"]["locator"] or {}),
+                                        "frame_outline": fl["locator_frame_outline"]}
+        specs.append(s)
+    return {"policy": {"id": policy["policy_id"], "version": policy["policy_version"], "status": policy["status"],
+                       "sha256": sha256_file(RESOURCES / POLICY_FILE)},
+            "profile": "Q0", "lst_range": {"vmin": vmin, "vmax": vmax, "basis": range_basis},
+            "clipped_tails": tails, "specs": specs}
+
+
+def inherited_limitations(ctx: Any, spec: dict[str, Any]) -> list[str]:
+    """MapSpec katmanlarının kaynaklarından devralınan sınırlılıklar (kaynak kayıt + kabul kapısı zorunlu metinleri),
+    SCE çözümleyicisinin denetlediği kümeyle aynı kural. Metin üretilmez; yalnız kaynaklardan toplanır."""
+    from ..cartography.resolve import load_layer
+    out: list[str] = []
+    for lay in spec["spatial"]["thematic_layers"] + spec["spatial"]["reference_layers"]:
+        p = load_layer(ctx, lay).prov
+        for x in list(p.limitations) + list((p.gate or {}).get("required_limitations") or []):
+            if x not in out:
+                out.append(x)
+    return out
+
+
+def render_final_lst(run: Path, *, city_id: str, ctx: Any, out_root: Path, index_dir: Path, product_ids: list[str],
+                     vmin: float, vmax: float, range_basis: dict[str, Any], admin_union_result_id: str,
+                     admin_districts_result_id: str, context_sources: list[dict[str, Any]] | None = None,
+                     log: Any = print) -> dict[str, Any]:
+    """Son atlas paftalarını SCE ile çizer ve doğrular (yerel önizleme; yayın yok). ``ctx`` OD-2 yetkili işlemini
+    ve (bağlam katmanları için) DATA kaynağını taşır."""
+    from ..cartography import render_map, validate_map_artifacts
+
+    kw0 = dict(city_id=city_id, product_ids=product_ids, vmin=vmin, vmax=vmax, range_basis=range_basis,
+               admin_union_result_id=admin_union_result_id, admin_districts_result_id=admin_districts_result_id,
+               context_sources=context_sources)
+    first = build_final_lst_specs(run, **kw0)
+    extra: list[str] = []
+    for s in first["specs"]:
+        for x in inherited_limitations(ctx, s):
+            if x not in extra:
+                extra.append(x)
+    built = build_final_lst_specs(run, extra_limitations=extra, **kw0)
+    group = [s for s in built["specs"] if s["identity"]["comparison_group_id"]]
+    maps = []
+    for s in built["specs"]:
+        mid = s["identity"]["map_id"]
+        _atomic_json(index_dir / "mapspecs" / f"{mid}.json", s)
+        log(f"[CP01 final maps] {mid}")
+        kw = {"comparison_group": group} if s["identity"]["comparison_group_id"] else {}
+        out = render_map(s, ctx, out_root, **kw)
+        rep = validate_map_artifacts(out_root / out["bundle"])
+        maps.append({"map_id": mid, "scientific_result_id": s["identity"]["scientific_result_id"],
+                     "render": out, "validation": rep})
+    index = {"schema": "thermalis.analysis.presentation.heat-cp01-final-index/1", "run_id": run.name,
+             "policy": built["policy"], "profile": built["profile"], "lst_range": built["lst_range"],
+             "clipped_tails": built["clipped_tails"],
+             "spec_sha256": {s["identity"]["map_id"]: hashlib.sha256(canonical_json(s).encode("utf-8")).hexdigest()
+                             for s in built["specs"]},
+             "maps": maps}
+    _atomic_json(index_dir / "presentation_index.json", index)
+    return index
+
+
 def render_lst_review(run: Path, *, city_id: str, analysis_root: Path, out_root: Path, index_dir: Path,
                       product_ids: list[str], vmin: float, vmax: float, range_basis: dict[str, Any],
                       profile: str = "Q0", log: Any = print) -> dict[str, Any]:

@@ -38,6 +38,15 @@ MapSpec'leri veri kökünde tutulur ve repoya girmez.
 koordinat işlemi kullanılabilir, kayıt `authorized: false` olarak tutulur, sınırlılık eklenir ve pafta asla yayına
 uygun olmaz. Diğer tüm sınıflarda doğrulanmamış koordinat işlemi `unverified_coordinate_operation` ile engellenir.
 
+**Sahip kararıyla yetkilendirilmiş koordinat işlemi.** MapSpec dışında, çağıran `ResolveContext.authorized_operations`
+ile bir kayıt verebilir: `operation_id`, `source_crs_id`, `target_crs_id` (`crs:` kimlikleri), `proj_pipeline`
+(`+proj=pipeline`, ballpark içeremez), `decision_ref`, `decision_status`, `authorized_applications` (boş olamaz),
+`accuracy_statement`. PROJ doğrulanmış işlem bulamadığında SCE yalnız **tam** (kaynak, hedef) kimlik eşleşmesinde bu
+boru hattını uygular; kayıt `authorization: owner_decision`, `accuracy_m: null` ile tutulur ve paftaya
+"… authorized by {decision_ref} ({decision_status}) for {applications} only; not a proven positional accuracy"
+sınırlılığı eklenir. Eşleşme yoksa engel aynen kalır; birden çok eşleşme `ambiguous_authorized_operation`, eksik/geçersiz
+kayıt `invalid_authorized_operation*` hatasıdır. Yetki SCE'de üretilmez; HEAT için kaynak OD-2 v2 sahip kararıdır.
+
 ## Maske semantiği
 
 Durum kodları değerden bağımsızdır: `valid`, `nodata`, `quality_excluded`, `outside_domain`, `water`,
@@ -127,8 +136,8 @@ Bu tablo `spec.field_table()` çıktısıdır; `tests/test_cartography_docs.py` 
 | presentation | `temporal_display_policy` | enum | evet | undated_caption_required\|undated_not_time_dependent |
 | presentation | `district_labels` | bool | hayır | label district polygons (collision-aware) |
 | presentation | `color_mode` | enum | hayır | colour\|monochrome (varsayılan colour). monochrome: açıkça seçilen gri tonlu sunum; tüm renkler aynı CIE L*'li nötr gri. Simetrik ıraksak işaret yalnız açıklıktan okunamaz: sınıflı ıraksak haritada merkez altı sınıflar −45° tarama ile yedek kodlanır; sürekli ıraksak harita ve kategoriler arası en küçük ΔL* < 15 olan kategorik harita QA'da **engelleyici** (profil uygun değil) |
-| presentation | `locator` | object\|null | hayır | {'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name} — country locator from the Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed) |
-| presentation | `study_area_semantics` | enum | hayır | study_area\|data_coverage (varsayılan study_area). data_coverage: study_area katmanı tematik sonucun bildirilmiş veri kapsamıdır (idari veya analiz alanı sınırı değil); yalnız lejantta dış hat ("Veri kapsamı sınırı" / "Data coverage boundary") ve dış dolgu ("Veri kapsamı dışı" / "Outside data coverage") sözcükleri değişir; stil, renk ve çizim değişmez |
+| presentation | `locator` | object\|null | hayır | {'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name, isteğe bağlı 'frame_outline': auto\|none (auto = ana çerçeve dış hattı yalnız görüntü datumu bağlam datumuna eşitse; none = yalnız yer işareti)} — country locator from the Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed) |
+| presentation | `study_area_semantics` | enum | hayır | study_area\|data_coverage\|administrative_boundary (varsayılan study_area). administrative_boundary: study_area katmanı sunum kırpması için kullanılan idari birim sınırıdır (fiziksel kara maskesi değil); lejantta "İdari sınır" / "Administrative boundary" ve "İdari alan dışı" / "Outside administrative area". data_coverage: study_area katmanı tematik sonucun bildirilmiş veri kapsamıdır (idari veya analiz alanı sınırı değil); yalnız lejantta dış hat ("Veri kapsamı sınırı" / "Data coverage boundary") ve dış dolgu ("Veri kapsamı dışı" / "Outside data coverage") sözcükleri değişir; stil, renk ve çizim değişmez |
 | governance | `output_class` | enum | evet | production\|synthetic_fixture\|local_preview |
 | governance | `source_restrictions` | 'inherit' | evet | restrictions are always inherited from inputs |
 | governance | `derived_access_class` | 'inherit'\|PUBLIC\|RESTRICTED\|UNKNOWN | evet | explicit value must equal the inherited class |

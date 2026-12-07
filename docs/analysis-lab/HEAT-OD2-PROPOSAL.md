@@ -1,8 +1,21 @@
-# HEAT OD-2 — Çözüm önerisi v1 (sahip onayı bekliyor)
+# HEAT OD-2 — Çözüm önerisi v1 (karara bağlandı: OD-2 v2)
 
-Durum: **PROPOSED_FOR_OWNER_APPROVAL**. Kabul edilmiş CP00 kapanışı ve
-`src/thermalis/analysis/heat/resources/owner_decisions/istanbul.json` bu öneriyle **değişmez**.
-Onay gelirse karar dosyasında yeni bir OD-2 sürümü olarak kaydedilir.
+Durum: **SUPERSEDED_BY_OWNER_DECISION**. Sahip 2026-12-07'de OD-2'yi **v2 `ACCEPTED_FIT_FOR_PURPOSE`** olarak
+kabul etti; kayıt `src/thermalis/analysis/heat/resources/owner_decisions/istanbul.json` içindedir (`decisions.OD-2`,
+`supersedes` alanında v1 `UNRESOLVED` aynen korunur; CP00 kapanış kaydı `cp00_acceptance` değişmez). Aşağıdaki öneri
+tarihsel kayıttır. Kabul önerden şu noktalarda **daha dardır**:
+
+- Yetkili kullanım yalnız **kent ölçeği Landsat termal haritalama**dır. İlçe istatistiği sınır duyarlılığı doğrulaması,
+  mahalle / kıyı / piksel düzeyi kullanımlar ayrı değerlendirme ister (öneride "uygun" sayılmıştı).
+- "≤ 3 m" kanıtlanmış en büyük hata olarak kullanılmaz; karar belirsizlik bileşenlerini ayrı ayrı kaydeder
+  (`accuracy_statement`).
+- Ulusal çerçeve tanımı (BKG CRS-EU: TUREF, 2005.0 epokunda ITRF96 ile çakışık) ile belediye verisinin **belgelenmemiş**
+  gerçekleştirimi/epoku ayrıdır; epok beyanı açık bir kaynak gereksinimidir, engel değildir. HGK yönetmelik PDF'i
+  alınmış ancak metni çıkarılamadığı için bağımsız okunmuş sayılmaz.
+- TM30 tanımı EPSG:5254 kullanım alanının 0,544° batısına uzanır; alan boyunca sayısal uygunluk doğrulandı (nokta
+  ölçeği ≤ 357 ppm, alan ≤ 715 ppm, gidiş-dönüş 1,9e-9 m).
+- `released_families` boştur: hiçbir çapraz-CRS aile otomatik yükseltilmez (kapı kuralı `acceptance.py`).
+- Kadastro ve ölçme işleri kapsam dışıdır.
 
 Kanıt ve tam karar raporu yalnız veri kökünde durur:
 `HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/`

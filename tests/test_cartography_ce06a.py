@@ -223,6 +223,21 @@ def test_locator_on_other_datum_draws_marker_only(synthetic_context, tmp_path):
     assert r["qa_status"] == "FAIL"
 
 
+def test_marker_only_locator_omits_frame_even_on_same_datum(synthetic_context, tmp_path):
+    """``frame_outline: none``: aynı datumda bile ana çerçeve konum haritasına çizilmez; yer işareti ve tutarlılık
+    denetimi aynen kalır (genel SCE uzantısı; HEAT CP01 İstanbul paftası bunu kullanır)."""
+    root, _ = synthetic_context
+    spec = examples.synthetic_spec("lst", area="coastal", exports=["screen_preview"])
+    spec["presentation"]["locator"] = {"country_code": "SYA", "place": "Synthville", "frame_outline": "none"}
+    r = render_map(spec, ResolveContext(context_root=root), tmp_path / "out")
+    assert r["qa_status"] in ("PASS", "PASS_WITH_WARNINGS"), r["blocking_failures"]
+    man = json.loads((tmp_path / "out" / r["bundle"] / "manifest.json").read_text(encoding="utf-8"))
+    for sh in man["sheets"]:
+        loc = sh["record"]["locator"]
+        assert loc["main_frame_outline"].startswith("not drawn: marker-only")
+        assert loc["consistency_check"]["status"] == "PASS"
+
+
 def test_locator_spec_validation():
     s = examples.synthetic_spec("lst")
     for bad in ({"country_code": "tr", "place": "X"}, {"country_code": "TUR"}, {"country_code": "TUR", "place": ""},

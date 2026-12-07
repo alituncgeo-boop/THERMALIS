@@ -121,6 +121,14 @@ pixi run analysis heat cp00 status
 
 Jeodezik kanıt sağlanıp OD-2 sahip kararıyla güncellenmedikçe çapraz-CRS tavanı kalkmaz. Q3 `INSUFFICIENT_EVIDENCE` kalır.
 
+**OD-2 v2 (2026-12-07, `ACCEPTED_FIT_FOR_PURPOSE`).** Kural yalnız statü tam `ACCEPTED` olduğunda kalkar. Amaca uygun
+kabulde kural yürürlükte kalır; yalnız kararın `released_families` listesindeki aileler (ve yalnız onlardan türeyenler)
+`PASS_WITH_LIMITATIONS` tavanına iner, kararın sınırlamaları zorunlu metin olarak taşınır. Listede bilinmeyen aile
+`released_family_unknown` hatasıdır. v2'de liste **boştur**: hiçbir aile otomatik yükseltilmez; her aile ayrı sahip
+kararıyla açılır. v2 kaydı yalnız OD-2 Landsat-CRS işlemini (`HEAT-OD2-v2-TM30-EPSG5261-UTM35N`) kent ölçeği termal
+haritalama için yetkilendirir (SCE: [MAP-SPEC.md](cartography/MAP-SPEC.md) "Sahip kararıyla yetkilendirilmiş koordinat
+işlemi"). Aşağıdaki 2026-12-03 tablosu tarihsel kapanış kaydıdır ve değişmez.
+
 ### Şehir bağımsızlığı
 Şehre özgü her değer `resources/cities/<şehir>.json`'dadır (test denetler). Sentetik ikinci şehir uçtan uca çalışır;
 envanter 10 → 13 geçişi CP00 hesap kimliklerini değiştirmez (test).

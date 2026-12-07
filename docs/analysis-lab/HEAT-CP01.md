@@ -103,8 +103,8 @@ gerektirir; adaylar `evidence/gap_diagnostics.json` içinde çözülmemiş kayna
 ## 5. Haritalar
 
 Haritalar yalnız SCE ile üretilir; MapSpec'leri `src/thermalis/analysis/presentation/heat_cp01.py` kurar (HEAT kod
-parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v3, **PROPOSED_NOT_LOCKED**; v2 konum haritasını ekledi,
-v3 Kapı 1 düzeltmesidir — aşağıya bkz.). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
+parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v4, **PROPOSED_NOT_LOCKED**; v2 konum haritasını ekledi,
+v3 Kapı 1 düzeltmesi, v4 son İstanbul kartografisidir — aşağıya bkz.). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
 ve çalıştırma kökü içinde olma koşuluyla doğrulanır. Harita başlıkları TR/EN olarak bu modülde tanımlıdır (SCE çeviri
 anahtarı değil; açık konu):
 
@@ -113,7 +113,7 @@ anahtarı değil; açık konu):
   histogramından iki komşu sıra istatistiğinin kutu kenarları ara değerlenerek kesin alt/üst sınır olarak alınır.
   Tek sahnelik pilotta karşılaştırma grubu bildirilmez (SCE ≥ 2 pafta ister).
 - QA sınıfları: `set2` (kategorik). Destek haritaları: `batlow`.
-- Bağlam katmanları ana haritada çizilmez (OD-2: çapraz CRS çözülmedi).
+- v1–v3: bağlam katmanları ana haritada çizilmez (OD-2 o tarihte çözülmemişti). v4: aşağıya bkz.
 - Konum haritası: politikada şehir başına (`istanbul`: `TUR` / `Istanbul`), SCE coğrafi bağlam kaydından (Natural Earth,
   çevrimdışı hazırlanmış yerel kopya, yalnız kartografik). Kayıtlı konum haritası olmayan şehirde `locator` boştur ve
   SCE `locator_context_missing` engelleyicisini dürüstçe raporlar.
@@ -137,6 +137,24 @@ edinim dolgusu / fırsat / ST dolgusu / kalite maskesi), QA_PIXEL su biti tabanl
 (ST_CDIST/ST_QA kutuları), zamansal destek, 0,1 °C histogramlar, DSP-01 hücre bağlamı ve resmî WRS-2 poligon
 karşılaştırmasını yazar. Bilimsel ürün veya sonuç kaydı üretmez; çıktı veri kökünde kalır.
 
+**Politika v4 (son İstanbul kartografisi; `build_final_lst_specs` / `render_final_lst`).** OD-2 v2 sonrası:
+
+- Tematik katman kanonik **Q0** LST'dir (profil maskesi yok). Q1 iç duyarlılık, Q2 yalnız tarihsel kalır.
+- Çalışma alanı CP00 `admin_union_domain`'dir (`study_area_semantics = administrative_boundary`). Bu **sunum
+  kırpmasıdır**, fiziksel kara maskesi değildir: alan içindeki Q0-geçerli su bayraklı hücreler değerleriyle kalır.
+  Resmî ilçe birleşimi büyük gölleri (Terkos, Büyükçekmece, Küçükçekmece, Ömerli…) dışlar; bunlar alan dışı bağlam
+  olarak görünür. Kaynak raster ve LST değerleri değişmez; kırpma yalnız görüntüdedir.
+- İlçe sınırları ikincil bağlam (etiketsiz). Deniz ve iç su DATA HD10 `SEA_AREAS` / `WATER_BODIES` katmanlarıdır,
+  yalnız bildirilmiş kapsamlarında gösterilir. Kapsam dışı "Bağlam verisi yok" olarak taranır.
+- Vektörler Landsat CRS'ine yalnız OD-2 v2 yetkili işlemiyle taşınır (`od2_authorized_operation` →
+  `ResolveContext.authorized_operations`). Pafta kaydı `authorization: owner_decision` ve sınırlılık metnini taşır.
+- Konum haritası yalnız yer işaretlidir (`frame_outline: none`). Ham-veri kapsamı ve edinim izi çizilmez.
+- Başlıklar "İstanbul Yüzey Sıcaklığı Dağılımı" / "Istanbul Land Surface Temperature Distribution"dur. Profil, kimlik
+  ve tarih başlıkta yer almaz; dosya adında (`…-lst-q0-<tarih>-<uydu>-v4`), altyazıda ve manifestte bulunur.
+- Sabit arşiv aralığı çağırandan gelir. Önerilen değer, 81 sahnenin idari alan içi Q0 dağılımından çıkarılır.
+  Değer ve kuyruk kanıtı veri kökündeki değerlendirme raporundadır; sahip kararına kadar PROPOSED kalır.
+- Çıktılar `local_preview` sınıfındadır (RESTRICTED girdiler, yayın yok).
+
 ST_QA belirsizlik haritası yoktur: SCE yalnız sonuç kaydında bildirilen öğeleri okur ve yönerge kaynak bantların kopya
 rasterini yasaklar; belirsizlik dağılımlarla ve QA haritasındaki Q1/Q2 sınıflarıyla temsil edilir.
 
@@ -146,8 +164,8 @@ rasterini yasaklar; belirsizlik dağılımlarla ve QA haritasındaki Q1/Q2 sın�
 ikinci şehirle uçtan uca çalıştırma, determinizm, bütünlük hatası (bant ve MTL), doğrulamalı sürdürme, tutarsız birikimde
 yeniden hesaplama (çift sayım yok), çalıştırma kimliği doğrulaması, DSP-01 `REVIEW_REQUIRED`, boş destekte `null`,
 disk rezervi, CP00 bütünlüğü ve kullanılamaz CP00 grid reddi, tekrarlanan sonlandırmada tutarlı manifest, şehirden
-bağımsızlık, kapsam poligonunun hücre kapsamıyla birebirliği. `tests/test_presentation_heat_cp01.py` (10) — MapSpec
-doğrulaması, v3 veri-kapsamı paftaları (ızgara dikdörtgeni yok, lejant sözcükleri, pilot dışı sahne reddi), politikadan konum haritası, ortak LST
+bağımsızlık, kapsam poligonunun hücre kapsamıyla birebirliği. `tests/test_presentation_heat_cp01.py` (12) — MapSpec
+doğrulaması, v4 idari alan paftaları ve yalnız kabul edilmiş OD-2 kararından yetkili işlem, v3 veri-kapsamı paftaları (ızgara dikdörtgeni yok, lejant sözcükleri, pilot dışı sahne reddi), politikadan konum haritası, ortak LST
 aralığı ve tip-7 sınırları, tek sahnede grup yok, genel sonuç bağdaştırıcısı (bildirilmeyen öğe reddi), SCE ile çizim +
 doğrulama, kısmi çalıştırma ve kök dışı yol reddi, HEAT kimliğinden bağımsızlık.
 

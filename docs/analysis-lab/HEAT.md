@@ -32,7 +32,7 @@ sırası numaraya değil bağımlılığa göredir (`src/thermalis/analysis/heat
 
 | Checkpoint | Durum | Belge |
 | --- | --- | --- |
-| CP00 Scientific Foundation | Kapatıldı: TECHNICAL_PASS; **sahip koşullu kabulü** (OD-1…OD-9; OD-2 çözülmemiş, Q3 `INSUFFICIENT_EVIDENCE`); yayın yok | [HEAT-CP00.md](HEAT-CP00.md), [DATA devri](HEAT-CP00-DATA-HANDOFF.md) |
+| CP00 Scientific Foundation | Kapatıldı: TECHNICAL_PASS; **sahip koşullu kabulü** (OD-1…OD-9; OD-2 kapanışta çözülmemiş, Q3 `INSUFFICIENT_EVIDENCE`); 2026-12-07: OD-2 v2 `ACCEPTED_FIT_FOR_PURPOSE` (yalnız kent ölçeği termal haritalama; aile yükseltmesi yok); yayın yok | [HEAT-CP00.md](HEAT-CP00.md), [DATA devri](HEAT-CP00-DATA-HANDOFF.md) |
 | CP01 Landsat LST | Uygulandı; **Kapı 1'de duruyor** (EXPERIMENTAL / PENDING_OWNER_REVIEW); profil ve sunum aralığı kilitli değil; üretim arşivi yok; yayın yok | [HEAT-CP01.md](HEAT-CP01.md) |
 | CP02–CP23 | Uygulanmadı (NOT_RUN); hazırlık ve kabul tavanları CP00 `data_readiness.csv`; kabul kapıları `result_record` tarafından zorlanır | — |
 

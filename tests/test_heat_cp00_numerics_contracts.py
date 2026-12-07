@@ -146,7 +146,11 @@ def test_acceptance_gate_is_enforced_not_displayed():
     from thermalis.analysis.heat.dependencies import Graph, load_methodology
     g = Graph(load_methodology())
     dec = load_owner_decisions("istanbul")
-    assert dec["decisions"]["OD-2"]["status"] == "UNRESOLVED"
+    od2 = dec["decisions"]["OD-2"]
+    # OD-2 v2 amaca uygun kabul; v1 (CP00 kapanışı) kayıtta korunur; hiçbir aile kendiliğinden serbest değildir
+    assert od2["status"] == "ACCEPTED_FIT_FOR_PURPOSE" and od2["version"] == 2 and od2["released_families"] == []
+    assert od2["supersedes"]["status"] == "UNRESOLVED" and od2["supersedes"]["version"] == 1
+    assert dec["cp00_acceptance"]["dimensions"]["geodetic_evidence"] == "UNRESOLVED"  # tarihsel kapanış değişmedi
     gt = gates(g, dec, cross_crs_unresolved=True)
     cross = next(n for n, d in g.nodes.items() if d.get("cross_crs") and d["cp"] != "CP00")
     assert gt[cross]["ceiling"] == "INSUFFICIENT_EVIDENCE" and not gt[cross]["approval_allowed"]
@@ -172,6 +176,36 @@ def test_acceptance_gate_is_enforced_not_displayed():
     assert all(any(c["decision"] == "OD-4" for c in gt[n]["constraints"]) for n in (land["definite"] | land["potential"]) - {"CP00.domain"})
     # geodezik kanıt sağlanınca (çözülmüş) çapraz-CRS tavanı kalkar
     assert gates(g, dec, cross_crs_unresolved=False)[cross]["ceiling"] != "INSUFFICIENT_EVIDENCE"
+    assert any("city-scale Landsat thermal mapping" in x for x in gt[cross]["required_limitations"])
+    assert gt[cross]["constraints"][0]["decision_status"] == "ACCEPTED_FIT_FOR_PURPOSE"
+
+
+def test_od2_fit_for_purpose_releases_only_listed_families():
+    """Amaca uygun OD-2: yalnız açıkça listelenen aile (ve yalnız ondan türeyenler) PASS_WITH_LIMITATIONS; listelenmeyen
+    çapraz-CRS aileden türeyen her aile engelli kalır; bilinmeyen aile adı reddedilir; v1 (UNRESOLVED) davranışı aynı."""
+    import copy
+    from thermalis.analysis.heat.acceptance import AcceptanceGateError, gates, load_owner_decisions
+    from thermalis.analysis.heat.dependencies import Graph, load_methodology
+    g = Graph(load_methodology())
+    dec = load_owner_decisions("istanbul")
+    seeds = sorted(n for n, d in g.nodes.items() if d.get("cross_crs") and d["cp"] != "CP00")
+    base = gates(g, dec, cross_crs_unresolved=True)
+    assert all(base[s]["ceiling"] == "INSUFFICIENT_EVIDENCE" for s in seeds)
+    v1 = copy.deepcopy(dec); v1["decisions"]["OD-2"] = dec["decisions"]["OD-2"]["supersedes"]
+    g1 = gates(g, v1, cross_crs_unresolved=True)
+    assert {n: x["ceiling"] for n, x in g1.items()} == {n: x["ceiling"] for n, x in base.items()}
+    # bir aileyi serbest bırak: yalnız o ve yalnız-ondan-türeyenler yükselir
+    def downstream(nodes):
+        a = g.affected([f"node:{n}" for n in nodes])
+        return a["definite"] | a["potential"]
+    pick = next(s for s in seeds if s not in downstream([x for x in seeds if x != s]))
+    rel = copy.deepcopy(dec); rel["decisions"]["OD-2"]["released_families"] = [pick]
+    gr = gates(g, rel, cross_crs_unresolved=True)
+    assert gr[pick]["ceiling"] == "PASS_WITH_LIMITATIONS" and gr[pick]["approval_allowed"]
+    assert all(gr[s]["ceiling"] == "INSUFFICIENT_EVIDENCE" for s in seeds if s != pick)
+    bad = copy.deepcopy(dec); bad["decisions"]["OD-2"]["released_families"] = ["CP99.nothing"]
+    with pytest.raises(AcceptanceGateError):
+        gates(g, bad, cross_crs_unresolved=True)
 
 
 def test_owner_decision_record_is_city_scoped(tmp_path):

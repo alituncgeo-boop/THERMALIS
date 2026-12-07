@@ -53,6 +53,9 @@ class ResolveContext:
     data_source: Any = None            # thermalis.analysis.heat.data_client.DataSource
     analysis_root: Path | None = None  # <veri kökü>/analysis_lab
     context_root: Path | None = None   # <veri kökü>/analysis_lab/cartography/context (yalnız kartografik bağlam)
+    # sahibin yetkilendirdiği açık koordinat işlemleri (çağıran sağlar; motor şehir/karar bilmez). Yalnız PROJ doğruluğu
+    # bilinen ballpark-dışı işlem bulamadığında ve kaynak/hedef CRS kimliği birebir eşleştiğinde kullanılır.
+    authorized_operations: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass
@@ -362,8 +365,28 @@ def _geog(s: osr.SpatialReference) -> osr.SpatialReference:
     return g
 
 
-def coordinate_operation(src: osr.SpatialReference, dst: osr.SpatialReference, bbox: list[float] | None
-                         ) -> dict[str, Any]:
+AUTH_OP_KEYS = ("operation_id", "source_crs_id", "target_crs_id", "proj_pipeline", "decision_ref", "decision_status",
+                "authorized_applications", "accuracy_statement")
+
+
+def validate_authorized_operation(op: dict[str, Any]) -> dict[str, Any]:
+    """Sahip yetkili işlem kaydı: zorunlu alanlar, açık PROJ boru hattı (ballpark/sınırsız işlem değil) ve doğruluk
+    beyanı. Kayıt bir doğruluk İDDİASI üretmez; manifeste olduğu gibi yazılır."""
+    if not isinstance(op, dict) or any(k not in op for k in AUTH_OP_KEYS):
+        raise CartographyError("invalid_authorized_operation", sorted(set(AUTH_OP_KEYS) - set(op or {})))
+    pipe = op["proj_pipeline"]
+    if not (isinstance(pipe, str) and pipe.startswith("+proj=pipeline") and "ballpark" not in pipe.lower()):
+        raise CartographyError("invalid_authorized_operation_pipeline", pipe)
+    for k in ("source_crs_id", "target_crs_id"):
+        if not (isinstance(op[k], str) and op[k].startswith("crs:")):
+            raise CartographyError("invalid_authorized_operation_crs", {k: op[k]})
+    if not (isinstance(op["authorized_applications"], list) and op["authorized_applications"]):
+        raise CartographyError("invalid_authorized_operation_applications", op["authorized_applications"])
+    return op
+
+
+def coordinate_operation(src: osr.SpatialReference, dst: osr.SpatialReference, bbox: list[float] | None,
+                         authorized: tuple[dict[str, Any], ...] | list[dict[str, Any]] = ()) -> dict[str, Any]:
     rec: dict[str, Any] = {"source_crs_id": hcrs.crs_id(src), "target_crs_id": hcrs.crs_id(dst)}
     if hcrs.equivalent(src, dst):
         rec.update({"kind": "identity", "authorized": True, "basis": "PROJ equivalent CRS"})
@@ -392,6 +415,22 @@ def coordinate_operation(src: osr.SpatialReference, dst: osr.SpatialReference, b
                         "basis": "selected PROJ operation could not be bound to an explicit pipeline — unresolved"})
     else:
         rec.update({"authorized": False, "basis": "no operation with known accuracy (ballpark/unknown) — unresolved"})
+    if not rec["authorized"]:
+        hit = [o for o in authorized if o["source_crs_id"] == rec["source_crs_id"] and o["target_crs_id"] == rec["target_crs_id"]]
+        if len(hit) > 1:
+            raise CartographyError("ambiguous_authorized_operation", [o["operation_id"] for o in hit])
+        if hit:
+            o = hit[0]
+            rec.update({"authorized": True, "authorization": "owner_decision", "candidate_index": None,
+                        "selected": {"id": o["operation_id"], "name": o.get("name") or o["operation_id"],
+                                     "accuracy_m": None, "ballpark": False, "grid_missing": False,
+                                     "time_dependent": False, "proj_pipeline": o["proj_pipeline"],
+                                     "decision_ref": o["decision_ref"], "decision_status": o["decision_status"],
+                                     "authorized_applications": list(o["authorized_applications"]),
+                                     "accuracy_statement": o["accuracy_statement"]},
+                        "basis": f"owner-authorized coordinate operation ({o['decision_ref']}, {o['decision_status']}); "
+                                 "this exact pipeline is applied; fit-for-purpose authorization, not a proven positional "
+                                 "accuracy"})
     return rec
 
 
@@ -508,10 +547,11 @@ def resolve_map_inputs(spec: dict[str, Any], ctx: ResolveContext | None = None) 
     # koordinat işlemleri
     preview = spec["spatial"]["overlay_policy"] == "local_provisional_preview"
     ops, blockers, provisional = [], [], False
+    auth_ops = tuple(validate_authorized_operation(o) for o in ctx.authorized_operations)
     for lid, layer in sorted(loaded.items()):
         if layer.role == "locator_country":
             continue  # konum haritası kendi izdüşümünü kullanır (render aşamasında, aynı datum şartı)
-        op = coordinate_operation(layer.crs, display, _bbox_wgs84(layer))
+        op = coordinate_operation(layer.crs, display, _bbox_wgs84(layer), auth_ops)
         op["layer_id"] = lid
         ops.append(op)
         if not op["authorized"]:
@@ -581,6 +621,13 @@ def resolve_map_inputs(spec: dict[str, Any], ctx: ResolveContext | None = None) 
         msg = "provisional overlay: unverified coordinate operation (ballpark); local preview only"
         if msg not in inherited:
             inherited.append(msg)
+    for o in ops:
+        sel = o.get("selected") or {}
+        if o.get("authorization") == "owner_decision":
+            msg = (f"overlay coordinate operation {sel['id']} authorized by {sel['decision_ref']} ({sel['decision_status']}) "
+                   f"for {', '.join(sel['authorized_applications'])} only; not a proven positional accuracy")
+            if msg not in inherited:
+                inherited.append(msg)
 
     # erişim
     classes = {lid: lay.prov.access for lid, lay in loaded.items()}

@@ -1002,14 +1002,13 @@ class Composer:
                           **({"hatch": "water"} if self.mono_water else {})})
         if self.context_visible:
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_outside"])),
-                          "label": self.tr.t("fill.context_outside_data_coverage" if self._data_coverage()
-                                             else "fill.context_outside"), "state": "context_outside"})
+                          "label": self.tr.t(self._study_area_keys()[1]), "state": "context_outside"})
         if getattr(self, "uncovered", None) is not None:
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_no_coverage"])),
                           "label": self.tr.t("fill.context_no_coverage"), "state": "context_no_coverage",
                           "hatch": "coverage"})
         items.append({"type": "line", "role": "study_area",
-                      "label": self.tr.t("line.data_coverage" if self._data_coverage() else "line.study_area")})
+                      "label": self.tr.t(self._study_area_keys()[0])})
         backing, basis = self._representative_rgba()
         if self.by_role.get("admin_district"):
             items.append({"type": "line", "role": "district", "label": self.tr.t("line.district"),
@@ -1022,6 +1021,13 @@ class Composer:
     def _data_coverage(self) -> bool:
         """MapSpec beyanı: çalışma alanı katmanı tematik sonucun veri kapsamıdır (idari/analiz sınırı değil)."""
         return self.spec["presentation"].get("study_area_semantics", "study_area") == "data_coverage"
+
+    def _study_area_keys(self) -> tuple[str, str]:
+        """Çalışma alanı çizgisi ve dış dolgu lejant anahtarları, MapSpec'in beyan ettiği anlama göre."""
+        sem = self.spec["presentation"].get("study_area_semantics", "study_area")
+        return {"data_coverage": ("line.data_coverage", "fill.context_outside_data_coverage"),
+                "administrative_boundary": ("line.administrative_boundary", "fill.context_outside_administrative"),
+                }.get(sem, ("line.study_area", "fill.context_outside"))
 
     def _representative_rgba(self) -> tuple[list[int], str]:
         """İç sınır çizgilerinin haritada üstüne çizildiği tematik yüzeyin temsilî rengi: görüntüde en çok hücre
@@ -1233,14 +1239,15 @@ class Composer:
         dgeog = osr.SpatialReference(); dgeog.CopyGeogCSFrom(self.res.display_crs)
         cgeog = osr.SpatialReference(); cgeog.CopyGeogCSFrom(wgs)
         same = bool(hcrs.equivalent(dgeog, cgeog))
+        marker_only = (self.spec["presentation"].get("locator") or {}).get("frame_outline", "auto") == "none"
         frame_geom = None
-        if same:
+        if same and not marker_only:
             d2 = self.res.display_crs.Clone(); d2.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
             ct2 = osr.CoordinateTransformation(d2, lcrs)
             frame_geom = self._frame_ring_display(); frame_geom.Transform(ct2)
         return {"L": L, "lcrs": lcrs, "country": country, "others": [tf(g) for g in L["land_others"]],
                 "ocean": [tf(g) for g in L["ocean"]], "lakes": [tf(g) for g in L["lakes"]], "place": pt,
-                "ext": ext, "height": h, "same_datum": same, "frame": frame_geom,
+                "ext": ext, "height": h, "same_datum": same, "frame": frame_geom, "marker_only": marker_only,
                 "lon0": round(c.GetX(), 1), "lat0": round(c.GetY(), 1)}
 
     def _frame_ring_display(self) -> ogr.Geometry:
@@ -1332,7 +1339,8 @@ class Composer:
                        "positional_semantics": P["L"]["place"]["semantics"],
                        "meaning": "representative city location; not a boundary or the study area",
                        "box_mm": [round(v, 3) for v in mbox]},
-            "main_frame_outline": ("drawn: display datum equals context datum (conversion only)" if P["same_datum"]
+            "main_frame_outline": ("not drawn: marker-only locator declared in the MapSpec" if P.get("marker_only")
+                                   else "drawn: display datum equals context datum (conversion only)" if P["same_datum"]
                                    else "not drawn: display datum differs from WGS 84 and no verified datum "
                                         "transformation is authorized (OD-2); restricted geometries are not transformed"),
             "restricted_geometry_transformed": False,

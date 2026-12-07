@@ -99,7 +99,7 @@ def test_p05_load_run_rejects_partial_and_unmanifested_paths(done, tmp_path):
 
 def test_p06_locator_comes_from_policy_per_city(done):
     pol = P.load_policy()
-    assert pol["policy_version"] == 3
+    assert pol["policy_version"] == 4
     assert pol["locator"]["by_city"]["istanbul"] == {"country_code": "TUR", "place": "Istanbul"}
     # sentetik şehrin kayıtlı konum haritası yok → locator None (SCE dürüst engelleyici üretir; uydurma yok)
     for s in P.build_specs(done["run"], city_id="testville")["specs"]:
@@ -181,6 +181,60 @@ def test_p10_review_maps_render_through_sce(done):
         man = (done["tmp"] / "rv" / m["render"]["bundle"] / "manifest.json").read_text("utf-8")
         assert "Veri kapsamı sınırı" in man and "Data coverage boundary" in man
         assert "Çalışma alanı sınırı" not in man and "Study area boundary" not in man
+
+
+ADM = "HEAT:istanbul:CP00:admin_units:0123456789abcdef01234567"
+SEA = "THERMALIS_DATA/TEST_SOURCE/TESTVILLE/SEA_AREAS"
+
+
+def test_p11_final_specs_clip_to_admin_domain_with_marker_only_locator(done):
+    """Politika v4: çalışma alanı = CP00 idari birleşimi (administrative_boundary), ilçeler ikincil bağlam, Q0 (profil
+    maskesi yok), başlıkta profil/tarih yok, yalnız yer işaretli konum haritası, ek sınırlılıklar korunur."""
+    pids = [P._out(r, "lst_scene")["product_id"] for r in P._scene_records(P.load_run(done["run"]))][:2]
+    b = P.build_final_lst_specs(done["run"], city_id="istanbul", product_ids=pids, vmin=18.0, vmax=52.0,
+                                range_basis={"rule": "test"}, admin_union_result_id=ADM, admin_districts_result_id=ADM,
+                                context_sources=[{"role": "sea", "dataset_id": SEA, "version": "1.0.0"}],
+                                extra_limitations=["inherited limitation"])
+    pol = P.load_policy()["final_lst"]
+    assert b["profile"] == "Q0" and len(b["specs"]) == 2
+    for s in b["specs"]:
+        validate_map_spec(s)
+        roles = {x["role"]: x for x in s["spatial"]["reference_layers"]}
+        assert roles["study_area"]["ref"]["item"] == "admin_union_domain"
+        assert roles["admin_district"]["ref"]["item"] == "admin_districts"
+        assert roles["sea"]["ref"] == {"kind": "data_source", "dataset_id": SEA, "version": "1.0.0"}
+        assert roles["sea"]["ref"] in s["spatial"]["input_dataset_refs"]
+        assert s["presentation"]["study_area_semantics"] == "administrative_boundary"
+        assert s["masks"]["quality_exclusion_mask"] == "not_applicable"
+        assert (s["presentation"]["title_tr"], s["presentation"]["title_en"]) == (pol["title_tr"], pol["title_en"])
+        assert s["presentation"]["subtitle_tr"] is None and s["presentation"]["subtitle_en"] is None
+        assert s["presentation"]["locator"] == {"country_code": "TUR", "place": "Istanbul", "frame_outline": "none"}
+        assert "inherited limitation" in s["semantics"]["validity_limitations"]
+        assert pol["study_area"] in s["semantics"]["validity_limitations"]
+        assert s["identity"]["comparison_group_id"] == pol["comparison_group"]
+        assert "-lst-q0-" in s["identity"]["map_id"]
+    for t in (pol["title_tr"], pol["title_en"]):
+        assert not any(ch.isdigit() for ch in t) and "Q0" not in t
+    with pytest.raises(P.MapSpecError) as e:
+        P.build_final_lst_specs(done["run"], city_id="istanbul", product_ids=pids, vmin=1.0, vmax=2.0, range_basis={},
+                                admin_union_result_id="a", admin_districts_result_id="a",
+                                context_sources=[{"role": "hillshade", "dataset_id": "D", "version": "1"}])
+    assert e.value.code == "invalid_context_role"
+
+
+def test_p12_od2_operation_comes_only_from_an_accepted_owner_decision():
+    from pathlib import Path
+    dec = json.loads((Path(cp01.__file__).resolve().parent / "resources" / "owner_decisions" / "istanbul.json")
+                     .read_text(encoding="utf-8"))["decisions"]["OD-2"]
+    op = P.od2_authorized_operation(dec, "crs:target")
+    assert op["source_crs_id"] == dec["authorized_operation"]["source_crs_id"] and op["target_crs_id"] == "crs:target"
+    assert op["proj_pipeline"].startswith("+proj=pipeline") and op["decision_status"] == "ACCEPTED_FIT_FOR_PURPOSE"
+    assert op["authorized_applications"] == ["city_scale_thermal_mapping"]
+    from thermalis.analysis.cartography.resolve import validate_authorized_operation
+    validate_authorized_operation(op)
+    with pytest.raises(P.MapSpecError) as e:
+        P.od2_authorized_operation(dec["supersedes"], "crs:target")   # v1: UNRESOLVED
+    assert e.value.code == "od2_not_accepted"
 
 
 def test_p04_presentation_is_outside_heat_identity():

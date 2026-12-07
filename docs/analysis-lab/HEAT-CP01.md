@@ -89,7 +89,11 @@ Bütünlük ve sürdürme: MTL dahil her üyede SHA uyuşmazlığı çalıştır
 ayrıştırılamayan MTL sahneyi `mtl_unavailable` ile dışlar). `--resume` kimliği `cp01-YYYYMMDDTHHMMSSZ-xxxxxx` biçiminde
 doğrulanır. Birikimler ve dahil sahne listesi tek atomik `state/accumulators.npz` içindedir; sürdürmede toplamlar sahne
 kayıtlarıyla uzlaşmazsa tüm sahneler yeniden hesaplanır. Pilot aşaması önceki denemenin pilot çıktılarını siler;
-tamamlanan çalıştırmadan `state/` kaldırılır (manifest dışı içerik kalmaz).
+tamamlanan çalıştırmadan `state/` kaldırılır (manifest dışı içerik kalmaz). Sonlandırma tekrarlanırsa önceki
+`manifest.json`/`run_summary.json` taranmaz; özet manifestte bir kez yer alır.
+
+CP00 temeli: en son tamamlanan CP00 çalıştırmasının grid sonucu `PASS` veya `PASS_WITH_LIMITATIONS` değilse (ör.
+`FAILED_QA`) ya da sahip reddettiyse CP01 `cp00_grid_result_not_usable` ile durur; önceki çalıştırmaya geri düşülmez.
 
 Kalıcı kaynak boşluğu maskesi **üretilmez**: nedensel atıf (ASTER GED kapsamı) DATA üzerinden erişilebilir kanıt
 gerektirir; adaylar `evidence/gap_diagnostics.json` içinde çözülmemiş kaynak boşluğu olarak raporlanır.
@@ -102,7 +106,9 @@ ve çalıştırma kökü içinde olma koşuluyla doğrulanır. Harita başlıkla
 anahtarı değil; açık konu):
 
 - LST: `inferno`, pilot sahnelerin tamamına **tek ortak aralık** = havuzlanmış tip-7 P02/P98 (P02 aşağı, P98 yukarı tam
-  °C'ye), uçlar uç renklerle; kırpılan kuyruklar sahne başına raporlanır. Harita yüzünde tarih yok.
+  °C'ye), uçlar uç renklerle; kırpılan kuyruklar sahne başına raporlanır. Harita yüzünde tarih yok. Yüzdelik 0,001 °C
+  histogramından iki komşu sıra istatistiğinin kutu kenarları ara değerlenerek kesin alt/üst sınır olarak alınır.
+  Tek sahnelik pilotta karşılaştırma grubu bildirilmez (SCE ≥ 2 pafta ister).
 - QA sınıfları: `set2` (kategorik). Destek haritaları: `batlow`.
 - Bağlam katmanları ana haritada çizilmez (OD-2: çapraz CRS çözülmedi).
 - Konum haritası: politikada şehir başına (`istanbul`: `TUR` / `Istanbul`), SCE coğrafi bağlam kaydından (Natural Earth,
@@ -115,12 +121,13 @@ rasterini yasaklar; belirsizlik dağılımlarla ve QA haritasındaki Q1/Q2 sın�
 
 ## 6. Testler
 
-`tests/test_heat_cp01.py` (43) — yöntem testleri T01.1–T01.5, bağımsız piksel referansıyla çapraz denetim, sentetik
+`tests/test_heat_cp01.py` (47) — yöntem testleri T01.1–T01.5, bağımsız piksel referansıyla çapraz denetim, sentetik
 ikinci şehirle uçtan uca çalıştırma, determinizm, bütünlük hatası (bant ve MTL), doğrulamalı sürdürme, tutarsız birikimde
 yeniden hesaplama (çift sayım yok), çalıştırma kimliği doğrulaması, DSP-01 `REVIEW_REQUIRED`, boş destekte `null`,
-disk rezervi, CP00 bütünlüğü, şehirden bağımsızlık. `tests/test_presentation_heat_cp01.py` (6) — MapSpec doğrulaması, politikadan konum haritası,
-ortak LST aralığı, genel sonuç bağdaştırıcısı (bildirilmeyen öğe reddi), SCE ile çizim + doğrulama, kısmi çalıştırma ve
-kök dışı yol reddi, HEAT kimliğinden bağımsızlık.
+disk rezervi, CP00 bütünlüğü ve kullanılamaz CP00 grid reddi, tekrarlanan sonlandırmada tutarlı manifest, şehirden
+bağımsızlık. `tests/test_presentation_heat_cp01.py` (8) — MapSpec doğrulaması, politikadan konum haritası, ortak LST
+aralığı ve tip-7 sınırları, tek sahnede grup yok, genel sonuç bağdaştırıcısı (bildirilmeyen öğe reddi), SCE ile çizim +
+doğrulama, kısmi çalıştırma ve kök dışı yol reddi, HEAT kimliğinden bağımsızlık.
 
 ## 7. Sınırlamalar
 

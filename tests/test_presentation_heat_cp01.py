@@ -99,7 +99,7 @@ def test_p05_load_run_rejects_partial_and_unmanifested_paths(done, tmp_path):
 
 def test_p06_locator_comes_from_policy_per_city(done):
     pol = P.load_policy()
-    assert pol["policy_version"] == 2
+    assert pol["policy_version"] == 3
     assert pol["locator"]["by_city"]["istanbul"] == {"country_code": "TUR", "place": "Istanbul"}
     # sentetik şehrin kayıtlı konum haritası yok → locator None (SCE dürüst engelleyici üretir; uydurma yok)
     for s in P.build_specs(done["run"], city_id="testville")["specs"]:
@@ -135,6 +135,49 @@ def test_p08_single_scene_pilot_has_no_comparison_group(done, monkeypatch):
     assert len(lst) == 1 and lst[0]["identity"]["comparison_group_id"] is None
     assert lst[0]["symbology"]["comparison_color_policy"] == "not_applicable"
     validate_map_spec(lst[0])
+
+
+def test_p09_review_specs_use_data_coverage_not_grid_rectangle(done):
+    """Gate 1 düzeltmesi (politika v3): çalışma alanı = sahnenin acquisition_support poligonu, veri-kapsamı anlamı,
+    geniş atlas, kısa başlık; verilen aralık tüm paftalarda aynı; pilot dışı sahne reddedilir."""
+    pids = [P._out(r, "lst_scene")["product_id"] for r in P._scene_records(P.load_run(done["run"]))][:2]
+    b = P.build_lst_review_specs(done["run"], city_id="testville", product_ids=pids, vmin=10.0, vmax=40.0,
+                                 range_basis={"rule": "test"})
+    assert len(b["specs"]) == 2
+    for s in b["specs"]:
+        validate_map_spec(s)
+        sa = next(x for x in s["spatial"]["reference_layers"] if x["role"] == "study_area")
+        assert sa["ref"]["item"] == "acquisition_support" and s["spatial"]["study_area_geometry_ref"] == sa["layer_id"]
+        assert all(x["ref"]["item"] != "grid_window" for x in s["spatial"]["reference_layers"])
+        assert s["presentation"]["study_area_semantics"] == "data_coverage"
+        assert s["presentation"]["layout_profile"] == "wide_atlas"
+        assert s["symbology"]["normalization"] == {"vmin": 10.0, "vmax": 40.0}
+        assert s["identity"]["comparison_group_id"] == "cp01-gate1-review-lst"
+        res = resolve_map_inputs(s, ResolveContext(analysis_root=done["ar"]))
+        assert res.layers[sa["layer_id"]].prov.ident["item"] == "acquisition_support"
+    bad = json.loads(json.dumps(b["specs"][0]))
+    bad["presentation"]["study_area_semantics"] = "province"
+    with pytest.raises(CartographyError):
+        validate_map_spec(bad)
+    with pytest.raises(P.MapSpecError) as e:
+        P.build_lst_review_specs(done["run"], city_id="testville", product_ids=["LC08_NOT_A_PILOT"], vmin=1.0,
+                                 vmax=2.0, range_basis={})
+    assert e.value.code == "review_scene_not_in_pilot"
+    with pytest.raises(P.MapSpecError):
+        P.build_lst_review_specs(done["run"], city_id="testville", product_ids=pids, vmin=5.0, vmax=5.0, range_basis={})
+
+
+def test_p10_review_maps_render_through_sce(done):
+    pids = [P._out(r, "lst_scene")["product_id"] for r in P._scene_records(P.load_run(done["run"]))][:2]
+    idx = P.render_lst_review(done["run"], city_id="testville", analysis_root=done["ar"], out_root=done["tmp"] / "rv",
+                              index_dir=done["tmp"] / "rvi", product_ids=pids, vmin=10.0, vmax=40.0,
+                              range_basis={"rule": "test"}, log=lambda m: None)
+    assert len(idx["maps"]) == 2
+    for m in idx["maps"]:
+        assert m["validation"]["status"] in ("PASS", "WARN"), m["validation"]
+        man = (done["tmp"] / "rv" / m["render"]["bundle"] / "manifest.json").read_text("utf-8")
+        assert "Veri kapsamı sınırı" in man and "Data coverage boundary" in man
+        assert "Çalışma alanı sınırı" not in man and "Study area boundary" not in man
 
 
 def test_p04_presentation_is_outside_heat_identity():

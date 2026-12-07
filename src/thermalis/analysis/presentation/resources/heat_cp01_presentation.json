@@ -1,10 +1,11 @@
 {
   "schema": "thermalis.analysis.heat.cp01.presentation-policy/1",
   "policy_id": "CP01-PILOT-PRESENTATION",
-  "policy_version": 2,
+  "policy_version": 3,
   "policy_history": [
     {"policy_version": 1, "change": "initial registration"},
-    {"policy_version": 2, "change": "add the SCE country locator (Natural Earth context registry, cartographic context only); v1 maps carried the locator_context_missing render blocker. No LST value, range, palette or result identity changes."}
+    {"policy_version": 2, "change": "add the SCE country locator (Natural Earth context registry, cartographic context only); v1 maps carried the locator_context_missing render blocker. No LST value, range, palette or result identity changes."},
+    {"policy_version": 3, "change": "Gate 1 correction: owner did not accept the v2 visuals. LST maps use the scene's declared acquisition_support polygon as a data-coverage layer (no grid rectangle presented as a boundary; outside coverage transparent over the neutral context fill; missing observations inside coverage keep the SCE nodata symbol), wide_atlas layout, concise titles with a scope subtitle, and an archive-based shared range supplied by the Gate 1 review. Routine Q0/Q1/Q2 quality-class atlases and pilot support atlases are discontinued (internal assets stay unmapped). No LST value or result identity changes."}
   ],
   "status": "PROPOSED_NOT_LOCKED",
   "registration_rule": "Declared and committed before any CP01 map is rendered. Presentation settings never change LST values, result identities or acceptance status; a later presentation change creates a new policy_version and new presentation identities only.",
@@ -32,6 +33,18 @@
   "locator": {
     "rule": "country locator from the SCE geographic context registry (Natural Earth, prepared offline); cartographic context only, never a scientific mask or boundary",
     "by_city": {"istanbul": {"country_code": "TUR", "place": "Istanbul"}}
+  },
+  "lst_review": {
+    "scope": "Gate 1 bounded visual review: three representative pilot scenes (low, typical, high scene land median under the proposed profile), TR and EN, one shared range",
+    "study_area": "scene acquisition_support polygon (CP01 declared output; observation opportunity = inside the source raster and QA_PIXEL fill bit 0) with study_area_semantics data_coverage; not an administrative boundary, not a coastline",
+    "title_tr": "Yüzey Sıcaklığı — tek Landsat sahnesi",
+    "title_en": "Land Surface Temperature — Single Landsat Scene",
+    "subtitle_tr": "Gösterilen alan: Landsat WRS-2 180/031 sahne kapsamının CP00 analiz ızgarasıyla kesişimi; il sınırı değildir (OD-2)",
+    "subtitle_en": "Area shown: Landsat WRS-2 180/031 scene coverage within the CP00 analysis grid; not the province boundary (OD-2)",
+    "layout": "wide_atlas",
+    "margin_fraction": 0.01,
+    "comparison_group": "cp01-gate1-review-lst",
+    "range_rule": "supplied by the Gate 1 review from the full eligible archive (documented in the review evidence); PROPOSED, not locked"
   },
   "exports": ["screen_preview", "publication_300_png"],
   "layout": "a4_landscape",

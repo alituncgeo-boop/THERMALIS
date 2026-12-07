@@ -65,6 +65,8 @@ Yerleşim: `<veri kökü>/analysis_lab/HEAT/<şehir>/CP01/runs/<run_id>/` (deği
 | `qa_scene/<product_id>_qa.tif` | Çok nedenli UInt32 QA maskesi |
 | `maps/data/<product_id>_qa_display.tif` | 7 sınıflı QA sunum rasteri (`thermalis.analysis.heat.cp01.qa-display/1`, NoData 255) |
 | `coverage/*.tif` | Pilot alt kümesi gözlem fırsatı / Q0 geçerli sayısı / geçerli oran |
+| `coverage/scenes/<product_id>_acquisition_support.gpkg` | Sahnenin gözlem fırsatı hücrelerinin tam hücre-kenarı poligonu (ızgara CRS'i, genelleştirme yok; alan = hücre sayısı × hücre alanı denetlenir). Haritada veri-kapsamı katmanı; idari sınır veya kıyı çizgisi değildir |
+| `coverage/observation_support.gpkg` | Pilot alt kümesinde ≥ 1 gözlem fırsatı olan hücrelerin poligonu (aynı kurallar) |
 | `source_inventory.parquet` | Tüm aday sahneler, uygunluk ve dışlama nedeni |
 | `tables/scene_quality.{parquet,csv}` | Sahne × profil destek ve dağılım metrikleri |
 | `tables/temporal_inventory.parquet` | Yıl × ay × uydu |
@@ -101,7 +103,8 @@ gerektirir; adaylar `evidence/gap_diagnostics.json` içinde çözülmemiş kayna
 ## 5. Haritalar
 
 Haritalar yalnız SCE ile üretilir; MapSpec'leri `src/thermalis/analysis/presentation/heat_cp01.py` kurar (HEAT kod
-parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v2, **PROPOSED_NOT_LOCKED**; v2 yalnız konum haritasını ekler). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
+parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v3, **PROPOSED_NOT_LOCKED**; v2 konum haritasını ekledi,
+v3 Kapı 1 düzeltmesidir — aşağıya bkz.). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
 ve çalıştırma kökü içinde olma koşuluyla doğrulanır. Harita başlıkları TR/EN olarak bu modülde tanımlıdır (SCE çeviri
 anahtarı değil; açık konu):
 
@@ -116,16 +119,35 @@ anahtarı değil; açık konu):
   SCE `locator_context_missing` engelleyicisini dürüstçe raporlar.
 - Çıktı: `<veri kökü>/analysis_lab/cartography/previews/...` (SCE paketleri) + sunum dizini `presentation_index.json`.
 
+**Politika v3 (Kapı 1 düzeltmesi; `build_lst_review_specs` / `render_lst_review`).** Sahip v2 görsellerini kabul etmedi.
+LST paftasında çalışma alanı katmanı artık kayıtlı ızgara dikdörtgeni değil, sahnenin bildirilmiş `acquisition_support`
+poligonudur ve MapSpec `presentation.study_area_semantics = data_coverage` beyan eder (SCE: lejantta "Veri kapsamı
+sınırı / Data coverage boundary", dış dolgu "Veri kapsamı dışı / Outside data coverage"; varsayılan `study_area`
+davranışı ve onaylı stil değişmez). Kapsam dışı saydamdır (nötr bağlam zemini), kapsam içindeki eksik gözlem SCE "veri
+yok" sembolüyle kalır. Düzen `wide_atlas`; kısa başlık ("Yüzey Sıcaklığı — tek Landsat sahnesi") ve gösterilen alanın
+gerçek kapsamını söyleyen alt başlık (sahne kapsamı ∩ CP00 ızgarası; il sınırı değil, OD-2). Ortak aralık çağırandan
+gelir (Kapı 1 incelemesinin arşiv tabanlı belgelenmiş yöntemi; değerler değişmez). Rutin Q0/Q1/Q2 kalite sınıfı ve
+pilot destek atlasları v3 ile sona erer; QA bit maskeleri ve destek ürünleri iç varlık olarak kalır, otomatik
+haritalanmaz.
+
+Kapı 1 tanısal geçişi: `python -m thermalis.analysis.review.heat_cp01_correction --run <run_id> --out <klasör>
+[--wrs2-zip <USGS WRS2_descending_0.zip>]` — kanonik çalıştırmanın girdilerini aynı okuma ve yöntemle yeniden okur
+(sahne metrikleri ve boşluk adayları kanonikle birebir eşleşmezse durur), kapsam bölümlemesi (kaynak raster dışı /
+edinim dolgusu / fırsat / ST dolgusu / kalite maskesi), QA_PIXEL su biti tabanlı kara/su ve kıyı tanısı, bulut kenarı
+(ST_CDIST/ST_QA kutuları), zamansal destek, 0,1 °C histogramlar, DSP-01 hücre bağlamı ve resmî WRS-2 poligon
+karşılaştırmasını yazar. Bilimsel ürün veya sonuç kaydı üretmez; çıktı veri kökünde kalır.
+
 ST_QA belirsizlik haritası yoktur: SCE yalnız sonuç kaydında bildirilen öğeleri okur ve yönerge kaynak bantların kopya
 rasterini yasaklar; belirsizlik dağılımlarla ve QA haritasındaki Q1/Q2 sınıflarıyla temsil edilir.
 
 ## 6. Testler
 
-`tests/test_heat_cp01.py` (47) — yöntem testleri T01.1–T01.5, bağımsız piksel referansıyla çapraz denetim, sentetik
+`tests/test_heat_cp01.py` (48) — yöntem testleri T01.1–T01.5, bağımsız piksel referansıyla çapraz denetim, sentetik
 ikinci şehirle uçtan uca çalıştırma, determinizm, bütünlük hatası (bant ve MTL), doğrulamalı sürdürme, tutarsız birikimde
 yeniden hesaplama (çift sayım yok), çalıştırma kimliği doğrulaması, DSP-01 `REVIEW_REQUIRED`, boş destekte `null`,
 disk rezervi, CP00 bütünlüğü ve kullanılamaz CP00 grid reddi, tekrarlanan sonlandırmada tutarlı manifest, şehirden
-bağımsızlık. `tests/test_presentation_heat_cp01.py` (8) — MapSpec doğrulaması, politikadan konum haritası, ortak LST
+bağımsızlık, kapsam poligonunun hücre kapsamıyla birebirliği. `tests/test_presentation_heat_cp01.py` (10) — MapSpec
+doğrulaması, v3 veri-kapsamı paftaları (ızgara dikdörtgeni yok, lejant sözcükleri, pilot dışı sahne reddi), politikadan konum haritası, ortak LST
 aralığı ve tip-7 sınırları, tek sahnede grup yok, genel sonuç bağdaştırıcısı (bildirilmeyen öğe reddi), SCE ile çizim +
 doğrulama, kısmi çalıştırma ve kök dışı yol reddi, HEAT kimliğinden bağımsızlık.
 

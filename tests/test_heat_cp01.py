@@ -682,17 +682,43 @@ def test_f25_result_records_gate_access_and_identity(env, tmp_path):
     assert sorted(sup[0]["identity"]["upstream_result_ids"]) == sorted([r["result_id"] for r in recs] + [
         "HEAT:testville:CP00:grids:0123456789abcdef01234567"])
     assert {o["item"] for o in sup[0]["outputs"]} == {"observation_opportunity_count", "valid_observation_count",
-                                                     "valid_observation_fraction", "grid_window"}
+                                                     "valid_observation_fraction", "grid_window", "observation_support"}
     for r in allrecs:
         assert r["scientific_status"] == "EXPERIMENTAL" and r["approval_status"] == "PENDING_OWNER_REVIEW"
     for r in recs:
-        assert {o["item"] for o in r["outputs"]} == {"lst_scene", "qa_scene", "qa_display"}
+        assert {o["item"] for o in r["outputs"]} == {"lst_scene", "qa_scene", "qa_display", "acquisition_support"}
         assert r["acceptance_gate"]["ceiling"] == "PASS_WITH_LIMITATIONS"
         assert "OD-3: grid extent provisional" in r["limitations"]
         assert r["derived_access"]["classification"] == "RESTRICTED"     # CP00 ızgara sonucundan miras
         assert r["identity"]["upstream_result_ids"] == ["HEAT:testville:CP00:grids:0123456789abcdef01234567"]
         assert all(p["member_sha256"] for p in r["inputs"]) and "run_id" not in json.dumps(r["identity"])
         assert r["identity"]["temporal"]["observation_id"] and not any("/" in json.dumps(p.get("member")) for p in r["inputs"])
+
+
+def test_f39_acquisition_support_polygon_is_exact_cell_coverage(env, tmp_path):
+    """Gate 1 düzeltmesi: harita veri-kapsamı katmanı = sahnenin gözlem fırsatı hücreleri (genelleştirme yok)."""
+    from osgeo import ogr
+    pytest.importorskip("pyarrow")
+    run = _run(env, FakeData(env["tmp"] / "cache"))
+    run.execute()
+    recs = json.loads((run.final / "evidence/results.json").read_text("utf-8"))["records"]
+    for r in (x for x in recs if x["identity"]["subtask_id"] == "scene_lst"):
+        o = next(x for x in r["outputs"] if x["item"] == "acquisition_support")
+        pid = o["product_id"]
+        ds = ogr.Open(str(run.final / o["path"]))
+        lyr = ds.GetLayerByName("acquisition_support")
+        area = sum(f.GetGeometryRef().GetArea() for f in lyr)
+        m = json.loads((run.final / "evidence/scene_metrics.json").read_text("utf-8"))
+        n_opp = next(s for s in m["scenes"] if s["product_id"] == pid)["opportunity_cells"]
+        assert o["cells"] == n_opp and area == pytest.approx(n_opp * run.cell_area)
+        assert lyr.GetSpatialRef().IsSame(run.grid_crs)   # ızgara CRS'i; dönüşüm yok
+    # boş maske: poligon yok, alan 0; alan uyuşmazlığı denetimi çalışır
+    g = run.grid
+    z = np.zeros((g.height, g.width), dtype=bool)
+    assert cp01.write_support_polygon(tmp_path / "z.gpkg", z, g, layer="x", semantics="t")["polygons"] == 0
+    z[2:5, 3:9] = True; z[10, 10] = True
+    res = cp01.write_support_polygon(tmp_path / "z2.gpkg", z, g, layer="x", semantics="t")
+    assert res["cells"] == 19 and res["area_m2"] == pytest.approx(19 * run.cell_area) and res["polygons"] == 2
 
 
 def test_f26_repeat_run_same_scientific_identity_and_tables(env):

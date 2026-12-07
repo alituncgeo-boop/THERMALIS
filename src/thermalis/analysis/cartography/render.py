@@ -1002,12 +1002,14 @@ class Composer:
                           **({"hatch": "water"} if self.mono_water else {})})
         if self.context_visible:
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_outside"])),
-                          "label": self.tr.t("fill.context_outside"), "state": "context_outside"})
+                          "label": self.tr.t("fill.context_outside_data_coverage" if self._data_coverage()
+                                             else "fill.context_outside"), "state": "context_outside"})
         if getattr(self, "uncovered", None) is not None:
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_no_coverage"])),
                           "label": self.tr.t("fill.context_no_coverage"), "state": "context_no_coverage",
                           "hatch": "coverage"})
-        items.append({"type": "line", "role": "study_area", "label": self.tr.t("line.study_area")})
+        items.append({"type": "line", "role": "study_area",
+                      "label": self.tr.t("line.data_coverage" if self._data_coverage() else "line.study_area")})
         backing, basis = self._representative_rgba()
         if self.by_role.get("admin_district"):
             items.append({"type": "line", "role": "district", "label": self.tr.t("line.district"),
@@ -1016,6 +1018,10 @@ class Composer:
             items.append({"type": "line", "role": "neighborhood", "label": self.tr.t("line.neighborhood"),
                           "backing_rgba": backing, "backing_basis": basis})
         return items
+
+    def _data_coverage(self) -> bool:
+        """MapSpec beyanı: çalışma alanı katmanı tematik sonucun veri kapsamıdır (idari/analiz sınırı değil)."""
+        return self.spec["presentation"].get("study_area_semantics", "study_area") == "data_coverage"
 
     def _representative_rgba(self) -> tuple[list[int], str]:
         """İç sınır çizgilerinin haritada üstüne çizildiği tematik yüzeyin temsilî rengi: görüntüde en çok hücre

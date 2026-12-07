@@ -707,6 +707,45 @@ def write_grid_window(path: Path, grid: Any) -> None:
     os.replace(tmp, path)
 
 
+def write_support_polygon(path: Path, mask: np.ndarray, grid: Any, *, layer: str, semantics: str) -> dict[str, Any]:
+    """Hücre maskesinin (ızgara üzerinde True) tam hücre-kenarı poligonları (8-bağlantılı, GDAL Polygonize; ızgara
+    CRS'inde, dönüşüm yok). Genelleştirme yok: poligon alanı = maske hücre sayısı × hücre alanı (doğrulanır).
+    Harita için veri-kapsamı katmanıdır; idari sınır veya kıyı çizgisi DEĞİLDİR."""
+    from osgeo import gdal, ogr, osr
+
+    gdal.UseExceptions(); ogr.UseExceptions()
+    H, W = mask.shape
+    mem = gdal.GetDriverByName("MEM").Create("", W, H, 1, gdal.GDT_Byte)
+    mem.SetGeoTransform(list(grid.geotransform)); mem.SetProjection(grid.crs_wkt2)
+    b = mem.GetRasterBand(1)
+    b.WriteArray(mask.astype(np.uint8))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp.gpkg")
+    if tmp.exists():
+        tmp.unlink()
+    srs = osr.SpatialReference(); srs.ImportFromWkt(grid.crs_wkt2)
+    ds = ogr.GetDriverByName("GPKG").CreateDataSource(str(tmp))
+    lyr = ds.CreateLayer(layer, srs, ogr.wkbPolygon)
+    lyr.CreateField(ogr.FieldDefn("value", ogr.OFTInteger))
+    gdal.Polygonize(b, b, lyr, 0, ["8CONNECTED=8"])   # maske bandı = kendisi: yalnız 1 değerli hücreler
+    for name in ("grid_id", "semantics"):
+        lyr.CreateField(ogr.FieldDefn(name, ogr.OFTString))
+    area, parts = 0.0, 0
+    lyr.ResetReading()
+    for f in lyr:
+        f.SetField("grid_id", grid.grid_id); f.SetField("semantics", semantics)
+        lyr.SetFeature(f)
+        area += f.GetGeometryRef().GetArea(); parts += 1
+    ds = None
+    cells = int(np.count_nonzero(mask))
+    cell_area = abs(grid.cell_width * grid.cell_height)
+    if abs(area - cells * cell_area) > 1e-6 * max(1.0, cells * cell_area):
+        tmp.unlink(missing_ok=True)
+        raise CP01Error("support_polygon_area_mismatch", {"cells": cells, "area_m2": area})
+    os.replace(tmp, path)
+    return {"cells": cells, "area_m2": area, "polygons": parts}
+
+
 TABLE_SCHEMAS: dict[str, list[tuple[str, str, bool, str]]] = {}  # tablo → [(alan, tip, null olabilir, birim/açıklama)]
 
 
@@ -1089,6 +1128,12 @@ class CP01Run:
                           valid_mask=None, tags={**tags, "DISPLAY_SCHEMA": L2.DISPLAY_SCHEMA_ID,
                                                  "PRESENTATION_ONLY": "derived from qa_scene bitmask; not a scientific product"},
                           predictor=2, band_description=f"{L2.DISPLAY_SCHEMA_ID} presentation classes")
+            sup_rel = f"coverage/scenes/{pid}_acquisition_support.gpkg"
+            sup = write_support_polygon(self.work / sup_rel, d["opportunity"], self.grid, layer="acquisition_support",
+                                        semantics="scene observation opportunity (inside source raster and "
+                                                  "QA_PIXEL fill bit 0); not an administrative boundary or coastline")
+            if sup["cells"] != self.scene_metrics[pid]["opportunity_cells"]:
+                raise CP01Error("support_polygon_cells_differ_from_metrics", pid)
             cnt["opportunity"] += d["opportunity"]
             cnt["valid_Q0"] += d["valid_Q0"]
             self.pilot_outputs[pid] = [
@@ -1098,7 +1143,11 @@ class CP01Run:
                  "unit": "1", "schema": L2.QA_SCHEMA_ID, "nodata": int(L2.QA_NODATA), "product_id": pid},
                 {"item": "qa_display", "path": disp_rel, "kind": "raster", "band": 1, "quantity": "lst_quality_class",
                  "unit": "1", "schema": L2.DISPLAY_SCHEMA_ID, "nodata": L2.DISPLAY_NODATA, "presentation_only": True,
-                 "classes": {str(k): v for k, v in L2.DISPLAY_CLASSES.items()}, "product_id": pid}]
+                 "classes": {str(k): v for k, v in L2.DISPLAY_CLASSES.items()}, "product_id": pid},
+                {"item": "acquisition_support", "path": sup_rel, "kind": "vector", "layers": ["acquisition_support"],
+                 "quantity": "scene_observation_opportunity_extent", "cells": sup["cells"], "polygons": sup["polygons"],
+                 "note": "exact cell-edge polygon of this scene's observation opportunity on the registered grid; "
+                         "data-coverage layer for maps, not an administrative boundary or coastline", "product_id": pid}]
             del bands, d
         # gözlem desteği ürünleri — YALNIZ pilot alt kümesi (üretim çapında ürün Kapı 1 yetkisi ister)
         opp, val = cnt["opportunity"], cnt["valid_Q0"]
@@ -1119,6 +1168,9 @@ class CP01Run:
                       valid_mask=nz, tags={**stags, "UNITS": "1", "NODATA_RULE": "NaN where opportunity == 0"},
                       predictor=3, band_description="Q0-valid / opportunity, pilot subset")
         write_grid_window(self.work / "evidence" / "grid_window.gpkg", self.grid)
+        usup = write_support_polygon(self.work / "coverage" / "observation_support.gpkg", nz, self.grid,
+                                     layer="observation_support",
+                                     semantics="union of observation opportunity over the pilot subset")
         self.support_outputs = [
             {"item": "observation_opportunity_count", "path": "coverage/observation_opportunity_count.tif", "kind": "raster",
              "band": 1, "quantity": "observation_count", "unit": "1", "nodata": 65535, "scope": "pilot_subset"},
@@ -1128,7 +1180,11 @@ class CP01Run:
              "band": 1, "quantity": "valid_observation_fraction", "unit": "1", "nodata": "NaN + internal mask",
              "profile": "Q0", "scope": "pilot_subset"},
             {"item": "grid_window", "path": "evidence/grid_window.gpkg", "kind": "vector", "layers": ["grid_window"],
-             "quantity": "registered_grid_window", "note": "outline of the registered analysis grid (PROVISIONAL extent)"}]
+             "quantity": "registered_grid_window", "note": "outline of the registered analysis grid (PROVISIONAL extent)"},
+            {"item": "observation_support", "path": "coverage/observation_support.gpkg", "kind": "vector",
+             "layers": ["observation_support"], "quantity": "observation_opportunity_extent", "cells": usup["cells"],
+             "polygons": usup["polygons"], "scope": "pilot_subset",
+             "note": "exact cell-edge polygon of cells with >=1 observation opportunity; not an administrative boundary"}]
         self.support_summary = {"scope": "pilot_subset", "scenes": len(sel), "profile": "Q0",
                                 "cells_with_opportunity": int(nz.sum()), "max_opportunity": int(opp.max()),
                                 "cells_zero_valid_with_opportunity": int(np.count_nonzero(nz & (val == 0))),

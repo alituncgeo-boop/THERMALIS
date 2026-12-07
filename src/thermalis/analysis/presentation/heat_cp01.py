@@ -266,6 +266,90 @@ def build_specs(run: Path, *, city_id: str, palette_versions: dict[str, str] | N
             "lst_range": rng, "clipped_tails": tails, "specs": specs}
 
 
+def build_lst_review_specs(run: Path, *, city_id: str, product_ids: list[str], vmin: float, vmax: float,
+                           range_basis: dict[str, Any], palette_version: str | None = None) -> dict[str, Any]:
+    """Kapı 1 düzeltmesi (politika v3): seçilen pilot sahnelerinin LST MapSpec'leri.
+
+    - çalışma alanı katmanı = sahnenin bildirilmiş ``acquisition_support`` poligonu (gerçek edinim kapsamı;
+      ``study_area_semantics: data_coverage``) — kayıtlı ızgara dikdörtgeni il sınırı gibi gösterilmez;
+      kapsam dışı saydam (bağlam zemini), kapsam içindeki eksik gözlem SCE "veri yok" sembolüyle;
+    - ortak aralık çağıranın verdiği ``vmin``/``vmax`` (arşiv tabanlı belgelenmiş yöntem; değerler değişmez);
+    - geniş atlas düzeni, kısa başlık, gerçek coğrafi kapsamı söyleyen alt başlık."""
+    policy = load_policy()
+    rv = policy["lst_review"]
+    if palette_version is None:
+        from ..cartography import registry
+        palette_version = registry.palette("inferno")["version"]
+    if not (math.isfinite(vmin) and math.isfinite(vmax) and vmin < vmax):
+        raise MapSpecError("invalid_lst_range", [vmin, vmax])
+    loaded = load_run(run)
+    by_pid = {_out(r, "lst_scene")["product_id"]: r for r in _scene_records(loaded)}
+    missing = [p for p in product_ids if p not in by_pid]
+    if missing:
+        raise MapSpecError("review_scene_not_in_pilot", missing)
+    group = rv["comparison_group"] if len(product_ids) >= 2 else None
+    specs, tails = [], {}
+    for pid in product_ids:
+        r = by_pid[pid]
+        _out(r, "acquisition_support")   # bildirilmemişse hata (eski yürütmeler)
+        scene = loaded["scenes"][pid]
+        stamp = scene["acquisition_datetime_utc"][:10].replace("-", "")
+        sc = scene["spacecraft"].lower().replace("landsat_", "l")
+        tails[pid] = clipped_tails(loaded, r, vmin, vmax)
+        s = base_spec(
+            map_id=f"heat-{_slug(city_id)}-cp01-lst-{stamp}-{sc}-v{policy['policy_version']}", result=r, support=r,
+            item="lst_scene", kind="raster_continuous", variable_id="lst_scene", city_id=city_id,
+            semantics=_scene_semantics(scene, quantity_kind="land_surface_temperature",
+                                       quantity_semantics="interval_sequential", unit="degC",
+                                       uncertainty_policy="separate_map"),
+            symbology={"classification_method": "continuous", "normalization": {"vmin": vmin, "vmax": vmax},
+                       "palette_id": "inferno", "under_over_policy": "extend_end_colors"},
+            titles=(rv["title_tr"], rv["title_en"]), comparison_group=group, policy=policy,
+            palette_version=palette_version)
+        sa_ref = {"kind": "heat_result", "result_id": r["result_id"], "item": "acquisition_support"}
+        s["spatial"]["upstream_result_refs"] = [s["spatial"]["thematic_layers"][0]["ref"], sa_ref]
+        s["spatial"]["reference_layers"] = [{"layer_id": "data_coverage", "role": "study_area", "kind": "polygon",
+                                             "ref": sa_ref}]
+        s["spatial"]["study_area_geometry_ref"] = "data_coverage"
+        s["spatial"]["map_extent"] = {"mode": "study_area", "margin_fraction": rv["margin_fraction"]}
+        s["presentation"].update({"layout_profile": rv["layout"], "subtitle_tr": rv["subtitle_tr"],
+                                  "subtitle_en": rv["subtitle_en"], "study_area_semantics": "data_coverage"})
+        specs.append(s)
+    return {"policy": {"id": policy["policy_id"], "version": policy["policy_version"], "status": policy["status"],
+                       "sha256": sha256_file(RESOURCES / POLICY_FILE)},
+            "lst_range": {"vmin": vmin, "vmax": vmax, "basis": range_basis}, "clipped_tails": tails, "specs": specs}
+
+
+def render_lst_review(run: Path, *, city_id: str, analysis_root: Path, out_root: Path, index_dir: Path,
+                      product_ids: list[str], vmin: float, vmax: float, range_basis: dict[str, Any],
+                      log: Any = print) -> dict[str, Any]:
+    """Sınırlı görsel inceleme: ``build_lst_review_specs`` paftalarını SCE ile çizer ve doğrular (yayın yok)."""
+    from ..cartography import render_map, validate_map_artifacts
+    from ..cartography.resolve import ResolveContext
+
+    built = build_lst_review_specs(run, city_id=city_id, product_ids=product_ids, vmin=vmin, vmax=vmax,
+                                   range_basis=range_basis)
+    ctx = ResolveContext(analysis_root=analysis_root, context_root=analysis_root / "cartography" / "context")
+    group = [s for s in built["specs"] if s["identity"]["comparison_group_id"]]
+    maps = []
+    for s in built["specs"]:
+        mid = s["identity"]["map_id"]
+        _atomic_json(index_dir / "mapspecs" / f"{mid}.json", s)
+        log(f"[CP01 review maps] {mid}")
+        kw = {"comparison_group": group} if s["identity"]["comparison_group_id"] else {}
+        out = render_map(s, ctx, out_root, **kw)
+        rep = validate_map_artifacts(out_root / out["bundle"])
+        maps.append({"map_id": mid, "scientific_result_id": s["identity"]["scientific_result_id"],
+                     "render": out, "validation": rep})
+    index = {"schema": "thermalis.analysis.presentation.heat-cp01-review-index/1", "run_id": run.name,
+             "policy": built["policy"], "lst_range": built["lst_range"], "clipped_tails": built["clipped_tails"],
+             "spec_sha256": {s["identity"]["map_id"]: hashlib.sha256(canonical_json(s).encode("utf-8")).hexdigest()
+                             for s in built["specs"]},
+             "maps": maps}
+    _atomic_json(index_dir / "presentation_index.json", index)
+    return index
+
+
 def _atomic_json(p: Path, data: Any) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")

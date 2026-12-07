@@ -39,6 +39,7 @@ COMPARISON_POLICIES = ("not_applicable", "shared_group")
 WATER_POLICIES = ("values_shown", "masked_as_water", "not_applicable")
 SURFACE_STATUS = ("provisional", "verified")
 COLOR_MODES = ("colour", "monochrome")
+STUDY_AREA_SEMANTICS = ("study_area", "data_coverage")
 CRITICAL_STATES = ("nodata", "quality_excluded", "unknown_surface", "water", "out_of_range_low", "out_of_range_high")
 UNITS = ("degC", "K", "m", "km", "deg", "percent", "persons_per_km2", "1")
 
@@ -131,6 +132,10 @@ FIELDS: list[tuple[str, str, str, bool, str]] = [
     ("presentation", "locator", "object|null", False,
      "{'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name} — country locator from the "
      "Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed)"),
+    ("presentation", "study_area_semantics", "enum", False,
+     "|".join(STUDY_AREA_SEMANTICS) + " (default study_area); data_coverage = the study_area layer is the declared data "
+     "coverage of the thematic result (not an administrative or analysis-area boundary); only the legend wording of "
+     "its outline and of the outside fill changes"),
     ("governance", "output_class", "enum", True, "|".join(OUTPUT_CLASSES)),
     ("governance", "source_restrictions", "'inherit'", True, "restrictions are always inherited from inputs"),
     ("governance", "derived_access_class", "'inherit'|PUBLIC|RESTRICTED|UNKNOWN", True, "explicit value must equal the inherited class"),
@@ -490,6 +495,8 @@ def validate_map_spec(spec: Any) -> dict[str, Any]:
         v.err("invalid_annotation_policy", "presentation.annotation_policy")
     if PR.get("color_mode", "colour") not in COLOR_MODES:
         v.err("invalid_color_mode", "presentation.color_mode", PR.get("color_mode"))
+    if PR.get("study_area_semantics", "study_area") not in STUDY_AREA_SEMANTICS:
+        v.err("invalid_study_area_semantics", "presentation.study_area_semantics", PR.get("study_area_semantics"))
     loc = PR.get("locator")
     if loc is not None:
         if not (isinstance(loc, dict) and set(loc) == {"country_code", "place"}

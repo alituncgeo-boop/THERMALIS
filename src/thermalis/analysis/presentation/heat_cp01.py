@@ -414,35 +414,106 @@ def build_final_lst_specs(run: Path, *, city_id: str, product_ids: list[str], vm
                        "palette_id": "inferno", "under_over_policy": "extend_end_colors"},
             titles=(fl["title_tr"], fl["title_en"]), comparison_group=group, policy=policy,
             palette_version=palette_version)
-        th_ref = s["spatial"]["thematic_layers"][0]["ref"]
-        s["spatial"]["upstream_result_refs"] = [th_ref, sa_ref, di_ref]
-        s["spatial"]["input_dataset_refs"] = list(ds_refs)
-        s["spatial"]["reference_layers"] = [
-            {"layer_id": "admin_domain", "role": "study_area", "kind": "polygon", "ref": sa_ref},
-            {"layer_id": "districts", "role": "admin_district", "kind": "polygon_outline", "ref": di_ref},
-            *ctx_layers]
-        s["spatial"]["study_area_geometry_ref"] = "admin_domain"
-        s["spatial"]["map_extent"] = {"mode": "study_area", "margin_fraction": fl["margin_fraction"]}
-        lims = s["semantics"]["validity_limitations"]
-        for x in [fl["study_area"]] + list(extra_limitations or []):
-            if x not in lims:
-                lims.append(x)
-        s["presentation"].update({"layout_profile": fl["layout"], "subtitle_tr": None, "subtitle_en": None,
-                                  "study_area_semantics": "administrative_boundary", "district_labels": False,
-                                  "annotation_policy": fl.get("annotation_policy", "none")})
-        if fl.get("legend_variant"):
-            s["presentation"]["legend_variant"] = fl["legend_variant"]
-        if fl.get("legend_range_endpoints"):
-            s["presentation"]["legend_range_endpoints"] = True
-        if fb_city and ctx_layers and fb.get("mode"):
-            s["presentation"]["context_fallback_mode"] = fb["mode"]
-        s["presentation"]["locator"] = {**(s["presentation"]["locator"] or {}),
-                                        "frame_outline": fl["locator_frame_outline"]}
+        _compose_final(s, fl, sa_ref, di_ref, ds_refs, ctx_layers, fb, fb_city, extra_limitations)
         specs.append(s)
     return {"policy": {"id": policy["policy_id"], "version": policy["policy_version"], "status": policy["status"],
                        "sha256": sha256_file(RESOURCES / POLICY_FILE)},
             "profile": "Q0", "lst_range": {"vmin": vmin, "vmax": vmax, "basis": range_basis},
             "clipped_tails": tails, "specs": specs}
+
+
+def _context(fl: dict[str, Any], city_id: str, context_sources: list[dict[str, Any]] | None
+             ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any], dict[str, Any] | None]:
+    ctx_layers, ds_refs = [], []
+    for c in context_sources or []:
+        if c.get("role") not in ("sea", "inland_water"):
+            raise MapSpecError("invalid_context_role", c.get("role"))
+        ref = {"kind": "data_source", "dataset_id": c["dataset_id"], "version": c["version"]}
+        ds_refs.append(ref)
+        lay = {"layer_id": c["role"], "role": c["role"], "kind": "polygon", "ref": ref}
+        if c["role"] == "sea" and fl.get("sea_label_field"):
+            lay["label_field"] = fl["sea_label_field"]
+        ctx_layers.append(lay)
+    fb = fl.get("context_fallback") or {}
+    fb_city = (fb.get("by_city") or {}).get(_slug(city_id))
+    if fb_city and ctx_layers:
+        for role, rid in sorted((fb.get("resources") or {}).items()):
+            ref = {"kind": "context_resource", "resource_id": rid, "clip_lonlat": list(fb_city["clip_lonlat"])}
+            ds_refs.append(ref)
+            ctx_layers.append({"layer_id": f"{role}_fallback", "role": role, "kind": "polygon", "ref": ref,
+                               "context_fallback": True})
+    return ctx_layers, ds_refs, fb, fb_city
+
+
+def _compose_final(s: dict[str, Any], fl: dict[str, Any], sa_ref: dict[str, Any], di_ref: dict[str, Any],
+                   ds_refs: list[dict[str, Any]], ctx_layers: list[dict[str, Any]], fb: dict[str, Any],
+                   fb_city: dict[str, Any] | None, extra_limitations: list[str] | None,
+                   layout: str | None = None, margin: float | None = None) -> None:
+    """Onaylı v6 kompozisyonu (idari alan, ilçeler, bağlam + NE 10m alt katman, konum haritası, uç değer lejantı)."""
+    th_ref = s["spatial"]["thematic_layers"][0]["ref"]
+    s["spatial"]["upstream_result_refs"] = [th_ref, sa_ref, di_ref]
+    s["spatial"]["input_dataset_refs"] = list(ds_refs)
+    s["spatial"]["reference_layers"] = [
+        {"layer_id": "admin_domain", "role": "study_area", "kind": "polygon", "ref": sa_ref},
+        {"layer_id": "districts", "role": "admin_district", "kind": "polygon_outline", "ref": di_ref},
+        *ctx_layers]
+    s["spatial"]["study_area_geometry_ref"] = "admin_domain"
+    s["spatial"]["map_extent"] = {"mode": "study_area", "margin_fraction": margin if margin is not None else fl["margin_fraction"]}
+    lims = s["semantics"]["validity_limitations"]
+    for x in [fl["study_area"]] + list(extra_limitations or []):
+        if x not in lims:
+            lims.append(x)
+    s["presentation"].update({"layout_profile": layout or fl["layout"], "subtitle_tr": None, "subtitle_en": None,
+                              "study_area_semantics": "administrative_boundary", "district_labels": False,
+                              "annotation_policy": fl.get("annotation_policy", "none")})
+    if fl.get("legend_variant"):
+        s["presentation"]["legend_variant"] = fl["legend_variant"]
+    if fl.get("legend_range_endpoints"):
+        s["presentation"]["legend_range_endpoints"] = True
+    if fb_city and ctx_layers and fb.get("mode"):
+        s["presentation"]["context_fallback_mode"] = fb["mode"]
+    s["presentation"]["locator"] = {**(s["presentation"]["locator"] or {}),
+                                    "frame_outline": fl["locator_frame_outline"]}
+
+
+def build_final_ratio_spec(run: Path, *, city_id: str, admin_union_result_id: str, admin_districts_result_id: str,
+                           context_sources: list[dict[str, Any]] | None = None,
+                           extra_limitations: list[str] | None = None,
+                           palette_version: str | None = None) -> dict[str, Any]:
+    """Arşiv çapında Q0 geçerli gözlem oranı paftası (politika v7 ``final_ratio``), LST paftasıyla aynı kompozisyon.
+    Yalnız üretim kipindeki destek kaydından (``scope = all_production_scenes``) üretilir."""
+    policy = load_policy()
+    fl, fr = policy["final_lst"], policy["final_ratio"]
+    if palette_version is None:
+        from ..cartography import registry
+        palette_version = registry.palette(fr["palette_id"])["version"]
+    loaded = load_run(run)
+    sup = _support_record(loaded)
+    o = _out(sup, "valid_observation_fraction")
+    if o.get("scope") != "all_production_scenes":
+        raise MapSpecError("ratio_map_requires_production_support", o.get("scope"))
+    n = len(sup["identity"]["temporal"]["scenes"])
+    sa_ref = {"kind": "heat_result", "result_id": admin_union_result_id, "item": "admin_union_domain"}
+    di_ref = {"kind": "heat_result", "result_id": admin_districts_result_id, "item": "admin_districts"}
+    ctx_layers, ds_refs, fb, fb_city = _context(fl, city_id, context_sources)
+    sem = {"measurement_support": "registered 30 m grid cell", "spatial_resolution": 30,
+           "temporal_support": f"{n} production scenes (archive-wide)", "acquisition_time": "not_applicable",
+           "analysis_period": "all production scenes; see caption and manifest",
+           "aggregation_method": "count ratio over production scenes (valid Q0 / opportunity)",
+           "uncertainty_policy": "not_applicable", "quantity_kind": "valid_observation_fraction",
+           "quantity_semantics": "ratio_sequential", "unit": "1"}
+    s = base_spec(map_id=f"heat-{_slug(city_id)}-cp01-valid-ratio-q0-{n}scenes-v{policy['policy_version']}",
+                  result=sup, support=sup, item="valid_observation_fraction", kind="raster_continuous",
+                  variable_id="valid_observation_fraction", city_id=city_id, semantics=sem,
+                  symbology={"classification_method": "continuous",
+                             "normalization": {"vmin": float(fr["range"][0]), "vmax": float(fr["range"][1])},
+                             "palette_id": fr["palette_id"], "under_over_policy": "error"},
+                  titles=(fr["title_tr"], fr["title_en"]), comparison_group=None, policy=policy,
+                  palette_version=palette_version)
+    _compose_final(s, fl, sa_ref, di_ref, ds_refs, ctx_layers, fb, fb_city,
+                   list(extra_limitations or []) + [fr["denominator"]], layout=fr["layout"], margin=fr["margin_fraction"])
+    return {"policy": {"id": policy["policy_id"], "version": policy["policy_version"],
+                       "sha256": sha256_file(RESOURCES / POLICY_FILE)}, "spec": s}
 
 
 def inherited_limitations(ctx: Any, spec: dict[str, Any]) -> list[str]:

@@ -5,6 +5,7 @@ import { EmptyState, StatusPill } from "../components/common";
 import { PageHeader } from "../components/Layout";
 import { RequireProject } from "../components/projects";
 import { DOMAINS } from "../modules";
+import { HeatWorkspace } from "./HeatWorkspace";
 import { useApp } from "../state";
 
 function useProjectName(): string {
@@ -47,9 +48,13 @@ export function LabDomainPage() {
         <ArrowLeft size={16} aria-hidden /> ANALYSIS LAB
       </Link>
       <PageHeader accent={def.label} subtitle={t(`domains.${def.key}`)} />
-      <div className="panel" style={{ "--accent": def.accent } as React.CSSProperties}>
-        <EmptyState icon={def.icon} accent={def.accent} title={t("pages.lab.domain_empty_title")} body={t("pages.lab.domain_empty_body")} />
-      </div>
+      {def.key === "heat" ? (
+        <HeatWorkspace accent={def.accent} />
+      ) : (
+        <div className="panel" style={{ "--accent": def.accent } as React.CSSProperties}>
+          <EmptyState icon={def.icon} accent={def.accent} title={t("pages.lab.domain_empty_title")} body={t("pages.lab.domain_empty_body")} />
+        </div>
+      )}
     </RequireProject>
   );
 }

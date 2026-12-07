@@ -99,7 +99,8 @@ def test_p05_load_run_rejects_partial_and_unmanifested_paths(done, tmp_path):
 
 def test_p06_locator_comes_from_policy_per_city(done):
     pol = P.load_policy()
-    assert pol["policy_version"] == 6
+    assert pol["policy_version"] == 7
+    assert pol["final_ratio"]["range"] == [0.0, 1.0] and pol["final_ratio"]["palette_id"] == "batlow"
     assert pol["locator"]["by_city"]["istanbul"] == {"country_code": "TUR", "place": "Istanbul"}
     # sentetik şehrin kayıtlı konum haritası yok → locator None (SCE dürüst engelleyici üretir; uydurma yok)
     for s in P.build_specs(done["run"], city_id="testville")["specs"]:
@@ -247,6 +248,38 @@ def test_p12_od2_operation_comes_only_from_an_accepted_owner_decision():
     with pytest.raises(P.MapSpecError) as e:
         P.od2_authorized_operation(dec["supersedes"], "crs:target")   # v1: UNRESOLVED
     assert e.value.code == "od2_not_accepted"
+
+
+def test_p13_ratio_sheet_only_from_production_support_and_same_composition(done, tmp_path):
+    from test_analysis_execution_matrix import _decisions
+    with pytest.raises(P.MapSpecError) as e:
+        P.build_final_ratio_spec(done["run"], city_id="istanbul", admin_union_result_id=ADM, admin_districts_result_id=ADM)
+    assert e.value.code == "ratio_map_requires_production_support"
+    from thermalis.analysis.presentation import heat_cp01_production as PP
+    with pytest.raises(PP.PresentationError) as e:
+        PP.presentation_inputs(done["run"], city_id="testville", analysis_root=done["ar"])
+    assert e.value.code == "presentation_requires_production_run"
+    src = FakeData(tmp_path / "cache")
+    run = cp01.CP01Run(city_id="testville", source=src, out_root=tmp_path / "out", analysis_root=done["ar"],
+                       city_config=_city(tmp_path), min_free_gib=0.0, log=lambda m: None, mode="production",
+                       cp00_run_id="cp00-test", cp01_decisions=_decisions(tmp_path, src))
+    run.execute()
+    b = P.build_final_ratio_spec(run.final, city_id="istanbul", admin_union_result_id=ADM, admin_districts_result_id=ADM,
+                                 context_sources=[{"role": "sea", "dataset_id": SEA, "version": "1.0.0"}])
+    s = b["spec"]
+    validate_map_spec(s)
+    pol = P.load_policy()
+    fr = pol["final_ratio"]
+    assert pol["policy_version"] == b["policy"]["version"] == 7
+    assert s["symbology"]["palette_id"] == "batlow" and s["symbology"]["normalization"] == {"vmin": 0.0, "vmax": 1.0}
+    assert s["symbology"]["under_over_policy"] == "error"     # oran 0..1 dışına çıkamaz; uç renk gizlemesi yok
+    assert (s["presentation"]["title_tr"], s["presentation"]["title_en"]) == (fr["title_tr"], fr["title_en"])
+    assert s["spatial"]["thematic_layers"][0]["ref"]["item"] == "valid_observation_fraction"
+    assert fr["denominator"] in s["semantics"]["validity_limitations"]
+    assert s["presentation"]["study_area_semantics"] == "administrative_boundary"
+    assert s["presentation"]["context_fallback_mode"] == "underlay" and s["identity"]["comparison_group_id"] is None
+    n = len(json.loads((run.final / "evidence/results.json").read_text("utf-8"))["records"][-1]["identity"]["temporal"]["scenes"])
+    assert f"-{n}scenes-" in s["identity"]["map_id"]
 
 
 def test_p04_presentation_is_outside_heat_identity():

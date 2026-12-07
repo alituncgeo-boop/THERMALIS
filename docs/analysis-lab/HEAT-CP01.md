@@ -206,3 +206,23 @@ dağılımları iklim eğilimi değildir.
 Ajan kanıt ve öneri üretir; şunları **yapmaz**: profil kilitleme, sunum aralığı kilitleme, üretim arşivini başlatma,
 sonuç onayı, CP00 sınırlamalarını aşma, birleştirme, R2 yayını, CP02. Kapı 1 raporu repoya girmez (RESTRICTED türetilmiş
 içerik); veri kökünde tutulur.
+
+## 9. Üretim kararları ve üretim kipi (2026-12-07)
+
+Kapı 1 incelemesinden sonra sahip CP01 üretim yapılandırmasını karara bağladı
+(`heat/resources/owner_decisions/istanbul_cp01.json`; sonuç kabulü **değildir**):
+
+| Karar | İçerik |
+| --- | --- |
+| CP01-D1 | Q0 kanonik profil; Q1/Q2 yalnız iç QA maskeleri (`qa_scene` bit maskesi + `*_q1/_q2_exclusion.tif`); Q1/Q2 atlası yok; Q0'ın daha doğru olduğu iddia edilmez. |
+| CP01-D2 | Yalnız `LC08_L2SP_180031_20130628_20200912_02_T1` dışlanır; bağlama ürün kimliği **ve** ST_B10/QA_PIXEL SHA-256; farklı içerik yürütmeyi durdurur; aynı gözlemin yeniden işlenmiş ürünü `PENDING_OWNER_EVALUATION`; genel tarih/sıcaklık kuralı yok. |
+| CP01-D3 | Korunan sınırlılıklar: ST-RANGE-01 (13 hücre işaretli kalır), kalıcı boşluk adayları çözümsüz (doldurma yok), tek WRS-2 180/031 izi, OD-2 v2 kapsamı, kaynak belirsizlikleri. |
+| CP01-D4 | Tüm İstanbul LST paftaları için tek gösterim aralığı **15–55 °C** (yalnız gösterim; değerler değişmez). Kural: her sahnenin idari alan içi Q0-geçerli hücrelerinde alt/üst kuyruk ≤ %5 olan en dar ortak tam-derece aralığı (0,1 °C kutular, −40 °C başlangıç). Kural sonucu farklı çıkarsa üretim aralığı değiştirmez, öneri üretir. |
+
+Üretim kipi, yaşam döngüsü, kabul kaydı, STALE ve sunum kaydı: [EXECUTION.md](EXECUTION.md). Sunum politikası v7:
+onaylı v6 LST kompozisyonu değişmeden + arşiv geçerli gözlem oranı paftası (`final_ratio`, batlow 0–1, payda =
+üretim sahnelerinin doğrulanmış edinim izlerindeki gözlem fırsatları; dışlanan sahne pay ve paydada yoktur).
+Normalizasyon kuralı test edilmiş üretim kodudur (`heat/normalization.py`); 80 sahnelik kanıt histogramında
+15–55 °C'yi yeniden üretir (V21).
+
+Durum: üretim kodu ve kapıları hazır; **kalıcı 80 sahnelik üretim yürütmesi sahip yetkisini bekliyor**.

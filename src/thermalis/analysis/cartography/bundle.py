@@ -206,10 +206,17 @@ def manifest(*, spec: dict[str, Any], res: Any, mapping: Any, palette: dict[str,
     }
 
 
-def validate_map_artifacts(bundle_dir: Path) -> dict[str, Any]:
+def validate_map_artifacts(bundle_dir: Path, *, retention_root: Path | None = None) -> dict[str, Any]:
     """Bundle'ı bağımsız olarak doğrular: dosya varlığı ve SHA-256, biçim doğrulaması (yeniden), kimlik tutarlılığı,
-    statü değişmezleri ve manifestte gizli/mutlak yol olmaması."""
+    statü değişmezleri ve manifestte gizli/mutlak yol olmaması.
+
+    Saklama kaydında (``analysis.retention``) SHA-256'sı manifestle eşleşen bir mezar taşı bulunan eksik eser
+    ``RETIRED`` olarak raporlanır (bozulma değildir); kayıtsız eksik dosya veya uyuşmayan mezar taşı FAIL'dir."""
+    from .. import retention
+
     bundle_dir = Path(bundle_dir)
+    tombs = retention.retired_in(bundle_dir, retention_root)
+    retired: list[str] = []
     mp = bundle_dir / MANIFEST
     if not mp.is_file():
         raise CartographyError("manifest_missing")
@@ -234,7 +241,14 @@ def validate_map_artifacts(bundle_dir: Path) -> dict[str, Any]:
             continue
         listed.add(a["file"])
         if not p.is_file():
-            add(f"exists.{a['file']}", False); continue
+            state = retention.classify(a["file"], a["sha256"], False, None, tombs)
+            if state == "retired":
+                checks.append({"id": f"exists.{a['file']}", "status": "RETIRED",
+                               "value": tombs[a["file"]].get("receipt_id")})
+                retired.append(a["file"])
+            else:
+                add(f"exists.{a['file']}", False, state)
+            continue
         add(f"sha256.{a['file']}", sha256_file(p) == a["sha256"])
         prof, _ = registry.export_profile(a["profile"])
         v = export.validate(p, a["format"], a["dpi"], page, text_mode=prof.get("text") if a["format"] == "svg" else None)
@@ -261,5 +275,6 @@ def validate_map_artifacts(bundle_dir: Path) -> dict[str, Any]:
                                        and st["publication_eligibility_status"] == "ELIGIBLE"))
     add("preview_overlay_class", not (any(not o["authorized"] for o in man["coordinate_operations"])
                                       and spec["governance"]["output_class"] != "local_preview"))
-    status = "PASS" if all(c["status"] == "PASS" for c in checks) else "FAIL"
-    return {"status": status, "checks": checks, "statuses": st, "qa_status": man["qa"]["status"]}
+    status = "PASS" if all(c["status"] in ("PASS", "RETIRED") for c in checks) else "FAIL"
+    return {"status": status, "checks": checks, "statuses": st, "qa_status": man["qa"]["status"],
+            "retired_artifacts": retired}

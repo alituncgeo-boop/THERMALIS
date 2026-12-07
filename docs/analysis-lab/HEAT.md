@@ -2,8 +2,9 @@
 
 > Sahibi: ANALYSIS LAB oturumu. Yöntem operatör tarafından verildikçe bu belge aşama aşama genişler.
 > Durum (2026-12-02): yöntem verildi — *THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY* (30.11.2026, CP00–CP23).
-> **CP00 kapatıldı — sahip koşullu kabulü (2026-12-03)** ([HEAT-CP00.md](HEAT-CP00.md) §6). CP01 uygulandı ve Kapı 1'de
-> sahip incelemesini bekliyor ([HEAT-CP01.md](HEAT-CP01.md)); CP02–CP23 bilimsel kodu yok.
+> **CP00 kapatıldı — sahip koşullu kabulü (2026-12-03)** ([HEAT-CP00.md](HEAT-CP00.md) §6); kabul kaydında güncel CP00
+> girdisi. CP01 üretim kararları verildi (2026-12-07); kalıcı üretim yürütmesi sahip yetkisini bekliyor
+> ([HEAT-CP01.md](HEAT-CP01.md) §9, [EXECUTION.md](EXECUTION.md)); CP02–CP23 bilimsel kodu yok.
 
 ## Onaylanmış kararlar
 
@@ -33,7 +34,7 @@ sırası numaraya değil bağımlılığa göredir (`src/thermalis/analysis/heat
 | Checkpoint | Durum | Belge |
 | --- | --- | --- |
 | CP00 Scientific Foundation | Kapatıldı: TECHNICAL_PASS; **sahip koşullu kabulü** (OD-1…OD-9; OD-2 kapanışta çözülmemiş, Q3 `INSUFFICIENT_EVIDENCE`); 2026-12-07: OD-2 v2 `ACCEPTED_FIT_FOR_PURPOSE` (yalnız kent ölçeği termal haritalama; aile yükseltmesi yok); yayın yok | [HEAT-CP00.md](HEAT-CP00.md), [DATA devri](HEAT-CP00-DATA-HANDOFF.md) |
-| CP01 Landsat LST | Uygulandı; **Kapı 1'de duruyor** (EXPERIMENTAL / PENDING_OWNER_REVIEW); profil ve sunum aralığı kilitli değil; üretim arşivi yok; yayın yok | [HEAT-CP01.md](HEAT-CP01.md) |
+| CP01 Landsat LST | Uygulandı; Kapı 1 sahip kararları CP01-D1…D4 kayıtlı (Q0 kanonik, tek ürün dışlaması, korunan sınırlılıklar, 15–55 °C gösterim); üretim kipi hazır, **kalıcı üretim yürütmesi sahip yetkisini bekliyor**; kabul edilmiş CP01 sonucu yok; yayın yok | [HEAT-CP01.md](HEAT-CP01.md), [EXECUTION.md](EXECUTION.md) |
 | CP02–CP23 | Uygulanmadı (NOT_RUN); hazırlık ve kabul tavanları CP00 `data_readiness.csv`; kabul kapıları `result_record` tarafından zorlanır | — |
 
 Her yeni checkpoint için eklenecek: amaç, girdi bileşenleri (kimlik + sürüm), yönteme özgü veri gereklilikleri,

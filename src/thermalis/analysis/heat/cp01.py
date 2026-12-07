@@ -58,6 +58,7 @@ STAT_KEYS = ("n", "min", "max", "mean", "median", "std", "p05", "p25", "p75", "p
 PROFILE_IDS = ("Q0", "Q1", "Q2")
 CELL_AREA_NOTE = "projected grid area on the registered CRS (cells x cell area); not geodesic area"
 DEFAULT_MIN_FREE_GIB = 30.0
+PRODUCTION_MODES = ("pilot", "production")
 RUN_ID_RE = re.compile(r"cp01-\d{8}T\d{6}Z-[0-9a-f]{6}")
 REVIEW_REQUIRED = "REVIEW_REQUIRED"
 CP00_GRID_USABLE_STATUSES = ("PASS", "PASS_WITH_LIMITATIONS")
@@ -159,8 +160,11 @@ def method_config() -> dict[str, Any]:
 # ======================================================================================================================
 # CP00 ızgara bağlantısı
 
-def load_cp00_grid(analysis_root: Path, city_id: str, alias: str) -> dict[str, Any]:
-    """Son tamamlanmış CP00 yürütmesinden (manifest SHA doğrulamalı) ızgara tanımı + ``CP00:grids`` sonuç kaydı."""
+def load_cp00_grid(analysis_root: Path, city_id: str, alias: str, run_id: str | None = None) -> dict[str, Any]:
+    """CP00 ızgara tanımı + ``CP00:grids`` sonuç kaydı (manifest SHA doğrulamalı).
+
+    ``run_id`` verilirse YALNIZ o CP00 yürütmesi kullanılır (üretim kipi: kabul edilmiş CP00 kaydının yürütmesi);
+    verilmezse son tamamlanmış yürütme (pilot kipi, Kapı 1 davranışı)."""
     from .grids import GridDef
 
     root = analysis_root / ANALYSIS_ID / city_id / "CP00" / "runs"
@@ -168,6 +172,10 @@ def load_cp00_grid(analysis_root: Path, city_id: str, alias: str) -> dict[str, A
     if not idx.is_file():
         raise CP01Error("cp00_not_found", str(root))
     runs = [r for r in json.loads(idx.read_text(encoding="utf-8"))["runs"] if r.get("state") == "completed"]
+    if run_id is not None:
+        runs = [r for r in runs if r["run_id"] == run_id]
+        if not runs:
+            raise CP01Error("cp00_accepted_run_not_found", run_id)
     for r in reversed(runs):
         run = root / r["run_id"]
         man_p = run / "manifest.json"
@@ -201,6 +209,8 @@ def load_cp00_grid(analysis_root: Path, city_id: str, alias: str) -> dict[str, A
                             {"cp00_run_id": r["run_id"], "scientific_status": grec["scientific_status"],
                              "approval_status": grec["approval_status"]})
         return {"grid": gd, "record": g, "cp00_run_id": r["run_id"], "grid_result_id": grec["result_id"],
+                "cp00_results": {f"CP00.{x['identity']['subtask_id']}": x["result_id"] for x in recs},
+                "cp00_manifest_sha256": sha256_file(man_p),
                 "grid_result_status": grec["scientific_status"], "grid_result_approval": grec["approval_status"],
                 "grid_result_access": (grec.get("derived_access") or {}).get("classification"),
                 "lattice_evidence": reg.get("lattice_evidence"),
@@ -409,17 +419,84 @@ def deduplicate(records: list[dict[str, Any]]) -> dict[str, Any]:
     return {"observations": len(by_obs), "records": len(records), "revision_conflicts": conflicts}
 
 
+HELD_OUT_PREFIXES = ("owner_excluded:", "pending_owner_evaluation:")
+
+
+def held_out(r: Mapping[str, Any]) -> bool:
+    return any(str(x).startswith(HELD_OUT_PREFIXES) for x in r.get("exclusion_reasons") or [])
+
+
 def reconcile(records: list[dict[str, Any]], expected: Mapping[str, Any]) -> dict[str, Any]:
+    """Beklenen envanter (yöntemden) ile karşılaştırma. Sahip kararıyla dışarıda tutulan sahneler beklenen uygun
+    sayıdan TÜRETİLEREK düşülür (sabit sayı yok): beklenen uygun = beklenen sahne − sahip kararıyla dışlanan."""
     elig = [r for r in records if r["eligible"]]
     by_sc: dict[str, int] = {}
     for r in elig:
         by_sc[r["spacecraft"]] = by_sc.get(r["spacecraft"], 0) + 1
+    held = [r for r in records if held_out(r)]
+    exp_sc = dict(expected["by_spacecraft"])
+    for r in held:
+        exp_sc[r["spacecraft"]] = exp_sc.get(r["spacecraft"], 0) - 1
+    exp_sc = {k: v for k, v in exp_sc.items() if v}
+    exp_eligible = expected["scenes"] - len(held)
     obs = {r["observation_id"] for r in records}
     return {"expected": {"scenes": expected["scenes"], "by_spacecraft": expected["by_spacecraft"]},
             "listed_items": len(records), "distinct_observations": len(obs), "eligible": len(elig),
             "eligible_by_spacecraft": dict(sorted(by_sc.items())),
+            "owner_held_out": [{"product_id": r["product_id"], "reasons": [x for x in r["exclusion_reasons"]
+                                                                          if str(x).startswith(HELD_OUT_PREFIXES)]}
+                               for r in held],
+            "expected_after_owner_decisions": {"eligible": exp_eligible, "by_spacecraft": dict(sorted(exp_sc.items()))},
             "excluded": [{"product_id": r["product_id"], "reasons": r["exclusion_reasons"]} for r in records if not r["eligible"]],
-            "matches_expected": len(elig) == expected["scenes"] and by_sc == dict(expected["by_spacecraft"])}
+            "matches_expected": len(elig) == exp_eligible and by_sc == exp_sc}
+
+
+# ======================================================================================================================
+# Sahip kararları (CP01): kanonik profil, tam ürün dışlaması, sınırlılıklar, gösterim normalizasyonu
+
+def load_cp01_decisions(city_id: str, path: Path | None = None) -> dict[str, Any]:
+    p = path or RESOURCES / "owner_decisions" / f"{city_id}_cp01.json"
+    if not p.is_file():
+        return {"schema": "thermalis.analysis.heat.owner-decisions/1", "city_id": city_id, "checkpoint": "CP01",
+                "decisions": {}}
+    rec = json.loads(p.read_text(encoding="utf-8"))
+    if rec.get("city_id") != city_id or rec.get("checkpoint") != CHECKPOINT:
+        raise CP01Error("cp01_decision_record_mismatch", {"city_id": rec.get("city_id"), "checkpoint": rec.get("checkpoint")})
+    return rec
+
+
+def apply_owner_exclusions(records: list[dict[str, Any]], decisions: Mapping[str, Any], *,
+                           strict: bool = True) -> dict[str, Any]:
+    """Sahip kararındaki TAM ürün dışlamalarını uygular (yerinde). Genel tarih/sıcaklık kuralı yoktur.
+
+    - ``product_id`` eşleşir ve kayıtlı üye SHA-256'ları eşleşirse: ``owner_excluded:<karar>``;
+    - ``product_id`` eşleşir ama üye içeriği farklıysa: kimlik çatışması → ``strict`` ise hata (sessiz karar yok);
+    - aynı ``observation_id`` için FARKLI ``product_id`` (yeniden işleme): ``pending_owner_evaluation:<karar>``."""
+    excluded, pending, conflicts = [], [], []
+    for did, d in sorted((decisions.get("decisions") or {}).items()):
+        if d.get("status") not in ("ACCEPTED", "ACCEPTED_WITH_LIMITATIONS"):
+            continue
+        for ex in d.get("excluded_products") or []:
+            for r in records:
+                if r["product_id"] == ex["product_id"]:
+                    got = {b: ((r.get("members") or {}).get(b) or {}).get("sha256") for b in ex.get("member_sha256", {})}
+                    if got != ex.get("member_sha256", {}):
+                        conflicts.append({"product_id": r["product_id"], "decision": did})
+                        if strict:
+                            raise CP01Error("exclusion_identity_conflict", {"product_id": r["product_id"], "decision": did})
+                        r["eligible"] = False
+                        r["exclusion_reasons"] = r["exclusion_reasons"] + [f"exclusion_identity_conflict:{did}"]
+                        continue
+                    r["eligible"] = False
+                    r["exclusion_reasons"] = r["exclusion_reasons"] + [f"owner_excluded:{did}"]
+                    excluded.append({"product_id": r["product_id"], "decision": did, "reason_code": ex.get("reason_code")})
+                elif r.get("observation_id") == ex.get("observation_id"):
+                    r["eligible"] = False
+                    r["exclusion_reasons"] = r["exclusion_reasons"] + [f"pending_owner_evaluation:{did}"]
+                    pending.append({"product_id": r["product_id"], "decision": did,
+                                    "excluded_product_id": ex["product_id"]})
+    return {"excluded": excluded, "pending_owner_evaluation": pending, "identity_conflicts": conflicts,
+            "decision_record_sha256": fingerprint(decisions)}
 
 
 # ======================================================================================================================
@@ -809,9 +886,24 @@ class CP01Run:
     def __init__(self, *, city_id: str, source: DataSource, out_root: Path, analysis_root: Path,
                  log: Callable[[str], None] = print, resume_run_id: str | None = None, scene_limit: int | None = None,
                  min_free_gib: float = DEFAULT_MIN_FREE_GIB, verify_local_sha: bool = True,
-                 city_config: Path | None = None, owner_decisions: Path | None = None):
+                 city_config: Path | None = None, owner_decisions: Path | None = None,
+                 mode: str = "pilot", cp00_run_id: str | None = None, cp01_decisions: Path | None = None,
+                 cancel: Any = None, progress: Callable[[dict[str, Any]], None] | None = None,
+                 reuse_runs: Iterable[Path] = (), execution_mode: str | None = None):
         if resume_run_id is not None and not RUN_ID_RE.fullmatch(resume_run_id):
             raise CP01Error("invalid_run_id", resume_run_id)   # yol bileşeni olarak kullanılmadan önce doğrulanır
+        if mode not in PRODUCTION_MODES:
+            raise CP01Error("invalid_production_mode", mode)
+        if mode == "production" and scene_limit:
+            raise CP01Error("scene_limit_not_allowed_in_production")
+        self.mode = mode
+        self.execution_mode = execution_mode or ("resume" if resume_run_id else "initial")
+        self.cp00_run_id = cp00_run_id
+        self.cancel = cancel
+        self.progress_cb = progress
+        self.reuse_runs = [Path(p) for p in reuse_runs]
+        self.reuse_report: dict[str, Any] = {"reused": [], "computed": [], "rejected": []}
+        self.cp01_decisions = load_cp01_decisions(city_id, cp01_decisions) if mode == "production" else None
         self.city = load_city(city_id, city_config)
         if "cp01" not in self.city:
             raise CP01Error("city_config_missing_cp01")
@@ -842,6 +934,20 @@ class CP01Run:
         self.bytes_materialized = 0
 
     # ---------------------------------------------------------------------------------------------------------------
+    def _check_cancel(self) -> None:
+        if self.cancel is not None and self.cancel.is_set():
+            raise CP01Error("cancelled", "cancellation requested; partial state preserved (resumable)")
+
+    def _progress(self, stage: str, done: int | None, total: int | None, detail: str | None = None) -> None:
+        rec = {"run_id": self.run_id, "stage": stage, "done": done, "total": total, "detail": detail, "at": _now(),
+               "mode": self.mode, "execution_mode": self.execution_mode}
+        try:
+            write_json(self.work / "state" / "progress.json", rec)
+        except OSError:
+            pass
+        if self.progress_cb is not None:
+            self.progress_cb(rec)
+
     def _disk(self, stage: str) -> None:
         free = shutil.disk_usage(self.out_root).free
         self.resource["disk_free_bytes_samples"].append({"stage": stage, "free": free, "at": _now()})
@@ -873,13 +979,16 @@ class CP01Run:
         started = _now()
         try:
             self._disk("start")
+            s4 = ("S4_pilot", self.stage_pilot) if self.mode == "pilot" else ("S4_production", self.stage_production)
             for name, fn in (("S0_setup", self.stage_setup), ("S1_inventory", self.stage_inventory),
                              ("S2_stream", self.stage_stream), ("S3_aggregate", self.stage_aggregate),
-                             ("S4_pilot", self.stage_pilot), ("S5_records", self.stage_records)):
+                             s4, ("S5_records", self.stage_records)):
                 t0 = time.perf_counter()
                 self.log(f"[CP01] {name} …")
+                self._progress(name, None, None)
                 fn()
                 self.timings[name] = round(time.perf_counter() - t0, 3)
+            self._progress("S6_finalize", None, None)
             summary = self.stage_finalize(started)
             # tam arşiv birikimleri yalnız sürdürme durumudur (Kapı 1 öncesi ürün değil): tamamlanmış çalıştırmada
             # manifest dışı içerik bırakılmaz
@@ -901,7 +1010,10 @@ class CP01Run:
 
     # ---------------------------------------------------------------------------------------------------------------
     def stage_setup(self) -> None:
-        g = load_cp00_grid(self.analysis_root, self.city_id, self.cfg["grid_alias"])
+        if self.mode == "production" and not self.cp00_run_id:
+            # üretim yalnız sahip tarafından kabul edilmiş CP00 temeline bağlanır (son tamamlanan yürütmeye düşülmez)
+            raise CP01Error("cp00_not_accepted", "production requires the accepted CP00 run (accepted-result registry)")
+        g = load_cp00_grid(self.analysis_root, self.city_id, self.cfg["grid_alias"], run_id=self.cp00_run_id)
         self.g = g
         self.grid = g["grid"]
         self.grid_crs = hcrs.parse(self.grid.crs_wkt2)
@@ -944,12 +1056,15 @@ class CP01Run:
         # erişim sınıfı: öğe kayıtlarının en kısıtlayıcısı (sınıfsız öğe → UNKNOWN; PUBLIC sayılmaz)
         self.access_class = max(({c or "UNKNOWN" for c in classes} or {"UNKNOWN"}), key=lambda c: ACCESS_RANK.get(c, 1))
         dedup = deduplicate(records)
+        self.exclusions = (apply_owner_exclusions(records, self.cp01_decisions, strict=True)
+                           if self.mode == "production" else None)
         recon = reconcile(records, self.cfg["expected_inventory"])
         self.dataset_id = ds_id
         self.records = sorted(records, key=lambda r: (r["acquisition_date"], r["product_id"]))
         self.inventory_ev = {"dataset": self.pin.as_dict(), "access_class": self.access_class, "dedup": dedup,
                              "reconciliation": recon, "scene_limit": self.scene_limit,
-                             "decision_records": load_references()["decision_records"]}
+                             "decision_records": load_references()["decision_records"],
+                             "production_mode": self.mode, "owner_exclusions": self.exclusions}
         write_json(self.work / "evidence" / "source_inventory.json", {"scenes": self.records, **self.inventory_ev})
         self.log(f"[CP01] inventory: {recon['eligible']}/{recon['listed_items']} eligible; by spacecraft {recon['eligible_by_spacecraft']}")
 
@@ -1038,6 +1153,11 @@ class CP01Run:
                       and int(acc_r["opportunity"].sum(dtype=np.int64)) == sum(m["opportunity_cells"] for m in ms.values())
                       and all(int(acc_r[f"valid_{p}"].sum(dtype=np.int64)) == sum(m["profiles"][p]["valid_cells"] for m in ms.values())
                               for p in PROFILE_IDS))
+                if ok and self.mode == "production":
+                    # üretimde sahne çıktıları akış sırasında yazılır: sürdürme yalnız SHA'sı doğrulanan çıktıları kabul eder
+                    ok = all(m.get("outputs") and all((self.work / o["path"]).is_file()
+                                                      and sha256_file(self.work / o["path"]) == o["sha256"]
+                                                      for o in m["outputs"]) for m in ms.values())
             if ok:
                 acc = acc_r
                 included = [x["product_id"] for x in listed]
@@ -1054,10 +1174,22 @@ class CP01Run:
             pid = rec["product_id"]
             if pid in self.scene_metrics:
                 continue
+            self._check_cancel()
+            self._progress("S2_stream", i, len(elig), pid)
             self._disk(f"scene:{pid}")
             t0 = time.perf_counter()
-            bands, foot = self.read_scene(rec)
-            metrics, derived = analyse_scene(bands, foot, cell_area_m2=self.cell_area)
+            reused = self._try_reuse(rec, keys[pid]) if (self.mode == "production" and self.reuse_runs) else None
+            if reused is not None:
+                metrics, derived = reused
+                origin = "reused"
+            else:
+                bands, foot = self.read_scene(rec)
+                metrics, derived = analyse_scene(bands, foot, cell_area_m2=self.cell_area)
+                del bands
+                if self.mode == "production":
+                    metrics["outputs"] = self._write_scene_outputs(rec, derived)
+                    self.reuse_report["computed"].append(pid)
+                origin = "computed"
             accumulate(acc, derived)
             metrics.update({"product_id": pid, "observation_id": rec["observation_id"], "scene_key": keys[pid],
                             "elapsed_s": round(time.perf_counter() - t0, 3)})
@@ -1068,9 +1200,10 @@ class CP01Run:
             np.savez(tmp, **acc, included_json=np.array(json.dumps(
                 [{"product_id": x, "scene_key": keys[x]} for x in included], sort_keys=True)))
             os.replace(tmp, acc_p)
-            del bands, derived
+            del derived
             self.log(f"[CP01] {i + 1}/{len(elig)} {pid} opp={metrics['opportunity_cells']} "
-                     f"Q0={metrics['profiles']['Q0']['valid_cells']} ({metrics['elapsed_s']} s)")
+                     f"Q0={metrics['profiles']['Q0']['valid_cells']} ({metrics['elapsed_s']} s, {origin})")
+        self._progress("S2_stream", len(elig), len(elig), None)
         self.acc = acc
         self.scene_keys = keys
         self.resource["peak_memory_bytes_after_stream"] = peak_memory_bytes()
@@ -1163,59 +1296,206 @@ class CP01Run:
                          "data-coverage layer for maps, not an administrative boundary or coastline", "product_id": pid},
                 *excl_out]
             del bands, d
-        # gözlem desteği ürünleri — YALNIZ pilot alt kümesi (üretim çapında ürün Kapı 1 yetkisi ister)
-        opp, val = cnt["opportunity"], cnt["valid_Q0"]
+        # gözlem desteği ürünleri — YALNIZ pilot alt kümesi (üretim çapında ürün üretim kipindedir)
+        self._write_support(cnt["opportunity"], cnt["valid_Q0"], scope="pilot_subset", n_scenes=len(sel))
+        self.resource["peak_memory_bytes_after_pilot"] = peak_memory_bytes()
+
+    def _write_support(self, opp: np.ndarray, val: np.ndarray, *, scope: str, n_scenes: int) -> None:
+        """Gözlem fırsatı / geçerli gözlem sayısı / oranı + destek çokgeni. Payda: kapsama içindeki fırsatlar
+        (kapsam dışı hücre payda DEĞİLDİR; NoData). Sahip kararıyla dışarıda tutulan sahneler ne paya ne paydaya girer."""
         if not np.all(val <= opp):
             raise CP01Error("support_invariant_violation")
+        label = "pilot subset" if scope == "pilot_subset" else "all production scenes"
         frac = np.full(opp.shape, np.nan, dtype=np.float32)
         nz = opp > 0
         frac[nz] = (val[nz].astype(np.float64) / opp[nz].astype(np.float64)).astype(np.float32)
         vcount = np.where(nz, val, np.uint16(65535)).astype(np.uint16)
-        stags = {"SUPPORT_SCOPE": f"pilot_subset:{len(sel)}_scenes", "PROFILE": "Q0", "THERMALIS_GRID_ID": self.grid.grid_id}
+        stags = {"SUPPORT_SCOPE": f"{scope}:{n_scenes}_scenes", "PROFILE": "Q0", "THERMALIS_GRID_ID": self.grid.grid_id}
         write_geotiff(self.work / "coverage/observation_opportunity_count.tif", opp, self.grid, nodata=65535,
                       valid_mask=None, tags={**stags, "UNITS": "count"}, predictor=2,
-                      band_description="observation opportunities (verified acquisition footprint), pilot subset")
+                      band_description=f"observation opportunities (verified acquisition footprint), {label}")
         write_geotiff(self.work / "coverage/valid_observation_count.tif", vcount, self.grid, nodata=65535,
                       valid_mask=None, tags={**stags, "UNITS": "count", "NODATA_RULE": "65535 where opportunity == 0"},
-                      predictor=2, band_description="Q0-valid observations, pilot subset")
+                      predictor=2, band_description=f"Q0-valid observations, {label}")
         write_geotiff(self.work / "coverage/valid_observation_fraction.tif", frac, self.grid, nodata=float("nan"),
                       valid_mask=nz, tags={**stags, "UNITS": "1", "NODATA_RULE": "NaN where opportunity == 0"},
-                      predictor=3, band_description="Q0-valid / opportunity, pilot subset")
+                      predictor=3, band_description=f"Q0-valid / opportunity, {label}")
         write_grid_window(self.work / "evidence" / "grid_window.gpkg", self.grid)
         usup = write_support_polygon(self.work / "coverage" / "observation_support.gpkg", nz, self.grid,
                                      layer="observation_support",
-                                     semantics="union of observation opportunity over the pilot subset")
+                                     semantics=f"union of observation opportunity over the {label}")
         self.support_outputs = [
             {"item": "observation_opportunity_count", "path": "coverage/observation_opportunity_count.tif", "kind": "raster",
-             "band": 1, "quantity": "observation_count", "unit": "1", "nodata": 65535, "scope": "pilot_subset"},
+             "band": 1, "quantity": "observation_count", "unit": "1", "nodata": 65535, "scope": scope},
             {"item": "valid_observation_count", "path": "coverage/valid_observation_count.tif", "kind": "raster", "band": 1,
-             "quantity": "observation_count", "unit": "1", "nodata": 65535, "profile": "Q0", "scope": "pilot_subset"},
+             "quantity": "observation_count", "unit": "1", "nodata": 65535, "profile": "Q0", "scope": scope},
             {"item": "valid_observation_fraction", "path": "coverage/valid_observation_fraction.tif", "kind": "raster",
              "band": 1, "quantity": "valid_observation_fraction", "unit": "1", "nodata": "NaN + internal mask",
-             "profile": "Q0", "scope": "pilot_subset"},
+             "profile": "Q0", "scope": scope},
             {"item": "grid_window", "path": "evidence/grid_window.gpkg", "kind": "vector", "layers": ["grid_window"],
              "quantity": "registered_grid_window", "note": "outline of the registered analysis grid (PROVISIONAL extent)"},
             {"item": "observation_support", "path": "coverage/observation_support.gpkg", "kind": "vector",
              "layers": ["observation_support"], "quantity": "observation_opportunity_extent", "cells": usup["cells"],
-             "polygons": usup["polygons"], "scope": "pilot_subset",
+             "polygons": usup["polygons"], "scope": scope,
              "note": "exact cell-edge polygon of cells with >=1 observation opportunity; not an administrative boundary"}]
-        self.support_summary = {"scope": "pilot_subset", "scenes": len(sel), "profile": "Q0",
+        n_grid = int(opp.size)
+        self.support_summary = {"scope": scope, "scenes": n_scenes, "profile": "Q0",
                                 "cells_with_opportunity": int(nz.sum()), "max_opportunity": int(opp.max()),
                                 "cells_zero_valid_with_opportunity": int(np.count_nonzero(nz & (val == 0))),
                                 "fraction_range": [float(np.nanmin(frac)), float(np.nanmax(frac))] if nz.any() else None,
                                 "invariants": {"valid_le_opportunity": True, "fraction_in_0_1": bool(np.all((frac[nz] >= 0) & (frac[nz] <= 1)))},
                                 "persistent_gap_mask": {"produced": False,
                                                         "nonproduction_reason": "persistent source-gap classification requires causal evidence (ASTER GED coverage) not available through DATA; candidates are reported as unresolved source gaps in evidence/gap_diagnostics.json"}}
-        self.resource["peak_memory_bytes_after_pilot"] = peak_memory_bytes()
+        if scope != "pilot_subset":
+            self.support_summary["denominators"] = {
+                "grid_cells": n_grid,
+                "outside_footprint_cells": int(np.count_nonzero(~nz)),
+                "cells_with_opportunity": int(nz.sum()),
+                "cells_with_opportunity_and_zero_valid": int(np.count_nonzero(nz & (val == 0))),
+                "total_opportunities": int(opp.sum(dtype=np.int64)),
+                "total_valid_q0": int(val.sum(dtype=np.int64)),
+                "total_invalid_in_opportunity": int(opp.sum(dtype=np.int64) - val.sum(dtype=np.int64)),
+                "held_out_scenes_not_in_numerator_or_denominator": [r["product_id"] for r in self.records if held_out(r)],
+                "outside_domain": "not applied in the run (grid-wide); the administrative-domain breakdown is in the presentation normalization record",
+                "rule": "fraction = valid_Q0 / opportunity where opportunity > 0; NaN (NoData) where opportunity == 0"}
+
+    # ---------------------------------------------------------------------------------------------------------------
+    # Üretim kipi: tüm uygun sahneler (pilot seçimi yok), sahne çıktıları akışta yazılır, arşiv çapında destek
+    def _write_scene_outputs(self, rec: Mapping[str, Any], d: Mapping[str, np.ndarray]) -> list[dict[str, Any]]:
+        pid = rec["product_id"]
+        spec = self.scene_spec(rec)
+        tags = {"THERMALIS_RESULT_ID": spec.result_id(), "THERMALIS_GRID_ID": self.grid.grid_id,
+                "PRODUCT_ID": pid, "OBSERVATION_ID": rec["observation_id"],
+                "ACQUISITION_DATETIME_UTC": rec["acquisition_datetime_utc"], "SPACECRAFT": rec["spacecraft"]}
+        lst_rel, qa_rel = f"lst_scene/{pid}.tif", f"qa_scene/{pid}_qa.tif"
+        write_geotiff(self.work / lst_rel, d["lst"], self.grid, nodata=float("nan"), valid_mask=d["valid_Q0"],
+                      tags={**tags, "UNITS": "degC", "QUANTITY": "land_surface_temperature",
+                            "VALUES": "Q0-valid cells; Q1/Q2 via qa_scene bitmask", "METHOD_SHA256": self.method_sha},
+                      predictor=3, band_description="LST degC (Q0 support)")
+        write_geotiff(self.work / qa_rel, d["reasons"], self.grid, nodata=int(L2.QA_NODATA), valid_mask=None,
+                      tags={**tags, "QA_SCHEMA": L2.QA_SCHEMA_ID}, predictor=2,
+                      band_description=f"{L2.QA_SCHEMA_ID} UInt32 reason bitmask")
+        sup_rel = f"coverage/scenes/{pid}_acquisition_support.gpkg"
+        sup = write_support_polygon(self.work / sup_rel, d["opportunity"], self.grid, layer="acquisition_support",
+                                    semantics="scene observation opportunity (inside source raster and "
+                                              "QA_PIXEL fill bit 0); not an administrative boundary or coastline")
+        outs = [{"item": "lst_scene", "path": lst_rel, "kind": "raster", "band": 1, "quantity": "land_surface_temperature",
+                 "unit": "degC", "nodata": "NaN + internal mask", "profile_values": "Q0", "product_id": pid},
+                {"item": "qa_scene", "path": qa_rel, "kind": "raster", "band": 1, "quantity": "quality_reason_bitmask",
+                 "unit": "1", "schema": L2.QA_SCHEMA_ID, "nodata": int(L2.QA_NODATA), "product_id": pid},
+                {"item": "acquisition_support", "path": sup_rel, "kind": "vector", "layers": ["acquisition_support"],
+                 "quantity": "scene_observation_opportunity_extent", "cells": sup["cells"], "polygons": sup["polygons"],
+                 "note": "exact cell-edge polygon of this scene's observation opportunity on the registered grid; "
+                         "data-coverage layer for maps, not an administrative boundary or coastline", "product_id": pid}]
+        for prof in ("Q1", "Q2"):
+            ex = (d["valid_Q0"] & ~d[f"valid_{prof}"]).astype(np.uint8)
+            ex_rel = f"qa_scene/{pid}_{prof.lower()}_exclusion.tif"
+            write_geotiff(self.work / ex_rel, ex, self.grid, nodata=255, valid_mask=None,
+                          tags={**tags, "QA_SCHEMA": L2.QA_SCHEMA_ID, "PROFILE": prof,
+                                "VALUES": f"1 = Q0-valid cell excluded by {prof}; 0 otherwise"},
+                          predictor=2, band_description=f"{prof} exclusion of Q0-valid cells (internal QA)")
+            outs.append({"item": f"{prof.lower()}_exclusion", "path": ex_rel, "kind": "raster", "band": 1,
+                         "quantity": "profile_exclusion_mask", "unit": "1", "profile": prof, "internal_qa": True,
+                         "cells": int(ex.sum()), "derived_from": "qa_scene bitmask", "product_id": pid})
+        for o in outs:
+            o["sha256"] = sha256_file(self.work / o["path"])
+            o["bytes"] = (self.work / o["path"]).stat().st_size
+        return outs
+
+    def _reuse_index(self) -> dict[str, tuple[Path, dict[str, Any], dict[str, str]]]:
+        if hasattr(self, "_reuse_idx"):
+            return self._reuse_idx
+        idx: dict[str, tuple[Path, dict[str, Any], dict[str, str]]] = {}
+        for run in self.reuse_runs:
+            try:
+                man = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+                files = {f["path"]: f["sha256"] for f in man["files"]}
+                summ = json.loads((run / "run_summary.json").read_text(encoding="utf-8"))
+                if man.get("run_id") != run.name or summ.get("production_mode") != "production":
+                    continue
+                if sha256_file(run / "evidence" / "scene_metrics.json") != files.get("evidence/scene_metrics.json"):
+                    self.reuse_report["rejected"].append({"run": run.name, "reason": "scene_metrics_integrity"})
+                    continue
+                for m in json.loads((run / "evidence" / "scene_metrics.json").read_text(encoding="utf-8"))["scenes"]:
+                    if m.get("scene_key") and m.get("outputs"):
+                        idx.setdefault(m["scene_key"], (run, m, files))
+            except (OSError, ValueError, KeyError):
+                self.reuse_report["rejected"].append({"run": run.name, "reason": "unreadable_run"})
+        self._reuse_idx = idx
+        return idx
+
+    def _try_reuse(self, rec: Mapping[str, Any], key: str) -> tuple[dict[str, Any], dict[str, np.ndarray]] | None:
+        """Doğrulanmış yürütmeler arası yeniden kullanım: aynı hesap kimliği (sahne anahtarı), önceki manifestle
+        eşleşen çıktı SHA-256'ları ve QA bit maskesinden yeniden türetilen sayımların kayıtlı metriklerle eşleşmesi.
+        Herhangi bir uyuşmazlıkta sahne yeniden HESAPLANIR (sessiz kabul yok)."""
+        pid = rec["product_id"]
+        hit = self._reuse_index().get(key)
+        if hit is None:
+            return None
+        run, m, files = hit
+        try:
+            for o in m["outputs"]:
+                src = run / o["path"]
+                if files.get(o["path"]) != o["sha256"] or sha256_file(src) != o["sha256"]:
+                    raise CP01Error("reuse_output_integrity", o["path"])
+            gdal = _gdal()
+            qa = next(o for o in m["outputs"] if o["item"] == "qa_scene")
+            ds = gdal.Open(str(run / qa["path"]), gdal.GA_ReadOnly)
+            reasons = ds.GetRasterBand(1).ReadAsArray().astype(np.uint32)
+            ds = None
+            opp = (reasons & L2.BIT["OUTSIDE_FOOTPRINT"]) == 0
+            d = {"reasons": reasons, "opportunity": opp,
+                 **{f"valid_{p}": L2.profile_valid(reasons, p) for p in PROFILE_IDS},
+                 "clear_opportunity": opp & ((reasons & OBSCURING) == 0),
+                 "st_fill": (reasons & L2.BIT["ST_FILL"]) != 0, "emis_missing": (reasons & L2.BIT["EMIS_MISSING"]) != 0}
+            if int(opp.sum()) != m["opportunity_cells"] or any(
+                    int(d[f"valid_{p}"].sum()) != m["profiles"][p]["valid_cells"] for p in PROFILE_IDS):
+                raise CP01Error("reuse_derivation_mismatch", pid)
+            for o in m["outputs"]:
+                dst = self.work / o["path"]
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                if dst.exists():
+                    dst.unlink()
+                try:
+                    os.link(run / o["path"], dst)   # değişmez yürütme dosyası: sabit bağlantı (aynı birim), yoksa kopya
+                except OSError:
+                    shutil.copy2(run / o["path"], dst)
+        except (CP01Error, OSError, StopIteration) as exc:
+            self.reuse_report["rejected"].append({"product_id": pid, "run": run.name,
+                                                  "reason": getattr(exc, "code", type(exc).__name__)})
+            return None
+        self.reuse_report["reused"].append({"product_id": pid, "from_run": run.name})
+        metrics = {k: v for k, v in m.items() if k not in ("elapsed_s",)}
+        return metrics, d
+
+    def stage_production(self) -> None:
+        self._check_cancel()
+        elig = [r["product_id"] for r in self.records if r["eligible"]]
+        missing = [p for p in elig if not self.scene_metrics.get(p, {}).get("outputs")]
+        if missing:
+            raise CP01Error("production_scene_outputs_missing", missing[:5])
+        self.pilot_outputs = {p: self.scene_metrics[p]["outputs"] for p in elig}
+        self.selection = {**self.selection, "selected": elig, "production": True,
+                          "note": "production mode: every eligible scene (no pilot selection)"}
+        self._write_support(self.acc["opportunity"], self.acc["valid_Q0"], scope="all_production_scenes",
+                            n_scenes=len(elig))
+        self.resource["peak_memory_bytes_after_outputs"] = peak_memory_bytes()
 
     # ---------------------------------------------------------------------------------------------------------------
     def stage_records(self) -> None:
         da = derived_access({self.pin.dataset_id: self.access_class, f"upstream:{self.g['grid_result_id']}": self.g["grid_result_access"]})
         self.derived = da
         lic = "USGS Landsat Collection 2 (public domain; retain USGS attribution); derived access per CP00 policy"
-        lims = list(self.protocol["limitations"]) + [
-            "pilot result: scientific status EXPERIMENTAL pending owner Gate 1 review; no production profile selected",
-            "ST-RANGE-01 pending owner decision", "no independent LST validation data"]
+        if self.mode == "production":
+            d3 = (self.cp01_decisions.get("decisions") or {}).get("CP01-D3") or {}
+            lims = list(self.protocol["limitations"]) + list(d3.get("limitations") or []) + [
+                "production result: scientific status EXPERIMENTAL until the owner records acceptance in the "
+                "accepted-result registry; canonical profile Q0 (CP01-D1); Q1/Q2 are internal QA masks only",
+                "no independent LST validation data"]
+        else:
+            lims = list(self.protocol["limitations"]) + [
+                "pilot result: scientific status EXPERIMENTAL pending owner Gate 1 review; no production profile selected",
+                "ST-RANGE-01 pending owner decision", "no independent LST validation data"]
         recs = []
         for pid in self.selection["selected"]:
             rec = next(r for r in self.records if r["product_id"] == pid)
@@ -1230,16 +1510,19 @@ class CP01Run:
         # pilot gözlem desteği (yalnız pilot alt kümesi; üretim çapında destek ürünü Kapı 1 yetkisi ister)
         sel_recs = [next(r for r in self.records if r["product_id"] == pid) for pid in self.selection["selected"]]
         pins = tuple(sorted({p for rr in sel_recs for p in self.scene_spec(rr).inputs}, key=lambda p: canonical_json(p.as_dict())))
+        prod = self.mode == "production"
+        scope = "all_production_scenes" if prod else "pilot_subset"
         sspec = ResultSpec(analysis_id=ANALYSIS_ID, checkpoint_id=CHECKPOINT, subtask_id="observation_support",
-                           metric_id="pilot_observation_support", city_id=self.city_id, quantity="observation_count",
+                           metric_id="archive_observation_support" if prod else "pilot_observation_support",
+                           city_id=self.city_id, quantity="observation_count",
                            unit="1", spatial_support="registered grid cell", evidence_kind="derived", inputs=pins,
                            upstream_result_ids=tuple(sorted([x["result_id"] for x in recs] + [self.g["grid_result_id"]])),
-                           method={"method_sha256": self.method_sha, "scope": "pilot_subset", "profile": "Q0"},
+                           method={"method_sha256": self.method_sha, "scope": scope, "profile": "Q0"},
                            grid_ref=self.grid.grid_id, crs_ref=self.grid.crs_ref,
                            temporal={"scenes": sorted(self.selection["selected"])}, code=self.code, environment=self.env)
         sr = result_record(sspec, run_id=self.run_id, status="EXPERIMENTAL", outputs=self.support_outputs,
                            coverage={k: self.support_summary[k] for k in ("scenes", "cells_with_opportunity", "max_opportunity")},
-                           limitations=lims + ["pilot subset only (deterministic stratified selection); not a production-wide support product"],
+                           limitations=lims + ([] if prod else ["pilot subset only (deterministic stratified selection); not a production-wide support product"]),
                            license_note=lic, gate=self.gate)
         sr["derived_access"] = da
         recs.append(sr)
@@ -1306,13 +1589,25 @@ class CP01Run:
         self.resource.update({"peak_memory_bytes": peak_memory_bytes(), "bytes_materialized_verified": self.bytes_materialized,
                               "output_sizes": sizes})
         fps = sorted(r["computation_fingerprint"] for r in self.result_records)
+        prod = {}
+        if self.mode == "production":
+            from ..checkpoints import CheckpointRegistry, decision_hashes
+            creg = CheckpointRegistry()
+            refs = sorted({d for p in creg.products(CHECKPOINT).values() for d in p["decisions"]})
+            prod = {"implementation": creg.implementation_identity(CHECKPOINT, city_id=self.city_id),
+                    "decisions": decision_hashes(refs, self.city_id),
+                    "owner_exclusions": self.exclusions, "reuse": self.reuse_report,
+                    "production_scenes": len(self.selection["selected"])}
         summary = {"run_id": self.run_id, "city_id": self.city_id, "checkpoint": CHECKPOINT,
+                   "production_mode": self.mode, "execution_mode": self.execution_mode, **prod,
                    "implementation_acceptance": tech, "review_required": review, "scientific_status": "EXPERIMENTAL",
                    "approval_status": "PENDING_OWNER_REVIEW", "gate": {k: self.gate[k] for k in ("ceiling", "approval_allowed", "constraints")},
                    "derived_access": self.derived, "publication_id": None,
-                   "inventory": self.inventory_ev["reconciliation"], "pilot": self.selection["selected"],
+                   "inventory": self.inventory_ev["reconciliation"],
+                   "pilot": self.selection["selected"] if self.mode == "pilot" else None,
                    "computation_fingerprints": fps, "method_sha256": self.method_sha, "code": self.code, "environment": self.env,
-                   "git": git_provenance(), "cp00": {k: self.g[k] for k in ("cp00_run_id", "grid_result_id", "grid_registry_sha256")},
+                   "git": git_provenance(), "cp00": {k: self.g.get(k) for k in ("cp00_run_id", "grid_result_id", "grid_registry_sha256",
+                                                                               "cp00_results", "cp00_manifest_sha256")},
                    "grid_id": self.grid.grid_id, "started_at": started, "finished_at": _now(),
                    "stage_timings_s": self.timings, "resources": self.resource, "platform": platform.system()}
         write_json(self.work / "run_summary.json", summary)
@@ -1566,6 +1861,30 @@ def acceptance_checks(run: CP01Run) -> list[dict[str, Any]]:
     disp = sum(m["disputed_range"]["cells_otherwise_q0_eligible"] for m in ms)
     # protokol: sıfır olmayan sayı yöntem kabulünden önce SAHİP İNCELEMESİ ister → ayrı sonuç (geçti sayılmaz, uygulama
     # hatası da değildir); run_summary.review_required içinde öne çıkarılır
-    add("DSP-01", "disputed ST DN (61441-65535) in otherwise-eligible cells (ST-RANGE-01)", "reported; owner review if > 0",
-        disp, REVIEW_REQUIRED if disp else True, "data_reconciliation")
+    d3 = ((run.cp01_decisions or {}).get("decisions") or {}).get("CP01-D3") or {}
+    if run.mode == "production" and d3.get("status") == "ACCEPTED" and any("ST-RANGE-01" in x for x in d3.get("limitations", [])):
+        disp_result: bool | str = True  # CP01-D3: sahip ST-RANGE-01 hücrelerini bayraklı sınırlılık olarak kabul etti
+    else:
+        disp_result = REVIEW_REQUIRED if disp else True
+    add("DSP-01", "disputed ST DN (61441-65535) in otherwise-eligible cells (ST-RANGE-01)",
+        "reported; owner review if > 0" if run.mode == "pilot" else "reported; flagged limitation per CP01-D3",
+        disp, disp_result, "data_reconciliation")
+    if run.mode == "production":
+        held = sorted(r["product_id"] for r in run.records if held_out(r))
+        outs = set(run.pilot_outputs)
+        add("EXC-01", "owner exclusions enforced by exact identity; held-out products produce no outputs",
+            "no held-out product in outputs", {"held_out": held}, not (set(held) & outs))
+        need = {"lst_scene", "qa_scene", "q1_exclusion", "q2_exclusion", "acquisition_support"}
+        elig = [r["product_id"] for r in run.records if r["eligible"]]
+        ok = all(need <= {o["item"] for o in run.pilot_outputs.get(p, [])}
+                 and all(o.get("sha256") for o in run.pilot_outputs.get(p, [])) for p in elig)
+        add("OUT-01", "every eligible scene has LST, QA bitmask, internal Q1/Q2 masks and support polygon (SHA-256 recorded)",
+            f"{len(elig)} scenes", len([p for p in elig if p in outs]), ok and set(elig) == outs)
+        den = run.support_summary.get("denominators") or {}
+        tot_o = sum(run.scene_metrics[p]["opportunity_cells"] for p in elig)
+        tot_v = sum(run.scene_metrics[p]["profiles"]["Q0"]["valid_cells"] for p in elig)
+        add("SUP-02", "archive-wide count denominators reconcile with per-scene metrics",
+            {"total_opportunities": tot_o, "total_valid_q0": tot_v},
+            {k: den.get(k) for k in ("total_opportunities", "total_valid_q0")},
+            den.get("total_opportunities") == tot_o and den.get("total_valid_q0") == tot_v)
     return rows

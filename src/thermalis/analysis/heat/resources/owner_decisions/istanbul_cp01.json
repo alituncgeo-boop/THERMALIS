@@ -1,0 +1,83 @@
+{
+ "schema": "thermalis.analysis.heat.owner-decisions/1",
+ "analysis_id": "HEAT",
+ "city_id": "istanbul",
+ "checkpoint": "CP01",
+ "decided_at": "2026-12-07",
+ "decided_by": "owner",
+ "basis": {
+  "directive": "THERMALIS ANALYSIS - Permanent Scientific Execution Architecture & CP01 Production Readiness (2026-12-07), section 9-11",
+  "prior_directive": "THERMALIS HEAT - CP01 Final Targeted Closure Before Permanent Production (2026-12-07)",
+  "reviewed_run": "cp01-20261207T063837Z-62b450",
+  "closure_report_sha256": "78af41b15ffe9dfed72c3075a3cd9d752cfcacf27f514e1f29b04cf420608066"
+ },
+ "scope_note": "These decisions configure CP01 production. They are not scientific acceptance of any CP01 production result; acceptance is a separate owner decision recorded in the accepted-result registry.",
+ "decisions": {
+  "CP01-D1": {
+   "status": "ACCEPTED",
+   "subject": "canonical quality profile",
+   "decision": "Q0 is the canonical CP01 LST profile; Q1 and Q2 remain internal QA masks (qa_scene bitmask and profile exclusion masks); no Q1/Q2 atlases are produced",
+   "canonical_profile": "Q0",
+   "internal_profiles": ["Q1", "Q2"],
+   "atlases": {"Q0": true, "Q1": false, "Q2": false},
+   "statement": "Q0 is chosen as the canonical support; it is not claimed to be more accurate than Q1 or Q2",
+   "limitations": []
+  },
+  "CP01-D2": {
+   "status": "ACCEPTED",
+   "subject": "exclusion of one exact Landsat product",
+   "decision": "exclude exactly LC08_L2SP_180031_20130628_20200912_02_T1 from CP01 production (undetected, QA_PIXEL-unflagged optically thick cloud over most of the administrative domain)",
+   "excluded_products": [
+    {
+     "product_id": "LC08_L2SP_180031_20130628_20200912_02_T1",
+     "observation_id": "LANDSAT_8|WRS2:180031|2013-06-28T08:47:21.2819040Z",
+     "processing_date_utc": "2020-09-12T17:52:29Z",
+     "dataset_id": "THERMALIS_DATA/HD02_LANDSAT_LST/ISTANBUL_180031/SCENES",
+     "dataset_version": "1.0.0-rc1",
+     "member_sha256": {
+      "ST_B10": "3474a890c7de5641f70b74b2edc8e000d80b1fba8629aa86e8cfbe7a159dc78c",
+      "QA_PIXEL": "f38cd8faa7a9f83f43b6202e8ab02904faeff275a8229c236684d46c109a22cd"
+     },
+     "reason_code": "undetected_cloud_validity_failure",
+     "evidence": [
+      {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/investigation_20130628/recommendation.json", "sha256": "66a1044f1d56a9758e15511739a6042ed4a00399249977284b820f8a4029b778"},
+      {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/investigation_20130628/raster_evidence.json", "sha256": "800198a477970af37b2acd7144a7718a7bb00eadb42c166501a8ad1b3ce2f980"},
+      {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/investigation_20130628/meteo_evidence.json", "sha256": "36e45bc040915b9ebda8a25ba8d3280f11888a2cfe8222a4bfb5970c5e07b3ba"}
+     ]
+    }
+   ],
+   "binding": "the exclusion applies only when product_id AND the recorded member SHA-256 values match; a matching product_id with different member content fails the run (identity conflict) instead of being silently excluded or included",
+   "reprocessed_product_policy": "a different product_id for the same observation_id (USGS reprocessing) is not excluded by this decision; it is held out of production as PENDING_OWNER_EVALUATION and reported, until the owner evaluates it",
+   "generic_rules": "no date-based, temperature-based or threshold-based exclusion is defined",
+   "limitations": []
+  },
+  "CP01-D3": {
+   "status": "ACCEPTED",
+   "subject": "preserved limitations",
+   "decision": "the following limitations stay attached to CP01 production results; no gap filling is performed",
+   "limitations": [
+    "ST-RANGE-01: 13 grid cells in the disputed ST_B10 DN range remain flagged (not interpreted as valid LST)",
+    "persistent source-gap candidates remain unresolved (causal ASTER GED evidence not available through DATA); no gap filling",
+    "single WRS-2 path/row 180/031 coverage: cells outside the acquisition footprint are never observed and are reported as outside-footprint, not as missing data",
+    "OD-2 v2 family restrictions apply: fit for city-scale thermal mapping only; no family is released from the cross_crs ceiling by this decision",
+    "source uncertainties: ST_QA is a product uncertainty estimate, not independent validation error; no independent LST validation data"
+   ]
+  },
+  "CP01-D4": {
+   "status": "ACCEPTED",
+   "subject": "Istanbul display normalization",
+   "decision": "one shared display range 15-55 degC for all Istanbul CP01 LST maps; display only (GeoTIFF values never altered; under/over use the end colours)",
+   "range_degC": [15, 55],
+   "rule": "smallest whole-degree common range with each per-scene tail (below and above) <= 5% of that scene's administrative-domain Q0-valid cells",
+   "rule_parameters": {"tail_fraction_max": 0.05, "histogram_bin_degC": 0.1, "histogram_start_degC": -40.0, "rounding": "floor/ceil to whole degC"},
+   "scene_set": "all production-eligible scenes after CP01-D2 (80 for the reviewed inventory)",
+   "domain": "CP00 admin_union_domain via the OD-2 v2 authorized operation",
+   "evidence": [
+    {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/final/final_normalization.json", "sha256": "d49e932217861af68c457da3cd2563e9f4d6e2fd257c2c6519b4dea5c7b1452c"},
+    {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/final/domain_q0_hist_per_scene_0p1C.npz", "sha256": "f68d422a18d7d75dff0885449b83771a148bd2dde34db0ab3227f56bf3cadb53"}
+   ],
+   "change_policy": "a different range requires a proposed configuration (computed by the same rule) and a new owner approval; production never changes the approved range by itself",
+   "limitations": []
+  }
+ }
+}

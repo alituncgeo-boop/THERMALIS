@@ -1,0 +1,137 @@
+/** HEAT çalışma alanı: API tipleri + saf yardımcılar (testli). Sayı/sonuç üretilmez; yalnız sunucu kaydı gösterilir. */
+
+export interface HeatEntry {
+  entry_id: string;
+  checkpoint: string;
+  run_id: string;
+  state: string;
+  production_mode: string | null;
+  created_at: string;
+  owner_decision: { decision: string; decided_by: string; decided_at: string; status?: string } | null;
+  publication_status: string;
+  stale_flags: unknown[];
+  origin: { kind: string; presentation_id?: string } | null;
+}
+
+export interface HeatCheckpoint {
+  checkpoint: string;
+  status: "implemented" | "unimplemented";
+  title: string;
+  line: string | null;
+  prerequisites: string[];
+  execution_modes: string[];
+  current_entry: string | null;
+  entries: HeatEntry[];
+}
+
+export interface HeatOverview {
+  city_id: string;
+  registry_version: number;
+  checkpoints: HeatCheckpoint[];
+  active_job: HeatJob | null;
+  publication: string;
+}
+
+export interface StaleReason {
+  product: string;
+  code: string;
+  detail: unknown;
+}
+
+export interface StaleProduct {
+  stale: boolean;
+  reasons: StaleReason[];
+  unverifiable: string[];
+}
+
+export interface StaleEval {
+  entry_id: string;
+  state?: string;
+  stale: boolean | null;
+  products: Record<string, StaleProduct>;
+  error?: string;
+}
+
+export interface StaleReport {
+  offline: boolean;
+  checkpoints: { CP00?: StaleEval; CP01?: StaleEval[] };
+}
+
+export interface HeatPlan {
+  status: "ready" | "blocked";
+  error?: string;
+  detail?: unknown;
+  execution_mode?: string;
+  up_to_date?: boolean;
+  reuse_runs?: string[];
+  prerequisites?: { cp00_entry: string; cp00_run_id: string; cp00_stale_products: Record<string, StaleReason[]> };
+}
+
+export interface HeatJob {
+  job_id: string;
+  checkpoint: string;
+  kind: string;
+  state: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  progress: { stage?: string; done?: number | null; total?: number | null; current?: string } | null;
+  error: { code: string } | null;
+}
+
+export interface HeatMapItem {
+  map_id: string;
+  item: string;
+  validation_status: string;
+  qa_status: string | null;
+  locales: string[];
+}
+
+export interface HeatPresentation {
+  state: "none" | "present";
+  presentation_id?: string;
+  maps?: HeatMapItem[];
+  record?: { normalization?: { status: string; approved_range_degC: number[] }; compositions?: { principal_compositions: number } };
+}
+
+export const STALE_CODES = [
+  "method_implementation_changed", "owner_decision_changed", "source_version_changed", "source_content_changed",
+  "scene_added", "scene_removed", "member_content_changed", "parameters_changed", "spatial_grid_contract_changed",
+  "presentation_config_changed", "upstream_changed", "upstream_stale",
+] as const;
+
+export const ENTRY_STATES = [
+  "historical", "candidate", "technically_validated", "owner_accepted", "accepted_with_limitations", "rejected",
+  "superseded", "stale",
+] as const;
+
+export const JOB_STATES = ["queued", "running", "completed", "failed", "cancelled", "up_to_date", "interrupted"] as const;
+
+/** Bilinen kod → çeviri anahtarı; bilinmeyen kod güvenli bir genel anahtara düşer (uydurma metin yok). */
+export function codeKey(prefix: string, code: string | null | undefined, known: readonly string[]): string {
+  return `${prefix}.${code && known.includes(code) ? code : "unknown"}`;
+}
+
+/** Bir checkpoint'in ekranda gösterilen durumu: uygulanmamış / kabul / aday / sonuç yok. */
+export function checkpointState(cp: HeatCheckpoint): "unimplemented" | "accepted" | "candidate" | "no_result" {
+  if (cp.status !== "implemented") return "unimplemented";
+  const cur = cp.entries.find((e) => e.entry_id === cp.current_entry);
+  if (cur && (cur.state === "owner_accepted" || cur.state === "accepted_with_limitations")) return "accepted";
+  if (cp.entries.some((e) => e.state === "candidate" || e.state === "technically_validated")) return "candidate";
+  return "no_result";
+}
+
+/** STALE ürünleri (yalnız gerekçesi olanlar), ürün adına göre sıralı. */
+export function staleProducts(ev: StaleEval | undefined): { product: string; codes: string[] }[] {
+  if (!ev) return [];
+  return Object.entries(ev.products)
+    .filter(([, p]) => p.reasons.length > 0)
+    .map(([product, p]) => ({ product, codes: [...new Set(p.reasons.map((r) => r.code))].sort() }))
+    .sort((a, b) => a.product.localeCompare(b.product));
+}
+
+export function progressFraction(job: HeatJob | null): number | null {
+  const p = job?.progress;
+  if (!p || p.done == null || !p.total) return null;
+  return Math.max(0, Math.min(1, p.done / p.total));
+}

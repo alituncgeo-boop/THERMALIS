@@ -1,0 +1,52 @@
+{
+ "schema": "thermalis.analysis.checkpoint-implementations/1",
+ "analysis_id": "HEAT",
+ "note": "Implementation declarations only. Checkpoint identity, titles, result families and declared scientific dependencies come from methodology.json (not repeated here); checkpoints without a declaration are UNIMPLEMENTED.",
+ "implementations": {
+  "CP00": {
+   "implementation_version": "1",
+   "runner": {"module": "thermalis.analysis.heat.cp00", "class": "CP00Run"},
+   "computation_modules": ["cp00.py", "crs.py", "geometry.py", "grids.py", "numerics.py", "contracts.py", "dependencies.py", "resources/methodology.json"],
+   "shared_modules": ["acceptance.py", "data_client.py", "cli.py"],
+   "city_config_sections": {"exclude": ["cp01"]},
+   "inputs": {"kind": "data_sources", "roles": ["admin_boundaries", "sea_areas", "inland_water_bodies", "dsm"], "contract": "city config sources; DATA /api/data/v1 pinned versions"},
+   "outputs": {"contract": "thermalis.analysis.heat.result/1", "families": ["CP00.admin_units", "CP00.domain", "CP00.crs_registry", "CP00.grids"], "files": ["grid_registry.json", "spatial_reference.gpkg", "evidence/results.json", "acceptance.json", "manifest.json"]},
+   "execution_modes": ["initial", "full"],
+   "production_modes": ["standard"],
+   "validation": {"kind": "acceptance_checks", "file": "acceptance.json"},
+   "result_discovery": {"runs_root": "HEAT/{city}/CP00/runs", "index": "runs_index.json", "summary": "run_summary.json"},
+   "presentation": {"capabilities": []},
+   "owner_acceptance": {"source": "closure_record", "closure_dir": "HEAT/{city}/CP00/closure"},
+   "publication": {"status": "NOT_AUTHORIZED", "restrictions": ["RESTRICTED-derived outputs stay local", "no R2 publication without a separate owner authorization"]},
+   "products": {
+    "CP00.admin_units": {"decisions": ["{city}/OD-5", "{city}/OD-6", "{city}/OD-7", "{city}/OD-8", "{city}/OD-9"], "upstream": [], "sources": "all"},
+    "CP00.domain": {"decisions": ["{city}/OD-4", "{city}/OD-5", "{city}/OD-6", "{city}/OD-8", "{city}/OD-9"], "upstream": [], "sources": "all"},
+    "CP00.crs_registry": {"decisions": ["{city}/OD-1", "{city}/OD-2", "{city}/OD-8", "{city}/OD-9"], "upstream": [], "sources": "none"},
+    "CP00.grids": {"decisions": ["{city}/OD-1", "{city}/OD-3", "{city}/OD-8", "{city}/OD-9"], "upstream": [], "sources": "none"}
+   }
+  },
+  "CP01": {
+   "implementation_version": "2",
+   "runner": {"module": "thermalis.analysis.heat.cp01", "class": "CP01Run"},
+   "computation_modules": ["cp01.py", "landsat_l2.py", "contracts.py", "numerics.py", "crs.py", "grids.py", "resources/cp01_protocol.json", "resources/cp01_references.json"],
+   "normalization_modules": ["normalization.py", "domain.py"],
+   "shared_modules": ["acceptance.py", "data_client.py", "cli.py", "lifecycle.py"],
+   "city_config_sections": {"include": ["cp01"]},
+   "inputs": {"kind": "data_collection", "roles": ["landsat_l2sp_st"], "contract": "DATA collection members verified against collection SHA-256; no direct R2 access"},
+   "outputs": {"contract": "thermalis.analysis.heat.result/1", "families": ["CP01.scene_lst"], "files": ["lst_scene/<product>.tif", "qa_scene/<product>_qa.tif", "qa_scene/<product>_q1_exclusion.tif", "qa_scene/<product>_q2_exclusion.tif", "coverage/", "tables/", "source_inventory.parquet", "uncertainty/source_refs.parquet", "evidence/", "manifest.json", "run_summary.json"]},
+   "execution_modes": ["initial", "update", "full", "resume"],
+   "production_modes": ["pilot", "production"],
+   "validation": {"kind": "acceptance_checks", "file": "evidence/checks.json"},
+   "result_discovery": {"runs_root": "HEAT/{city}/CP01/runs", "index": "runs_index.json", "summary": "run_summary.json"},
+   "presentation": {"capabilities": ["lst_scene_map_tr_en", "valid_observation_ratio_map_tr_en"], "policy": "presentation/resources/heat_cp01_presentation.json"},
+   "owner_acceptance": {"source": "accepted_result_registry"},
+   "publication": {"status": "NOT_AUTHORIZED", "restrictions": ["RESTRICTED-derived outputs stay local", "no R2 publication without a separate owner authorization"]},
+   "products": {
+    "CP01.scene_lst": {"decisions": ["{city}/OD-1", "{city}/OD-3", "{city}_cp01/CP01-D1", "{city}_cp01/CP01-D3"], "upstream": ["CP00.grids"], "sources": "scenes"},
+    "CP01.observation_support": {"decisions": ["{city}/OD-1", "{city}/OD-3", "{city}_cp01/CP01-D2", "{city}_cp01/CP01-D3"], "upstream": ["CP00.grids", "CP01.scene_lst"], "sources": "scene_set"},
+    "CP01.display_normalization": {"decisions": ["{city}/OD-2", "{city}_cp01/CP01-D2", "{city}_cp01/CP01-D4"], "upstream": ["CP00.domain", "CP01.scene_lst"], "sources": "scene_set"},
+    "CP01.maps": {"decisions": ["{city}/OD-2", "{city}_cp01/CP01-D1", "{city}_cp01/CP01-D4"], "upstream": ["CP00.admin_units", "CP00.domain", "CP01.scene_lst", "CP01.observation_support", "CP01.display_normalization"], "sources": "none", "presentation": true}
+   }
+  }
+ }
+}

@@ -72,6 +72,22 @@ def _read(path: Path) -> np.ndarray:
     return ds.GetRasterBand(1).ReadAsArray()
 
 
+def type7_bounds(hist: np.ndarray, p: float, start: float, step: float) -> tuple[float, float]:
+    """Histogramdan Hyndman-Fan tip-7 yüzdeliğinin kesin alt/üst sınırı.
+
+    h = (n-1)p, Q = x_k + (h-k)(x_{k+1} - x_k) (0 tabanlı sıralar k = floor(h) ve k+1). Her sıra istatistiği kendi
+    kutusunun [alt, üst) aralığındadır; iki komşu sıranın kutu kenarları aynı ağırlıkla ara değerlenir."""
+    cum = np.cumsum(hist)
+    n = int(cum[-1])
+    h = (n - 1) * p
+    k = int(math.floor(h))
+    frac = h - k
+    i0 = int(np.searchsorted(cum, k + 1))
+    i1 = int(np.searchsorted(cum, min(k + 1, n - 1) + 1))
+    lo0, lo1 = start + i0 * step, start + i1 * step
+    return lo0 + frac * (lo1 - lo0), lo0 + step + frac * (lo1 - lo0)
+
+
 def pooled_range(loaded: dict[str, Any]) -> dict[str, Any]:
     """Politika: tüm pilot sahnelerin Q0-geçerli LST hücrelerinin havuzlanmış tip-7 P02/P98'i, tam °C'ye
     aşağı/yukarı yuvarlanır. Kesin değer yerine 0.001 °C histogram kutusu kullanılır (tam dereceye yuvarlama öncesi)."""
@@ -89,15 +105,8 @@ def pooled_range(loaded: dict[str, Any]) -> dict[str, Any]:
     n = int(hist.sum())
     if n == 0:
         raise MapSpecError("no_valid_lst_in_pilot")
-    cum = np.cumsum(hist)
-
-    def q(p: float) -> float:
-        # tip 7 sıra konumu h = (n-1)p; içeren kutunun alt kenarı (P02) / üst kenarı (P98) muhafazakâr sınırdır
-        k = int(math.floor((n - 1) * p))
-        i = int(np.searchsorted(cum, k + 1))
-        return HIST_RANGE[0] + i * HIST_STEP, HIST_RANGE[0] + (i + 1) * HIST_STEP
-
-    lo_bin, hi_bin = q(0.02)[0], q(0.98)[1]
+    lo_bin = type7_bounds(hist, 0.02, HIST_RANGE[0], HIST_STEP)[0]
+    hi_bin = type7_bounds(hist, 0.98, HIST_RANGE[0], HIST_STEP)[1]
     return {"n_cells": n, "p02_bin_lower": lo_bin, "p98_bin_upper": hi_bin,
             "vmin": float(math.floor(lo_bin)), "vmax": float(math.ceil(hi_bin))}
 
@@ -200,6 +209,8 @@ def build_specs(run: Path, *, city_id: str, palette_versions: dict[str, str] | N
     rng = pooled_range(loaded)
     specs: list[dict[str, Any]] = []
     tails = {}
+    # SCE karşılaştırma grubu en az iki pafta ister; tek sahnelik pilotta grup bildirilmez
+    lst_group = policy["absolute_lst"]["comparison_group"] if len(_scene_records(loaded)) >= 2 else None
     for r in _scene_records(loaded):
         pid = _out(r, "lst_scene")["product_id"]
         scene = loaded["scenes"][pid]
@@ -216,7 +227,7 @@ def build_specs(run: Path, *, city_id: str, palette_versions: dict[str, str] | N
                        "palette_id": "inferno", "under_over_policy": "extend_end_colors"},
             titles=("Yer Yüzeyi Sıcaklığı — tek Landsat sahnesi, Q0 desteği",
                     "Land Surface Temperature — Single Landsat Scene, Q0 Support"),
-            comparison_group=policy["absolute_lst"]["comparison_group"], policy=policy,
+            comparison_group=lst_group, policy=policy,
             palette_version=palette_versions["inferno"]))
         specs.append(base_spec(
             map_id=f"heat-{_slug(city_id)}-cp01-qa-{stamp}-{sc}", result=r, support=support, item="qa_display",

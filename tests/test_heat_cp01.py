@@ -562,14 +562,15 @@ def _city(tmp_path: Path) -> Path:
     return p
 
 
-def _cp00(analysis_root: Path, access="RESTRICTED") -> GridDef:
+def _cp00(analysis_root: Path, access="RESTRICTED", status="PASS_WITH_LIMITATIONS",
+          approval="OWNER_ACCEPTED_WITH_CONDITIONS") -> GridDef:
     g = _grid()
     run = analysis_root / "HEAT" / "testville" / "CP00" / "runs" / "cp00-test"
     (run / "evidence").mkdir(parents=True)
     (run / "grid_registry.json").write_text(json.dumps({"grids": [g.as_record()], "lattice_evidence": {"test": True}}), encoding="utf-8")
     (run / "evidence" / "results.json").write_text(json.dumps({"records": [{
         "identity": {"subtask_id": "grids"}, "result_id": "HEAT:testville:CP00:grids:0123456789abcdef01234567",
-        "scientific_status": "PASS_WITH_LIMITATIONS", "approval_status": "OWNER_ACCEPTED_WITH_CONDITIONS",
+        "scientific_status": status, "approval_status": approval,
         "derived_access": {"classification": access}}]}), encoding="utf-8")
     files = [{"path": r, "sha256": sha256_file(run / r)} for r in ("grid_registry.json", "evidence/results.json")]
     (run / "manifest.json").write_text(json.dumps({"files": files}), encoding="utf-8")
@@ -804,6 +805,33 @@ def test_f36_disputed_range_is_review_required_not_skipped(env):
         if p == "Q2" and int(rows[(pid, "Q0")]["valid_cells"]):
             q0, q1, q2 = (int(rows[(pid, x)]["valid_cells"]) for x in ("Q0", "Q1", "Q2"))
             assert float(r["support_loss_fraction_of_q0"]) == pytest.approx((q1 - q2) / q0)
+
+
+@pytest.mark.parametrize("status,approval", [("FAILED_QA", "PENDING_OWNER_REVIEW"),
+                                             ("PASS_WITH_LIMITATIONS", "OWNER_REJECTED"),
+                                             ("BLOCKED_VALIDATION", "PENDING_OWNER_REVIEW")])
+def test_f37_unusable_cp00_grid_result_is_rejected(tmp_path, status, approval):
+    """İnceleme bulgusu (PR #24): tamamlanmış ama QA'dan geçmemiş/reddedilmiş CP00 temeli kullanılmaz."""
+    ar = tmp_path / "analysis_lab"
+    _cp00(ar, status=status, approval=approval)
+    with pytest.raises(cp01.CP01Error) as e:
+        cp01.load_cp00_grid(ar, "testville", "tv_g30")
+    assert e.value.code == "cp00_grid_result_not_usable"
+
+
+def test_f38_repeated_finalization_keeps_a_consistent_manifest(env):
+    """İnceleme bulgusu (PR #24): sonlandırma tekrarlanırsa (kesilmiş çalıştırmanın sürdürülmesi) manifest kendini
+    ve eski özeti listelemez; run_summary bir kez ve güncel özetiyle yer alır."""
+    pytest.importorskip("pyarrow")
+    run = _run(env, FakeData(env["tmp"] / "cache"))
+    run.execute()
+    run.work = run.final
+    run.stage_finalize(cp01._now())
+    man = json.loads((run.final / "manifest.json").read_text("utf-8"))
+    paths = [f["path"] for f in man["files"]]
+    assert "manifest.json" not in paths and paths.count("run_summary.json") == 1
+    for f in man["files"]:
+        assert sha256_file(run.final / f["path"]) == f["sha256"], f["path"]
 
 
 def test_f29_disk_reserve_stops_safely(env):

@@ -7,6 +7,7 @@ sunum politikasının HEAT kimliğinden bağımsızlığı ve paylaşılan LST a
 from __future__ import annotations
 
 import json
+import math
 
 import numpy as np
 import pytest
@@ -104,6 +105,36 @@ def test_p06_locator_comes_from_policy_per_city(done):
     for s in P.build_specs(done["run"], city_id="testville")["specs"]:
         assert s["presentation"]["locator"] is None
         validate_map_spec(s)
+
+
+def test_p07_type7_bounds_interpolate_both_order_statistics():
+    """İnceleme bulgusu (PR #24): 49×20 °C + 1×80 °C → tip-7 P98 = 21,2 °C → vmax 22 (alt sıra yalnız 21 verirdi)."""
+    step, start = 0.001, -10.0
+    v = np.array([20.0] * 49 + [80.0])
+    nb = int(round(100.0 / step))
+    hist, _ = np.histogram(v, bins=nb, range=(start, start + nb * step))
+    lo, hi = P.type7_bounds(hist, 0.98, start, step)
+    exact = float(np.quantile(v, 0.98))   # numpy varsayılanı tip 7
+    assert exact == pytest.approx(21.2) and lo <= exact <= hi and hi - lo <= step + 1e-9
+    assert math.ceil(hi) == 22
+    rng = np.random.default_rng(7)
+    for _ in range(20):
+        w = rng.normal(30, 6, size=int(rng.integers(2, 500)))
+        h, _ = np.histogram(w, bins=nb, range=(start, start + nb * step))
+        for p in (0.02, 0.5, 0.98):
+            lo, hi = P.type7_bounds(h, p, start, step)
+            assert lo - 1e-9 <= float(np.quantile(w, p)) <= hi + 1e-9
+
+
+def test_p08_single_scene_pilot_has_no_comparison_group(done, monkeypatch):
+    """İnceleme bulgusu (PR #24): SCE karşılaştırma grubu ≥ 2 pafta ister; tek sahnede grup bildirilmez."""
+    orig = P._scene_records
+    monkeypatch.setattr(P, "_scene_records", lambda loaded: orig(loaded)[:1])
+    specs = P.build_specs(done["run"], city_id="testville")["specs"]
+    lst = [s for s in specs if s["identity"]["variable_id"] == "lst_scene"]
+    assert len(lst) == 1 and lst[0]["identity"]["comparison_group_id"] is None
+    assert lst[0]["symbology"]["comparison_color_policy"] == "not_applicable"
+    validate_map_spec(lst[0])
 
 
 def test_p04_presentation_is_outside_heat_identity():

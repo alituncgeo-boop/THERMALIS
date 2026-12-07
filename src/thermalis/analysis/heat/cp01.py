@@ -59,7 +59,9 @@ PROFILE_IDS = ("Q0", "Q1", "Q2")
 CELL_AREA_NOTE = "projected grid area on the registered CRS (cells x cell area); not geodesic area"
 DEFAULT_MIN_FREE_GIB = 30.0
 RUN_ID_RE = re.compile(r"cp01-\d{8}T\d{6}Z-[0-9a-f]{6}")
-REVIEW_REQUIRED = "REVIEW_REQUIRED"  # kontrol sonucu: uygulama hatası değil, ilerlemeden önce sahip kararı gerekir
+REVIEW_REQUIRED = "REVIEW_REQUIRED"
+CP00_GRID_USABLE_STATUSES = ("PASS", "PASS_WITH_LIMITATIONS")
+FINALIZATION_FILES = ("manifest.json", "run_summary.json")  # kontrol sonucu: uygulama hatası değil, ilerlemeden önce sahip kararı gerekir
 MEMBERS = ("MTL.json",) + L2.CORE_BANDS + L2.DIAGNOSTIC_BANDS
 RASTER_BANDS = L2.CORE_BANDS + L2.DIAGNOSTIC_BANDS
 EXPECTED_DTYPES = {"ST_B10": "UInt16", "QA_PIXEL": "UInt16", "QA_RADSAT": "UInt16", "ST_QA": "Int16",
@@ -191,6 +193,13 @@ def load_cp00_grid(analysis_root: Path, city_id: str, alias: str) -> dict[str, A
         grec = next((x for x in recs if x["identity"]["subtask_id"] == "grids"), None)
         if grec is None:
             raise CP01Error("cp00_grid_result_missing")
+        # Yürütmenin tamamlanması bilimsel kullanılabilirlik değildir: en son tamamlanan CP00 temeli QA'dan geçmemişse
+        # (ör. FAILED_QA) veya sahip reddettiyse CP01 durur; önceki bir çalıştırmaya sessizce geri düşülmez.
+        if (grec["scientific_status"] not in CP00_GRID_USABLE_STATUSES
+                or grec["approval_status"] == "OWNER_REJECTED"):
+            raise CP01Error("cp00_grid_result_not_usable",
+                            {"cp00_run_id": r["run_id"], "scientific_status": grec["scientific_status"],
+                             "approval_status": grec["approval_status"]})
         return {"grid": gd, "record": g, "cp00_run_id": r["run_id"], "grid_result_id": grec["result_id"],
                 "grid_result_status": grec["scientific_status"], "grid_result_approval": grec["approval_status"],
                 "grid_result_access": (grec.get("derived_access") or {}).get("classification"),
@@ -1213,8 +1222,10 @@ class CP01Run:
         review = [{"test_id": c["test_id"], "description": c["description"], "actual": c["actual"]}
                   for c in checks if c["result"] == REVIEW_REQUIRED]
         manifest_files = []
+        # önceki (kesilmiş) bir sonlandırmanın manifest/özet dosyaları taranmaz; özet aşağıda bir kez eklenir
         for p in sorted(self.work.rglob("*")):
-            if p.is_file() and "state" not in p.relative_to(self.work).parts:
+            rel = p.relative_to(self.work)
+            if p.is_file() and "state" not in rel.parts and rel.as_posix() not in FINALIZATION_FILES:
                 manifest_files.append({"path": p.relative_to(self.work).as_posix(), "bytes": p.stat().st_size,
                                        "sha256": sha256_file(p)})
         sizes = {"total_bytes": sum(f["bytes"] for f in manifest_files),

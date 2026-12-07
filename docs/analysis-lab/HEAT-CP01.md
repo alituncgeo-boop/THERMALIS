@@ -103,8 +103,8 @@ gerektirir; adaylar `evidence/gap_diagnostics.json` içinde çözülmemiş kayna
 ## 5. Haritalar
 
 Haritalar yalnız SCE ile üretilir; MapSpec'leri `src/thermalis/analysis/presentation/heat_cp01.py` kurar (HEAT kod
-parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v5, **PROPOSED_NOT_LOCKED**; v2 konum haritasını ekledi,
-v3 Kapı 1 düzeltmesi, v4 son İstanbul kartografisi, v5 arka plan düzeltmesidir — aşağıya bkz.). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
+parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v6, **PROPOSED_NOT_LOCKED**; v2 konum haritasını ekledi,
+v3 Kapı 1 düzeltmesi, v4 son İstanbul kartografisi, v5 arka plan düzeltmesi, v6 hedefli kapanıştır — aşağıya bkz.). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
 ve çalıştırma kökü içinde olma koşuluyla doğrulanır. Harita başlıkları TR/EN olarak bu modülde tanımlıdır (SCE çeviri
 anahtarı değil; açık konu):
 
@@ -168,6 +168,17 @@ karşılaştırmasını yazar. Bilimsel ürün veya sonuç kaydı üretmez; çı
 - Kısa lejant (`legend_variant: concise`): "Deniz / Sea", "İç su / Inland water"; ilçe sınırı örneği tematik renk
   değil nötr koyu zemin üstünde.
 - Kaynak satırı HD01 kurumunu açıkça yazar (CP00 sonuç kaydının DATA girdilerinin tanımlayıcısından).
+
+**Politika v6 (son hedefli kapanış).** v5 ile aynı bilimsel içerik; yalnız sunum:
+
+- v5 boşluk-doldurma kipinde HD10 kapsam kenarı ile Natural Earth 1:50m kıyısı arasında KB Trakya'da basamak kaldı.
+  v6'da yedek kaynaklar Natural Earth 1:10m `ocean_10m` (deniz) ve `land_10m` (kara, zemin renginde, sınırsız)
+  olur ve `context_fallback_mode: underlay` ile çerçevenin çalışma alanı dışındaki tamamına tek sürekli zemin olarak
+  çizilir; HD10 deniz/iç su üstte kalır. Kıyı uydurulmaz, yedek maske değildir; 1:50m katmanlar yalnız konum
+  haritasında kalır. Kayıt sürümü, lisansı, kaynağı ve SHA-256'sı `context_registry.json`'dadır.
+- Renk çubuğu gerçek normalizasyon uçlarını da etiketler (`legend_range_endpoints`).
+- Sabit aralık çağırandan gelir; seçimin kanıtı (sahne başına kuyruk ölçütü, 2013-06-28 incelemesi) veri kökündeki
+  kapanış raporundadır.
 
 ST_QA belirsizlik haritası yoktur: SCE yalnız sonuç kaydında bildirilen öğeleri okur ve yönerge kaynak bantların kopya
 rasterini yasaklar; belirsizlik dağılımlarla ve QA haritasındaki Q1/Q2 sınıflarıyla temsil edilir.

@@ -99,7 +99,7 @@ def test_p05_load_run_rejects_partial_and_unmanifested_paths(done, tmp_path):
 
 def test_p06_locator_comes_from_policy_per_city(done):
     pol = P.load_policy()
-    assert pol["policy_version"] == 5
+    assert pol["policy_version"] == 6
     assert pol["locator"]["by_city"]["istanbul"] == {"country_code": "TUR", "place": "Istanbul"}
     # sentetik şehrin kayıtlı konum haritası yok → locator None (SCE dürüst engelleyici üretir; uydurma yok)
     for s in P.build_specs(done["run"], city_id="testville")["specs"]:
@@ -208,7 +208,11 @@ def test_p11_final_specs_clip_to_admin_domain_with_marker_only_locator(done):
         assert roles["sea"]["label_field"] == pol["sea_label_field"]
         assert s["presentation"]["annotation_policy"] == "names_from_context"
         assert s["presentation"]["legend_variant"] == "concise"
-        fb = {x["role"]: x["ref"] for x in s["spatial"]["reference_layers"] if x.get("context_fallback")}
+        # v6: NE 1:10m yedek zemin underlay kipinde; renk çubuğu gerçek normalizasyon uçlarını etiketler
+        assert s["presentation"]["context_fallback_mode"] == pol["context_fallback"]["mode"] == "underlay"
+        assert s["presentation"]["legend_range_endpoints"] is True
+        assert set(pol["context_fallback"]["resources"].values()) == {"natural_earth.ocean_10m", "natural_earth.land_10m"}
+        fb ={x["role"]: x["ref"] for x in s["spatial"]["reference_layers"] if x.get("context_fallback")}
         assert {r: ref["resource_id"] for r, ref in fb.items()} == pol["context_fallback"]["resources"]
         assert all(ref["clip_lonlat"] == pol["context_fallback"]["by_city"]["istanbul"]["clip_lonlat"]
                    and ref in s["spatial"]["input_dataset_refs"] for ref in fb.values())

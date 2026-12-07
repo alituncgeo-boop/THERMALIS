@@ -40,6 +40,11 @@ yedek katman yalnız **çerçeve − birincil kapsam − çalışma alanı** bo�
 - manifest `context_coverage.fallback`: katman kayıtları, kapsanan alan, dikiş QA'sı (kapsam kenarında deniz
   sınıflaması uyuşmazlığı, 0,25 mm tolerans; kaydedilir, düzeltilmez) ve kaynağın sınırlılık metni.
 
+`presentation.context_fallback_mode: underlay` seçilirse yedek katman yalnız boşluğa değil, **çerçeve − çalışma alanı**
+bölgesine tek, sürekli bir zemin olarak çizilir; birincil bağlam üstte kalır. Böylece birincil kapsamın düz kenarı
+kıyıda basamak üretmez. Yedeğin birincil kara üstünde su gösterdiği alan (`fallback_water_over_primary_land`: alan,
+parça sayısı, yaklaşık en büyük şerit genişliği) manifestte kaydedilir, düzeltilmez. Yedek hiçbir zaman maske değildir.
+
 Varsayılan (yedek bildirilmemiş) davranış ve kilitli stil değişmez.
 
 ## Çıktı sınıfları ve bindirme politikası
@@ -155,6 +160,8 @@ Bu tablo `spec.field_table()` çıktısıdır; `tests/test_cartography_docs.py` 
 | presentation | `locator` | object\|null | hayır | {'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name, isteğe bağlı 'frame_outline': auto\|none (auto = ana çerçeve dış hattı yalnız görüntü datumu bağlam datumuna eşitse; none = yalnız yer işareti)} — country locator from the Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed) |
 | presentation | `study_area_semantics` | enum | hayır | study_area\|data_coverage\|administrative_boundary (varsayılan study_area). administrative_boundary: study_area katmanı sunum kırpması için kullanılan idari birim sınırıdır (fiziksel kara maskesi değil); lejantta "İdari sınır" / "Administrative boundary" ve "İdari alan dışı" / "Outside administrative area". data_coverage: study_area katmanı tematik sonucun bildirilmiş veri kapsamıdır (idari veya analiz alanı sınırı değil); yalnız lejantta dış hat ("Veri kapsamı sınırı" / "Data coverage boundary") ve dış dolgu ("Veri kapsamı dışı" / "Outside data coverage") sözcükleri değişir; stil, renk ve çizim değişmez |
 | presentation | `legend_variant` | enum | hayır | standard\|concise (default standard); concise = short context terms (sea, inland water without the 'outside study area' qualifier) and internal-boundary line samples on a neutral contrast backing instead of a representative thematic colour; style colours, widths and symbols unchanged |
+| presentation | `context_fallback_mode` | enum | hayır | gap_only\|underlay (default gap_only); gap_only = fallback context drawn only where the primary context sources declare no coverage; underlay = fallback context is one continuous background under the whole frame outside the study area and the primary context is drawn on top (no straight coverage-edge cut; fallback water over primary land is recorded in QA) |
+| presentation | `legend_range_endpoints` | bool | hayır | default false; true = the continuous colour bar also labels the actual normalization endpoints (vmin, vmax); regular interior ticks closer than 0.3 tick steps to an endpoint are dropped; values and colours unchanged |
 | governance | `output_class` | enum | evet | production\|synthetic_fixture\|local_preview |
 | governance | `source_restrictions` | 'inherit' | evet | restrictions are always inherited from inputs |
 | governance | `derived_access_class` | 'inherit'\|PUBLIC\|RESTRICTED\|UNKNOWN | evet | explicit value must equal the inherited class |

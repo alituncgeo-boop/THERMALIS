@@ -1,13 +1,14 @@
 {
   "schema": "thermalis.analysis.heat.cp01.presentation-policy/1",
   "policy_id": "CP01-PILOT-PRESENTATION",
-  "policy_version": 5,
+  "policy_version": 6,
   "policy_history": [
     {"policy_version": 1, "change": "initial registration"},
     {"policy_version": 2, "change": "add the SCE country locator (Natural Earth context registry, cartographic context only); v1 maps carried the locator_context_missing render blocker. No LST value, range, palette or result identity changes."},
     {"policy_version": 3, "change": "Gate 1 correction: owner did not accept the v2 visuals. LST maps use the scene's declared acquisition_support polygon as a data-coverage layer (no grid rectangle presented as a boundary; outside coverage transparent over the neutral context fill; missing observations inside coverage keep the SCE nodata symbol), wide_atlas layout, concise titles with a scope subtitle, and an archive-based shared range supplied by the Gate 1 review. Routine Q0/Q1/Q2 quality-class atlases and pilot support atlases are discontinued (internal assets stay unmapped). No LST value or result identity changes."},
     {"policy_version": 4, "change": "Final Istanbul cartographic integration after OD-2 v2 (ACCEPTED_FIT_FOR_PURPOSE): canonical Q0 LST clipped for presentation to the verified CP00 administrative union (study_area_semantics administrative_boundary; not a physical land mask), CP00 district boundaries as subordinate context, DATA sea and inland-water context with their declared coverage, vectors carried to the Landsat CRS only through the owner-authorized OD-2 operation, marker-only country locator, concise titles without profile, date or processing wording, archive-wide Q0 range from the administrative domain. Source rasters and LST values unchanged."},
-    {"policy_version": 5, "change": "Final cartographic background correction: where the DATA sea/inland-water context has no declared coverage inside the frame, the SCE opt-in context fallback draws Natural Earth ocean (sea) and admin-0 land (map background colour, no boundaries) from the context registry, clipped to that gap only (no extension of the sea colour, no fabricated coastline; residual gaps stay hatched); sea names from the HD10 ADI field (TR source names, EN only verified exonyms); concise legend variant (short sea/inland-water terms, boundary line sample on a neutral backing). LST values, masks, range, palette and result identities unchanged."}
+    {"policy_version": 5, "change": "Final cartographic background correction: where the DATA sea/inland-water context has no declared coverage inside the frame, the SCE opt-in context fallback draws Natural Earth ocean (sea) and admin-0 land (map background colour, no boundaries) from the context registry, clipped to that gap only (no extension of the sea colour, no fabricated coastline; residual gaps stay hatched); sea names from the HD10 ADI field (TR source names, EN only verified exonyms); concise legend variant (short sea/inland-water terms, boundary line sample on a neutral backing). LST values, masks, range, palette and result identities unchanged."},
+    {"policy_version": 6, "change": "Final targeted closure: the external context fallback is Natural Earth 1:10m ocean (sea) and land (map background colour, no boundaries), drawn in underlay mode — one continuous background under the frame outside the study area with the DATA sea/inland-water context on top — so the DATA coverage edge no longer produces a coastline step (no fabricated coastline; never a mask); the 1:50m NE layers return to locator-only use; the colour bar labels the actual normalization endpoints (legend_range_endpoints). LST values, masks, palette and result identities unchanged."}
   ],
   "status": "PROPOSED_NOT_LOCKED",
   "registration_rule": "Declared and committed before any CP01 map is rendered. Presentation settings never change LST values, result identities or acceptance status; a later presentation change creates a new policy_version and new presentation identities only.",
@@ -61,12 +62,14 @@
     "locator_frame_outline": "none",
     "context_fallback": {
       "rule": "SCE context_fallback layers from the geographic context registry (cartographic context only, never a mask); drawn only in frame − primary context coverage − study area",
-      "resources": {"sea": "natural_earth.ocean_50m", "context_land": "natural_earth.admin0_countries_50m"},
+      "resources": {"sea": "natural_earth.ocean_10m", "context_land": "natural_earth.land_10m"},
+      "mode": "underlay",
       "by_city": {"istanbul": {"clip_lonlat": [26.5, 40.3, 30.8, 42.3]}}
     },
     "sea_label_field": "ADI",
     "annotation_policy": "names_from_context",
     "legend_variant": "concise",
+    "legend_range_endpoints": true,
     "range_rule": "one fixed archive-wide range from the canonical Q0 distribution of all 81 eligible scenes inside the administrative domain (supplied by the caller with its evidence); values are never altered"
   },
   "exports": ["screen_preview", "publication_300_png"],

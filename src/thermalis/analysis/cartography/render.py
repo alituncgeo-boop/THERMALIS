@@ -540,8 +540,9 @@ class Composer:
                 pass
             area = 0.0 if unc is None or unc.IsEmpty() else unc.GetArea() * self.mm_per_unit ** 2
             out["uncovered_by_primary_visible_mm2"] = round(area, 3)
-            if fallback and area > 0.5:
-                unc = self._draw_fallback(fallback, unc, u, out)
+            underlay = self.spec["presentation"].get("context_fallback_mode", "gap_only") == "underlay"
+            if fallback and (area > 0.5 or underlay):
+                unc = self._draw_fallback(fallback, unc, u, out, underlay=underlay)
                 area = 0.0 if unc is None or unc.IsEmpty() else unc.GetArea() * self.mm_per_unit ** 2
             out["uncovered_visible_mm2"] = round(area, 3)
             if area > 0.5:
@@ -554,7 +555,8 @@ class Composer:
 
     SEAM_CLOSURE_MM = 0.5
 
-    def _draw_fallback(self, fallback: list[tuple[str, str]], gap: Any, primary: Any, out: dict[str, Any]) -> Any:
+    def _draw_fallback(self, fallback: list[tuple[str, str]], gap: Any, primary: Any, out: dict[str, Any], *,
+                       underlay: bool = False) -> Any:
         """Opt-in yedek bağlam (``context_fallback``): yalnız birincil bağlam kaynaklarının kapsamadığı, çalışma alanı
         dışı görünür boşlukta çizilir. Birincil geometri değiştirilmez/uzatılmaz; deniz rengi boşluğa yayılmaz, yalnız
         yedek kaynağın KENDİ geometrisi çizilir. Yedek kara, harita zemini ("idari alan dışı") renginde çizilir:
@@ -564,8 +566,13 @@ class Composer:
             # dikiş kapatma bandı: birincil kaynağın bildirdiği kapsam (ör. sınırlayıcı kutu) çoğu kez kendi geometrisinin
             # kesim kenarından biraz geniştir; aradaki şerit hiçbir kaynakla dolmaz ve kıl çizgisi olarak görünür. Yedek,
             # boşluğun SEAM_CLOSURE_MM içine kadar birincil dolguların ALTINA çizilir (birincil geometri örtülmez).
-            draw_clip = _valid(gap.Buffer(self.SEAM_CLOSURE_MM * upm)).Intersection(_valid(self._frame_ring_display()))
-            draw_clip = draw_clip.Difference(_valid(self.study_union))
+            if underlay:
+                # tek kaynaklı sürekli arka plan: çerçevenin çalışma alanı dışındaki tamamı; birincil bağlam üstte
+                draw_clip = _valid(self._frame_ring_display()).Difference(_valid(self.study_union))
+            else:
+                draw_clip = _valid(gap.Buffer(self.SEAM_CLOSURE_MM * upm)).Intersection(
+                    _valid(self._frame_ring_display()))
+                draw_clip = draw_clip.Difference(_valid(self.study_union))
         except RuntimeError:
             draw_clip = gap
         covered = None
@@ -604,17 +611,58 @@ class Composer:
                                        else "map background colour (context_outside); no boundaries"),
                          "limitations": list(v.prov.limitations or [])})
         residual = gap if covered is None else gap.Difference(covered)
-        fb = {"layers": recs, "drawn_only_in": "frame − primary context coverage − study area",
-              "overlap_with_primary": f"none visible: clipped to the primary coverage gap plus a "
-                                      f"{self.SEAM_CLOSURE_MM} mm seam-closure band drawn beneath the primary fills "
-                                      f"(closes the strip between a declared coverage edge and the primary geometry's "
-                                      f"cut edge; primary geometry is never covered)",
-              "seam_closure_mm": self.SEAM_CLOSURE_MM,
-              "fallback_covered_mm2": round((covered.GetArea() if covered is not None else 0.0)
-                                            * self.mm_per_unit ** 2, 3)}
+        if underlay:
+            fb = {"layers": recs, "mode": "underlay",
+                  "drawn_only_in": "frame − study area (one continuous background; primary context drawn on top)",
+                  "overlap_with_primary": "primary context geometry is drawn above the fallback and never altered; "
+                                          "no coverage-edge cut exists",
+                  "fallback_covered_mm2": round((covered.GetArea() if covered is not None else 0.0)
+                                                * self.mm_per_unit ** 2, 3)}
+            fb["fallback_water_over_primary_land"] = self._underlay_over_primary_land(primary)
+        else:
+            fb = {"layers": recs, "mode": "gap_only", "drawn_only_in": "frame − primary context coverage − study area",
+                  "overlap_with_primary": f"none visible: clipped to the primary coverage gap plus a "
+                                          f"{self.SEAM_CLOSURE_MM} mm seam-closure band drawn beneath the primary fills "
+                                          f"(closes the strip between a declared coverage edge and the primary "
+                                          f"geometry's cut edge; primary geometry is never covered)",
+                  "seam_closure_mm": self.SEAM_CLOSURE_MM,
+                  "fallback_covered_mm2": round((covered.GetArea() if covered is not None else 0.0)
+                                                * self.mm_per_unit ** 2, 3)}
         fb["transition_qa"] = self._transition_qa(gap, primary, fb_sea)
         out["fallback"] = fb
         return residual
+
+    def _underlay_over_primary_land(self, primary: Any) -> dict[str, Any]:
+        """Alt katman kipinde yedek denizin, birincil kaynağın kapsamı içinde ve birincil su dışında kalan (birincil
+        kaynağa göre kara olan) görünür alanı: iki kıyı çizgisinin uyuşmazlığının ölçüsü. Kaydedilir, düzeltilmez."""
+        if primary is None or not self.fallback_sea_drawn:
+            return {"status": "not_applicable"}
+        try:
+            fs = None
+            for g in self.fallback_sea_drawn:
+                fs = _valid(g).Clone() if fs is None else fs.Union(_valid(g))
+            over = fs.Intersection(_valid(primary))
+            for role in ("sea", "inland_water"):
+                for lid in self.by_role.get(role, []):
+                    v = self._vec(lid)
+                    if v.context_fallback:
+                        continue
+                    for g, _ in v.features:
+                        if g is not None and not g.IsEmpty() and over is not None and not over.IsEmpty():
+                            over = over.Difference(_valid(g))
+        except RuntimeError as exc:
+            return {"status": "not_computed", "reason": str(exc)}
+        a = 0.0 if over is None or over.IsEmpty() else over.GetArea()
+        parts = polygons_of(over) if a > 0 else []
+        wmax = 0.0
+        for p in parts:  # en geniş parçanın kabaca genişliği: 2·alan/çevre (ince şerit için yarı genişlik ×2)
+            per = p.Boundary().Length()
+            if per > 0:
+                wmax = max(wmax, 2 * p.GetArea() / per)
+        return {"status": "computed", "area_mm2": round(a * self.mm_per_unit ** 2, 3), "parts": len(parts),
+                "max_strip_width_mm_approx": round(wmax * self.mm_per_unit, 3),
+                "note": "fallback water visible inside the primary coverage where the primary source has no water "
+                        "(coastline disagreement between sources); recorded, not corrected"}
 
     def _transition_qa(self, gap: Any, primary: Any, fb_sea: Any) -> dict[str, Any]:
         """Kaynak geçişi: birincil kapsam sınırının boşluğa değen kesiminde (dikiş) iki kaynağın deniz/kara
@@ -1314,6 +1362,8 @@ class Composer:
         n = m.norm
         vmin, vmax = n["vmin"], n["vmax"]
         ticks = self._ticks(vmin, vmax, n)
+        if self.spec["presentation"].get("legend_range_endpoints") and n["type"] != "log":
+            ticks = self._with_endpoints(ticks, vmin, vmax)
         d = decimals_for(ticks)
         for v in ticks:
             if n["type"] == "log":
@@ -1334,6 +1384,13 @@ class Composer:
                                                lw=lw(0.1), zorder=22))
         self.sheet.record.setdefault("legend_colorbar", {"ticks": ticks, "box_mm": [x, y0, x + w, ytop]})
         return y0 - (3.0 if m.under_over_policy == "extend_end_colors" else 1.0)
+
+    @staticmethod
+    def _with_endpoints(ticks: list[float], vmin: float, vmax: float) -> list[float]:
+        """Gerçek normalizasyon uçları (vmin, vmax) etiketlenir; uca 0.3 adımdan yakın düzenli ara işaretler düşer."""
+        step = (ticks[1] - ticks[0]) if len(ticks) > 1 else (vmax - vmin)
+        keep = [t for t in ticks if abs(t - vmin) >= 0.3 * step and abs(t - vmax) >= 0.3 * step]
+        return sorted(set([float(vmin), *keep, float(vmax)]))
 
     @staticmethod
     def _ticks(vmin: float, vmax: float, n: dict[str, Any]) -> list[float]:

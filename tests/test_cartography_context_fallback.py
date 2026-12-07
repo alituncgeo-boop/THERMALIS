@@ -205,5 +205,56 @@ def test_registry_authorizes_fallback_roles_explicitly():
         if hasattr(registry, "PKG") else None
     if reg is not None:
         roles = {k: v.get("main_map_fallback_role") for k, v in reg["resources"].items()}
-        assert roles["natural_earth.ocean_50m"] == "sea"
-        assert roles["natural_earth.admin0_countries_50m"] == "context_land"
+        assert roles["natural_earth.ocean_10m"] == "sea"
+        assert roles["natural_earth.land_10m"] == "context_land"
+        # 1:50m katmanlar yalnız konum haritası içindir; ana harita yedeği olarak yetkili değildir
+        assert roles["natural_earth.ocean_50m"] is None and roles["natural_earth.admin0_countries_50m"] is None
+        for rid in ("natural_earth.ocean_10m", "natural_earth.land_10m"):
+            r = reg["resources"][rid]
+            assert len(r["sha256"]) == 64 and r["version"] and r["license"] and r["url"].startswith("https://")
+    with pytest.raises(CartographyError) as ei:
+        R.context_resource_layer(R.ResolveContext(), {"kind": "context_resource", "resource_id": "natural_earth.ocean_50m",
+                                                      "clip_lonlat": [26, 40, 31, 42]},
+                                 layer_id="sea_fallback", role="sea", kind="polygon")
+    assert ei.value.code == "context_resource_not_authorized_for_role"
+
+
+def test_underlay_mode_draws_one_continuous_background(tmp_path, half_coverage):
+    """underlay: yedek, çerçeve − çalışma alanı bölgesinde tek sürekli zemin; birincil bağlam üstte; birincil kara
+    üstünde yedek suyu kaydedilir. Kapsam dışı taranmış alan kalmaz (fikstür yedeği çerçeveyi örttüğünde)."""
+    r = render_map(_spec(True, context_fallback_mode="underlay"), R.ResolveContext(), tmp_path)
+    cc = _manifest(tmp_path, r)["sheets"][0]["record"]["context_coverage"]
+    fb = cc["fallback"]
+    assert fb["mode"] == "underlay"
+    assert "area_mm2" in fb["fallback_water_over_primary_land"]
+    g = _manifest(tmp_path / "g", render_map(_spec(True), R.ResolveContext(), tmp_path / "g"))
+    assert g["sheets"][0]["record"]["context_coverage"]["fallback"]["mode"] == "gap_only"
+    assert fb["fallback_covered_mm2"] >= g["sheets"][0]["record"]["context_coverage"]["fallback"]["fallback_covered_mm2"]
+
+
+def test_context_fallback_mode_and_endpoint_validation():
+    s = examples.synthetic_spec("lst")
+    s["presentation"]["context_fallback_mode"] = "underlay"
+    s["presentation"]["legend_range_endpoints"] = True
+    S.validate_map_spec(s)
+    s["presentation"]["context_fallback_mode"] = "everywhere"
+    assert "invalid_context_fallback_mode" in _codes(s)
+    s = examples.synthetic_spec("lst")
+    s["presentation"]["legend_range_endpoints"] = "yes"
+    assert "invalid_legend_range_endpoints" in _codes(s)
+
+
+def test_legend_range_endpoints_label_actual_vmin_vmax(tmp_path):
+    from thermalis.analysis.cartography.render import Composer as SheetRenderer
+    assert SheetRenderer._with_endpoints([20.0, 30.0, 40.0, 50.0], 15.0, 55.0) == [15.0, 20.0, 30.0, 40.0, 50.0, 55.0]
+    # uca 0,3 adımdan yakın düzenli işaret düşer (çakışan etiket yok)
+    assert SheetRenderer._with_endpoints([20.0, 30.0, 40.0, 50.0], 18.0, 52.0) == [18.0, 30.0, 40.0, 52.0]
+    s = examples.synthetic_spec("lst", exports=["screen_preview"])
+    for k in [k for k in s["symbology"] if k in ("breaks", "class_breaks", "n_classes", "classes")]:
+        s["symbology"].pop(k)
+    s["symbology"].update({"classification_method": "continuous", "normalization": {"vmin": 15.0, "vmax": 55.0},
+                           "palette_id": "inferno", "under_over_policy": "extend_end_colors"})
+    s["presentation"]["legend_range_endpoints"] = True
+    r = render_map(S.validate_map_spec(s), R.ResolveContext(), tmp_path)
+    labels = [t["text"] for t in _manifest(tmp_path, r)["sheets"][0]["texts"] if t.get("element") == "legend_label"]
+    assert labels[:6] == ["15", "20", "30", "40", "50", "55"]

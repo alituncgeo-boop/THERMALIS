@@ -42,6 +42,7 @@ COLOR_MODES = ("colour", "monochrome")
 STUDY_AREA_SEMANTICS = ("study_area", "data_coverage", "administrative_boundary")
 LOCATOR_FRAME_OUTLINE = ("auto", "none")
 LEGEND_VARIANTS = ("standard", "concise")
+CONTEXT_FALLBACK_MODES = ("gap_only", "underlay")
 CONTEXT_RESOURCE_ID = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 FALLBACK_ROLES = ("sea", "context_land")
 CRITICAL_STATES = ("nodata", "quality_excluded", "unknown_surface", "water", "out_of_range_low", "out_of_range_high")
@@ -151,6 +152,14 @@ FIELDS: list[tuple[str, str, str, bool, str]] = [
      "|".join(LEGEND_VARIANTS) + " (default standard); concise = short context terms (sea, inland water without "
      "the 'outside study area' qualifier) and internal-boundary line samples on a neutral contrast backing instead of "
      "a representative thematic colour; style colours, widths and symbols unchanged"),
+    ("presentation", "context_fallback_mode", "enum", False,
+     "|".join(CONTEXT_FALLBACK_MODES) + " (default gap_only); gap_only = fallback context drawn only where the primary "
+     "context sources declare no coverage; underlay = fallback context is one continuous background under the whole "
+     "frame outside the study area and the primary context is drawn on top (no straight coverage-edge cut; where the "
+     "fallback shows water over primary land it is recorded)"),
+    ("presentation", "legend_range_endpoints", "bool", False,
+     "default false; true = the continuous colour bar also labels the actual normalization endpoints (vmin, vmax); "
+     "regular interior ticks closer than 0.3 tick steps to an endpoint are dropped; values and colours unchanged"),
     ("governance", "output_class", "enum", True, "|".join(OUTPUT_CLASSES)),
     ("governance", "source_restrictions", "'inherit'", True, "restrictions are always inherited from inputs"),
     ("governance", "derived_access_class", "'inherit'|PUBLIC|RESTRICTED|UNKNOWN", True, "explicit value must equal the inherited class"),
@@ -529,6 +538,10 @@ def validate_map_spec(spec: Any) -> dict[str, Any]:
         v.err("invalid_study_area_semantics", "presentation.study_area_semantics", PR.get("study_area_semantics"))
     if PR.get("legend_variant", "standard") not in LEGEND_VARIANTS:
         v.err("invalid_legend_variant", "presentation.legend_variant", PR.get("legend_variant"))
+    if PR.get("context_fallback_mode", "gap_only") not in CONTEXT_FALLBACK_MODES:
+        v.err("invalid_context_fallback_mode", "presentation.context_fallback_mode", PR.get("context_fallback_mode"))
+    if not isinstance(PR.get("legend_range_endpoints", False), bool):
+        v.err("invalid_legend_range_endpoints", "presentation.legend_range_endpoints", PR.get("legend_range_endpoints"))
     loc = PR.get("locator")
     if loc is not None:
         if not (isinstance(loc, dict) and {"country_code", "place"} <= set(loc) <= {"country_code", "place", "frame_outline"}

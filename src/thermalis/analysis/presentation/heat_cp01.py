@@ -432,6 +432,10 @@ def build_final_lst_specs(run: Path, *, city_id: str, product_ids: list[str], vm
                                   "annotation_policy": fl.get("annotation_policy", "none")})
         if fl.get("legend_variant"):
             s["presentation"]["legend_variant"] = fl["legend_variant"]
+        if fl.get("legend_range_endpoints"):
+            s["presentation"]["legend_range_endpoints"] = True
+        if fb_city and ctx_layers and fb.get("mode"):
+            s["presentation"]["context_fallback_mode"] = fb["mode"]
         s["presentation"]["locator"] = {**(s["presentation"]["locator"] or {}),
                                         "frame_outline": fl["locator_frame_outline"]}
         specs.append(s)

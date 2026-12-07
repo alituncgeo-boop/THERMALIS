@@ -15,6 +15,7 @@ birbirlerinin konuşma geçmişine değil, **bu belgelere + canlı kataloğa** d
 | [analysis-lab/HEAT-CP00.md](analysis-lab/HEAT-CP00.md) | HEAT CP00 Scientific Foundation: çalıştırma, çıktı sözleşmesi, politikalar, İstanbul sonuçları |
 | [analysis-lab/HEAT-CP00-DATA-HANDOFF.md](analysis-lab/HEAT-CP00-DATA-HANDOFF.md) | CP00'dan DATA'ya devir: metadata tutarsızlıkları, okuyucu ve eksik kaynak gereksinimleri |
 | [analysis-lab/HEAT-CP01.md](analysis-lab/HEAT-CP01.md) | HEAT CP01 Landsat LST: yöntem, ön kayıtlı Q0/Q1/Q2 deneyi, çalıştırma, çıktı sözleşmesi, Kapı 1 |
+| [analysis-lab/HEAT-OD2-PROPOSAL.md](analysis-lab/HEAT-OD2-PROPOSAL.md) | OD-2 çözüm önerisi v1 (sahip onayı bekliyor): EPSG:5261 yolu, belirsizlik bütçesi, İstanbul kapsamı |
 | [analysis-lab/cartography/README.md](analysis-lab/cartography/README.md) | Scientific Cartographic Engine (SCE): ortak bilimsel pafta motoru, MapSpec, QA, kabul durumu |
 
 ## Ayrıntılı DATA belgeleri (konu başına tek kaynak)

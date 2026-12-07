@@ -97,14 +97,17 @@ gerektirir; adaylar `evidence/gap_diagnostics.json` içinde çözülmemiş kayna
 ## 5. Haritalar
 
 Haritalar yalnız SCE ile üretilir; MapSpec'leri `src/thermalis/analysis/presentation/heat_cp01.py` kurar (HEAT kod
-parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v1, **PROPOSED_NOT_LOCKED**). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
+parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v2, **PROPOSED_NOT_LOCKED**; v2 yalnız konum haritasını ekler). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
 ve çalıştırma kökü içinde olma koşuluyla doğrulanır. Harita başlıkları TR/EN olarak bu modülde tanımlıdır (SCE çeviri
 anahtarı değil; açık konu):
 
 - LST: `inferno`, pilot sahnelerin tamamına **tek ortak aralık** = havuzlanmış tip-7 P02/P98 (P02 aşağı, P98 yukarı tam
   °C'ye), uçlar uç renklerle; kırpılan kuyruklar sahne başına raporlanır. Harita yüzünde tarih yok.
 - QA sınıfları: `set2` (kategorik). Destek haritaları: `batlow`.
-- Bağlam katmanları çizilmez (OD-2: çapraz CRS çözülmedi).
+- Bağlam katmanları ana haritada çizilmez (OD-2: çapraz CRS çözülmedi).
+- Konum haritası: politikada şehir başına (`istanbul`: `TUR` / `Istanbul`), SCE coğrafi bağlam kaydından (Natural Earth,
+  çevrimdışı hazırlanmış yerel kopya, yalnız kartografik). Kayıtlı konum haritası olmayan şehirde `locator` boştur ve
+  SCE `locator_context_missing` engelleyicisini dürüstçe raporlar.
 - Çıktı: `<veri kökü>/analysis_lab/cartography/previews/...` (SCE paketleri) + sunum dizini `presentation_index.json`.
 
 ST_QA belirsizlik haritası yoktur: SCE yalnız sonuç kaydında bildirilen öğeleri okur ve yönerge kaynak bantların kopya
@@ -115,7 +118,7 @@ rasterini yasaklar; belirsizlik dağılımlarla ve QA haritasındaki Q1/Q2 sın�
 `tests/test_heat_cp01.py` (43) — yöntem testleri T01.1–T01.5, bağımsız piksel referansıyla çapraz denetim, sentetik
 ikinci şehirle uçtan uca çalıştırma, determinizm, bütünlük hatası (bant ve MTL), doğrulamalı sürdürme, tutarsız birikimde
 yeniden hesaplama (çift sayım yok), çalıştırma kimliği doğrulaması, DSP-01 `REVIEW_REQUIRED`, boş destekte `null`,
-disk rezervi, CP00 bütünlüğü, şehirden bağımsızlık. `tests/test_presentation_heat_cp01.py` (5) — MapSpec doğrulaması,
+disk rezervi, CP00 bütünlüğü, şehirden bağımsızlık. `tests/test_presentation_heat_cp01.py` (6) — MapSpec doğrulaması, politikadan konum haritası,
 ortak LST aralığı, genel sonuç bağdaştırıcısı (bildirilmeyen öğe reddi), SCE ile çizim + doğrulama, kısmi çalıştırma ve
 kök dışı yol reddi, HEAT kimliğinden bağımsızlık.
 

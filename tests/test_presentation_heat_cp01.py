@@ -96,6 +96,16 @@ def test_p05_load_run_rejects_partial_and_unmanifested_paths(done, tmp_path):
     assert e.value.code == "run_artifact_integrity_failure"
 
 
+def test_p06_locator_comes_from_policy_per_city(done):
+    pol = P.load_policy()
+    assert pol["policy_version"] == 2
+    assert pol["locator"]["by_city"]["istanbul"] == {"country_code": "TUR", "place": "Istanbul"}
+    # sentetik şehrin kayıtlı konum haritası yok → locator None (SCE dürüst engelleyici üretir; uydurma yok)
+    for s in P.build_specs(done["run"], city_id="testville")["specs"]:
+        assert s["presentation"]["locator"] is None
+        validate_map_spec(s)
+
+
 def test_p04_presentation_is_outside_heat_identity():
     from pathlib import Path
     heat_dir = Path(cp01.__file__).resolve().parent

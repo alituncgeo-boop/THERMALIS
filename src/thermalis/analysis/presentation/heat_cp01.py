@@ -174,7 +174,8 @@ def base_spec(*, map_id: str, result: dict[str, Any], support: dict[str, Any], i
         "presentation": {"title_tr": titles[0], "title_en": titles[1], "subtitle_tr": None, "subtitle_en": None,
                          "locale": "both", "style_profile": "SCIENTIFIC_ATLAS_V1", "layout_profile": policy["layout"],
                          "export_profiles": list(policy["exports"]), "annotation_policy": "none",
-                         "temporal_display_policy": "undated_caption_required", "district_labels": False},
+                         "temporal_display_policy": "undated_caption_required", "district_labels": False,
+                         "locator": policy.get("locator", {}).get("by_city", {}).get(_slug(city_id))},
         "governance": {"output_class": policy["output_class"], "source_restrictions": "inherit",
                        "derived_access_class": "inherit", "licenses": [], "required_attribution": ATTRIBUTION,
                        "software_provenance": "engine_recorded", "input_fingerprints": "engine_recorded", "approval_refs": []},
@@ -269,7 +270,8 @@ def render_all(run: Path, *, city_id: str, analysis_root: Path, out_root: Path, 
     from ..cartography.resolve import ResolveContext
 
     built = build_specs(run, city_id=city_id)
-    ctx = ResolveContext(analysis_root=analysis_root)
+    # konum haritası bağlamı: SCE coğrafi bağlam kaydı (çevrimdışı hazırlanmış yerel kopya; yalnız kartografik)
+    ctx = ResolveContext(analysis_root=analysis_root, context_root=analysis_root / "cartography" / "context")
     group = [s for s in built["specs"] if s["identity"]["comparison_group_id"]]
     maps = []
     for s in built["specs"]:

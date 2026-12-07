@@ -1,7 +1,11 @@
 {
   "schema": "thermalis.analysis.heat.cp01.presentation-policy/1",
   "policy_id": "CP01-PILOT-PRESENTATION",
-  "policy_version": 1,
+  "policy_version": 2,
+  "policy_history": [
+    {"policy_version": 1, "change": "initial registration"},
+    {"policy_version": 2, "change": "add the SCE country locator (Natural Earth context registry, cartographic context only); v1 maps carried the locator_context_missing render blocker. No LST value, range, palette or result identity changes."}
+  ],
   "status": "PROPOSED_NOT_LOCKED",
   "registration_rule": "Declared and committed before any CP01 map is rendered. Presentation settings never change LST values, result identities or acceptance status; a later presentation change creates a new policy_version and new presentation identities only.",
   "absolute_lst": {
@@ -25,6 +29,10 @@
   },
   "overlays": "administrative and water overlays are omitted: they are in a different geodetic CRS and the transformation is blocked by CP00 OD-2; the study-area outline is the registered analysis grid window (PROVISIONAL extent) in the grid's own CRS",
   "time": "acquisition time appears in the file name (map_id), the caption and the manifest; never on the map face",
+  "locator": {
+    "rule": "country locator from the SCE geographic context registry (Natural Earth, prepared offline); cartographic context only, never a scientific mask or boundary",
+    "by_city": {"istanbul": {"country_code": "TUR", "place": "Istanbul"}}
+  },
   "exports": ["screen_preview", "publication_300_png"],
   "layout": "a4_landscape",
   "output_class": "local_preview"

@@ -103,8 +103,8 @@ gerektirir; adaylar `evidence/gap_diagnostics.json` içinde çözülmemiş kayna
 ## 5. Haritalar
 
 Haritalar yalnız SCE ile üretilir; MapSpec'leri `src/thermalis/analysis/presentation/heat_cp01.py` kurar (HEAT kod
-parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v4, **PROPOSED_NOT_LOCKED**; v2 konum haritasını ekledi,
-v3 Kapı 1 düzeltmesi, v4 son İstanbul kartografisidir — aşağıya bkz.). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
+parmak izinin dışında; politika `CP01-PILOT-PRESENTATION` v5, **PROPOSED_NOT_LOCKED**; v2 konum haritasını ekledi,
+v3 Kapı 1 düzeltmesi, v4 son İstanbul kartografisi, v5 arka plan düzeltmesidir — aşağıya bkz.). Yalnız tamamlanmış çalıştırma okunur; her dosya manifest SHA'sı
 ve çalıştırma kökü içinde olma koşuluyla doğrulanır. Harita başlıkları TR/EN olarak bu modülde tanımlıdır (SCE çeviri
 anahtarı değil; açık konu):
 
@@ -154,6 +154,20 @@ karşılaştırmasını yazar. Bilimsel ürün veya sonuç kaydı üretmez; çı
 - Sabit arşiv aralığı çağırandan gelir. Önerilen değer, 81 sahnenin idari alan içi Q0 dağılımından çıkarılır.
   Değer ve kuyruk kanıtı veri kökündeki değerlendirme raporundadır; sahip kararına kadar PROPOSED kalır.
 - Çıktılar `local_preview` sınıfındadır (RESTRICTED girdiler, yayın yok).
+
+**Politika v5 (son kartografik arka plan düzeltmesi).** v4 ile aynı bilimsel içerik; yalnız sunum:
+
+- HD10 `SEA_AREAS` bildirilmiş kapsamı (sınırlayıcı kutu) çerçevenin kuzeyini örtmez; v4'te bu şerit "Bağlam verisi
+  yok" taramasıydı. v5'te SCE yedek bağlamı (`context_fallback`, MAP-SPEC) yalnız bu boşluğa Natural Earth
+  `ocean_50m` (deniz) ve `admin0_countries_50m` (kara, harita zemini renginde, sınırsız) çizer; pencere politikada
+  şehir başına (`clip_lonlat`). Birincil HD10 geometrisi değişmez; deniz rengi yayılmaz; LST değerleri ve maskeler
+  değişmez. Dikiş QA'sı ve Natural Earth sınırlılık metni manifestte ve altyazıdadır.
+- Deniz adları HD10 `ADI` alanından (`annotation_policy: names_from_context`): TR kaynak adı, EN yalnız doğrulanmış
+  karşılık (KARADENİZ → BLACK SEA, MARMARA DENİZİ → SEA OF MARMARA). Sığmayan veya karşılığı olmayan adlar
+  (BOĞAZ, HALİÇ) atlanır ve kaydedilir.
+- Kısa lejant (`legend_variant: concise`): "Deniz / Sea", "İç su / Inland water"; ilçe sınırı örneği tematik renk
+  değil nötr koyu zemin üstünde.
+- Kaynak satırı HD01 kurumunu açıkça yazar (CP00 sonuç kaydının DATA girdilerinin tanımlayıcısından).
 
 ST_QA belirsizlik haritası yoktur: SCE yalnız sonuç kaydında bildirilen öğeleri okur ve yönerge kaynak bantların kopya
 rasterini yasaklar; belirsizlik dağılımlarla ve QA haritasındaki Q1/Q2 sınıflarıyla temsil edilir.

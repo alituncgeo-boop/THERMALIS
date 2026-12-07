@@ -384,7 +384,19 @@ def build_final_lst_specs(run: Path, *, city_id: str, product_ids: list[str], vm
             raise MapSpecError("invalid_context_role", c.get("role"))
         ref = {"kind": "data_source", "dataset_id": c["dataset_id"], "version": c["version"]}
         ds_refs.append(ref)
-        ctx_layers.append({"layer_id": c["role"], "role": c["role"], "kind": "polygon", "ref": ref})
+        lay = {"layer_id": c["role"], "role": c["role"], "kind": "polygon", "ref": ref}
+        if c["role"] == "sea" and fl.get("sea_label_field"):
+            lay["label_field"] = fl["sea_label_field"]
+        ctx_layers.append(lay)
+    fb = fl.get("context_fallback") or {}
+    fb_city = (fb.get("by_city") or {}).get(_slug(city_id))
+    if fb_city and ctx_layers:
+        # yalnız birincil bağlam varken: yedek, birincilin kapsamadığı boşluğu doldurur (kendi başına bağlam değildir)
+        for role, rid in sorted((fb.get("resources") or {}).items()):
+            ref = {"kind": "context_resource", "resource_id": rid, "clip_lonlat": list(fb_city["clip_lonlat"])}
+            ds_refs.append(ref)
+            ctx_layers.append({"layer_id": f"{role}_fallback", "role": role, "kind": "polygon", "ref": ref,
+                               "context_fallback": True})
     specs, tails = [], {}
     for pid in product_ids:
         r = by_pid[pid]
@@ -416,7 +428,10 @@ def build_final_lst_specs(run: Path, *, city_id: str, product_ids: list[str], vm
             if x not in lims:
                 lims.append(x)
         s["presentation"].update({"layout_profile": fl["layout"], "subtitle_tr": None, "subtitle_en": None,
-                                  "study_area_semantics": "administrative_boundary", "district_labels": False})
+                                  "study_area_semantics": "administrative_boundary", "district_labels": False,
+                                  "annotation_policy": fl.get("annotation_policy", "none")})
+        if fl.get("legend_variant"):
+            s["presentation"]["legend_variant"] = fl["legend_variant"]
         s["presentation"]["locator"] = {**(s["presentation"]["locator"] or {}),
                                         "frame_outline": fl["locator_frame_outline"]}
         specs.append(s)

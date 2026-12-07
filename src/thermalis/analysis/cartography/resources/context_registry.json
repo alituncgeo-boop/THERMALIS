@@ -39,7 +39,9 @@
       "license_url": "https://www.naturalearthdata.com/about/terms-of-use/",
       "attribution": "Natural Earth",
       "boundary_policy": "Natural Earth default de facto boundaries (the archive's default point of view). Not an official or legal boundary. Point-of-view variants exist in Natural Earth 5.1; selecting one is an open owner decision.",
-      "intended_use": "locator map: focal country geometry, neutral surrounding land",
+      "intended_use": "locator map: focal country geometry, neutral surrounding land; main map: opt-in neutral land background only where the primary (DATA) context sources have no coverage",
+      "main_map_fallback_role": "context_land",
+      "main_map_fallback_limitation": "Outside the coverage of the primary context sources, land background is Natural Earth (nominal scale 1:50,000,000; generalized coastline, positional differences against detailed local coastlines are expected); cartographic context only, not a land/water mask, and drawn without boundaries.",
       "scientific_use": "none — not an analysis domain, mask or boundary"
     },
     "natural_earth.ocean_50m": {
@@ -61,7 +63,9 @@
       "license_url": "https://www.naturalearthdata.com/about/terms-of-use/",
       "attribution": "Natural Earth",
       "boundary_policy": "generalized coastline at 1:50m",
-      "intended_use": "locator map: ocean and sea fill",
+      "intended_use": "locator map: ocean and sea fill; main map: opt-in sea background only where the primary (DATA) context sources have no coverage",
+      "main_map_fallback_role": "sea",
+      "main_map_fallback_limitation": "Outside the coverage of the primary context sources, sea background is Natural Earth ocean (nominal scale 1:50,000,000; generalized coastline, positional differences against detailed local coastlines are expected); cartographic context only, not a land/water mask.",
       "scientific_use": "none — not a land/water mask"
     },
     "natural_earth.lakes_50m": {

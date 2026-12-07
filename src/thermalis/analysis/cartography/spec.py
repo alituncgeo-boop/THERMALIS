@@ -41,6 +41,9 @@ SURFACE_STATUS = ("provisional", "verified")
 COLOR_MODES = ("colour", "monochrome")
 STUDY_AREA_SEMANTICS = ("study_area", "data_coverage", "administrative_boundary")
 LOCATOR_FRAME_OUTLINE = ("auto", "none")
+LEGEND_VARIANTS = ("standard", "concise")
+CONTEXT_RESOURCE_ID = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
+FALLBACK_ROLES = ("sea", "context_land")
 CRITICAL_STATES = ("nodata", "quality_excluded", "unknown_surface", "water", "out_of_range_low", "out_of_range_high")
 UNITS = ("degC", "K", "m", "km", "deg", "percent", "persons_per_km2", "1")
 
@@ -77,7 +80,11 @@ FIELDS: list[tuple[str, str, str, bool, str]] = [
     ("semantics", "scientific_acceptance_status", "string", True, "must equal the status derived from inputs (never upgraded)"),
     ("semantics", "uncertainty_policy", "enum", True, "|".join(UNCERTAINTY_POLICIES)),
     ("semantics", "validity_limitations", "list[string]", True, "must include every limitation inherited from inputs"),
-    ("spatial", "input_dataset_refs", "list[ref]", True, "data_source/fixture refs used by layers"),
+    ("spatial", "input_dataset_refs", "list[ref]", True,
+     "data_source/fixture/context_resource refs used by layers; context_resource = {'resource_id': geographic context "
+     "registry id, 'clip_lonlat': [minlon, minlat, maxlon, maxlat]}, allowed only on a reference layer declared "
+     "'context_fallback': true (roles " + "|".join(FALLBACK_ROLES) + "), drawn only outside the declared coverage of "
+     "the other context layers"),
     ("spatial", "upstream_result_refs", "list[ref]", True, "heat_result refs used by layers"),
     ("spatial", "study_area_geometry_ref", "layer_id", True, "id of the study_area reference layer"),
     ("spatial", "geographic_context_refs", "list[layer_id]", True, "ids of context layers (may be empty)"),
@@ -140,6 +147,10 @@ FIELDS: list[tuple[str, str, str, bool, str]] = [
      "coverage of the thematic result (not an administrative or analysis-area boundary); administrative_boundary = the "
      "study_area layer is an administrative unit boundary used for presentation clipping (not a physical land mask); "
      "only the legend wording of its outline and of the outside fill changes"),
+    ("presentation", "legend_variant", "enum", False,
+     "|".join(LEGEND_VARIANTS) + " (default standard); concise = short context terms (sea, inland water without "
+     "the 'outside study area' qualifier) and internal-boundary line samples on a neutral contrast backing instead of "
+     "a representative thematic colour; style colours, widths and symbols unchanged"),
     ("governance", "output_class", "enum", True, "|".join(OUTPUT_CLASSES)),
     ("governance", "source_restrictions", "'inherit'", True, "restrictions are always inherited from inputs"),
     ("governance", "derived_access_class", "'inherit'|PUBLIC|RESTRICTED|UNKNOWN", True, "explicit value must equal the inherited class"),
@@ -179,7 +190,8 @@ def validate_ref(v: _V, ref: Any, where: str) -> None:
         v.err("invalid_ref", where); return
     kind = ref.get("kind")
     allowed = {"fixture": {"kind", "fixture_id"}, "heat_result": {"kind", "result_id", "item"},
-               "data_source": {"kind", "dataset_id", "version", "sublayer"}}
+               "data_source": {"kind", "dataset_id", "version", "sublayer"},
+               "context_resource": {"kind", "resource_id", "clip_lonlat"}}
     if kind not in allowed:
         v.err("unauthorized_ref_kind", where, kind); return
     extra = set(ref) - allowed[kind]
@@ -197,6 +209,14 @@ def validate_ref(v: _V, ref: Any, where: str) -> None:
             v.err("invalid_dataset_id", where)
         if not VERSION.match(str(ref.get("version", ""))):
             v.err("pinned_version_required", where)
+    if kind == "context_resource":
+        if not CONTEXT_RESOURCE_ID.match(str(ref.get("resource_id", ""))):
+            v.err("invalid_context_resource_id", where)
+        b = ref.get("clip_lonlat")
+        if not (isinstance(b, list) and len(b) == 4 and all(isinstance(x, (int, float)) and not isinstance(x, bool)
+                                                            for x in b)
+                and -180 <= b[0] < b[2] <= 180 and -90 <= b[1] < b[3] <= 90):
+            v.err("invalid_clip_lonlat", where)
 
 
 def _layer(v: _V, layer: Any, where: str, thematic: bool) -> str | None:
@@ -205,11 +225,17 @@ def _layer(v: _V, layer: Any, where: str, thematic: bool) -> str | None:
     lid = layer.get("layer_id")
     if not isinstance(lid, str) or not SLUG.match(lid):
         v.err("invalid_layer_id", where)
-    allowed = {"layer_id", "role", "kind", "ref", "band", "value_field", "label_field", "name_fields"}
+    allowed = {"layer_id", "role", "kind", "ref", "band", "value_field", "label_field", "name_fields", "context_fallback"}
     extra = set(layer) - allowed
     if extra:
         v.err("unknown_layer_field", where, sorted(extra))
     validate_ref(v, layer.get("ref"), f"{where}.ref")
+    fb = layer.get("context_fallback", False)
+    if not isinstance(fb, bool) or (fb and (thematic or layer.get("role") not in FALLBACK_ROLES)):
+        v.err("invalid_context_fallback", where)
+    # kartografik bağlam kaydı yalnız açıkça yedek bağlam olarak bildirilen deniz/kara katmanında kullanılabilir
+    if isinstance(layer.get("ref"), dict) and layer["ref"].get("kind") == "context_resource" and not fb:
+        v.err("context_resource_requires_fallback_layer", where)
     if thematic:
         if layer.get("role") != "thematic":
             v.err("thematic_role_required", where)
@@ -501,6 +527,8 @@ def validate_map_spec(spec: Any) -> dict[str, Any]:
         v.err("invalid_color_mode", "presentation.color_mode", PR.get("color_mode"))
     if PR.get("study_area_semantics", "study_area") not in STUDY_AREA_SEMANTICS:
         v.err("invalid_study_area_semantics", "presentation.study_area_semantics", PR.get("study_area_semantics"))
+    if PR.get("legend_variant", "standard") not in LEGEND_VARIANTS:
+        v.err("invalid_legend_variant", "presentation.legend_variant", PR.get("legend_variant"))
     loc = PR.get("locator")
     if loc is not None:
         if not (isinstance(loc, dict) and {"country_code", "place"} <= set(loc) <= {"country_code", "place", "frame_outline"}

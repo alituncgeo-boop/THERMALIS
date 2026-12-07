@@ -120,7 +120,9 @@ bilimsel kabul statüsünü girdiden türetir ve MapSpec bildirimiyle karşıla�
 
 **Karar.** Sınıflar sağdan kapalıdır. Sınıflı/kategorik rasterlar **kaynak çözünürlükte** sınıflanır, sonra k×k çoğunluk
 ile ekrana indirgenir; sürekli rasterlarda k×k bloğun yalnız geçerli hücrelerinin ortalaması alınıp sonra sınıflanır
-(maske farkında). Durumlar (NoData, su, alan dışı, kalite dışı) değerlerden ayrı taşınır. Çıktı DPI'ı analitik
+(maske farkında). Durumlar (NoData, su, alan dışı, kalite dışı) değerlerden ayrı taşınır; durum çoğunluğuna yalnız
+kaynak penceresi içindeki hücreler katılır (son kısmi bloğun dolgusu oy vermez; aksi hâlde raster kapsam kenarı sahte
+bir NoData çizgisi olarak görünür — HEAT CP01 v5'te bulunup düzeltildi). Çıktı DPI'ı analitik
 çözünürlüğü artırmaz; sınıflı RGBA yeniden enterpole edilmez. Veri bağımlı sınırlar yalnız sunumdur, kayıtlıdır ve
 karşılaştırma gruplarında yasaktır.
 

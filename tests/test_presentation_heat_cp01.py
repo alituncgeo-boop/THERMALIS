@@ -99,7 +99,7 @@ def test_p05_load_run_rejects_partial_and_unmanifested_paths(done, tmp_path):
 
 def test_p06_locator_comes_from_policy_per_city(done):
     pol = P.load_policy()
-    assert pol["policy_version"] == 4
+    assert pol["policy_version"] == 5
     assert pol["locator"]["by_city"]["istanbul"] == {"country_code": "TUR", "place": "Istanbul"}
     # sentetik şehrin kayıtlı konum haritası yok → locator None (SCE dürüst engelleyici üretir; uydurma yok)
     for s in P.build_specs(done["run"], city_id="testville")["specs"]:
@@ -199,11 +199,19 @@ def test_p11_final_specs_clip_to_admin_domain_with_marker_only_locator(done):
     assert b["profile"] == "Q0" and len(b["specs"]) == 2
     for s in b["specs"]:
         validate_map_spec(s)
-        roles = {x["role"]: x for x in s["spatial"]["reference_layers"]}
+        roles = {x["role"]: x for x in s["spatial"]["reference_layers"] if not x.get("context_fallback")}
         assert roles["study_area"]["ref"]["item"] == "admin_union_domain"
         assert roles["admin_district"]["ref"]["item"] == "admin_districts"
         assert roles["sea"]["ref"] == {"kind": "data_source", "dataset_id": SEA, "version": "1.0.0"}
         assert roles["sea"]["ref"] in s["spatial"]["input_dataset_refs"]
+        # v5: deniz adları HD10 ADI alanından; kısa lejant; yedek bağlam yalnız politikadaki kayıt kaynaklarıyla
+        assert roles["sea"]["label_field"] == pol["sea_label_field"]
+        assert s["presentation"]["annotation_policy"] == "names_from_context"
+        assert s["presentation"]["legend_variant"] == "concise"
+        fb = {x["role"]: x["ref"] for x in s["spatial"]["reference_layers"] if x.get("context_fallback")}
+        assert {r: ref["resource_id"] for r, ref in fb.items()} == pol["context_fallback"]["resources"]
+        assert all(ref["clip_lonlat"] == pol["context_fallback"]["by_city"]["istanbul"]["clip_lonlat"]
+                   and ref in s["spatial"]["input_dataset_refs"] for ref in fb.values())
         assert s["presentation"]["study_area_semantics"] == "administrative_boundary"
         assert s["masks"]["quality_exclusion_mask"] == "not_applicable"
         assert (s["presentation"]["title_tr"], s["presentation"]["title_en"]) == (pol["title_tr"], pol["title_en"])

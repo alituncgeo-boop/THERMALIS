@@ -326,6 +326,78 @@ def declared_coverage(desc: dict[str, Any], v: VectorLayer, dataset_id: str) -> 
     return {"geometry": g, "record": {**rec, "accepted": True}}
 
 
+def context_resource_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str, role: str, kind: str
+                           ) -> VectorLayer:
+    """Coğrafi bağlam kaydından YEDEK arka plan katmanı (ör. Natural Earth okyanus/ülke). Yalnız kaydın bu rol için
+    açıkça izin verdiği kaynak (``main_map_fallback_role``) kullanılır; doğrulanmış yerel kopya okunur, ağ yok.
+    Geometri ``clip_lonlat`` penceresine kırpılır (kaynak CRS'te); kapsam = bu pencere. Bilimsel maske değildir."""
+    from . import context as gctx
+    rid = ref["resource_id"]
+    try:
+        r = gctx.resource(rid)
+    except CartographyError:
+        raise
+    except Exception:
+        raise CartographyError("unknown_context_resource", rid) from None
+    if r.get("main_map_fallback_role") != role:
+        raise CartographyError("context_resource_not_authorized_for_role", {"resource": rid, "role": role})
+    b = tuple(float(x) for x in ref["clip_lonlat"])
+    cl = gctx.load(ctx.context_root, rid, bbox=b)
+    win = gctx._rect(b)
+    feats = []
+    for g in gctx._clip(cl, win):
+        feats.append((g, {}))
+    rec = gctx.verify(ctx.context_root, rid)
+    content = fingerprint({"resource": rid, "version": r["version"], "archive_sha256": r["archive_sha256"],
+                           "clip_lonlat": list(b)})
+    prov = Provenance(kind="context_resource",
+                      ident={"resource_id": rid, "version": r["version"], "archive_sha256": r["archive_sha256"],
+                             "clip_lonlat": list(b), "nominal_scale": r["nominal_scale"]},
+                      access="PUBLIC", license=f"{r['provider']}: {r['license']}", content_sha256=content,
+                      attribution={"tr": r["attribution"], "en": r["attribution"]},
+                      scientific_status="CARTOGRAPHIC_CONTEXT", approval_status="NOT_APPLICABLE",
+                      limitations=[r["main_map_fallback_limitation"]] if r.get("main_map_fallback_limitation") else [])
+    v = VectorLayer(layer_id, role, kind, feats, cl.crs, prov)
+    dens = win.Clone(); dens.Segmentize(0.05)
+    v.coverage = {"geometry": dens, "record": {"source": "context registry (clip window of a global resource)",
+                                               "resource_id": rid, "bbox_layer_crs": list(b),
+                                               "layer_crs": cl.crs.GetName(), "accepted": True,
+                                               "receipt_archive_sha256": rec.get("archive_sha256")}}
+    return v
+
+
+def _upstream_attribution(ctx: ResolveContext, rec: dict[str, Any]) -> dict[str, str] | None:
+    """Başvuru (tematik olmayan) sonuç katmanının kaynak satırı: kaydın bildirdiği DATA girdilerinin tanımlayıcısındaki
+    kurum (``provenance.source_institution``, yoksa ``owner``). Uydurulmaz: DATA erişimi yoksa veya kaynak
+    doğrulanmamışsa ``source_attribution`` kuralı uygulanır."""
+    if ctx.data_source is None or not rec.get("inputs"):
+        return None
+    from ..heat.data_client import DataAccessError, resolve_pinned
+    parts: dict[str, list[str]] = {"tr": [], "en": []}
+    for i in rec["inputs"]:
+        did, ver = i.get("dataset_id"), i.get("dataset_version")
+        if not did or not ver:
+            continue
+        try:
+            desc, _pin = resolve_pinned(ctx.data_source, did, ver)
+        except DataAccessError as exc:
+            raise CartographyError("data_access_error", exc.code) from None
+        prov = desc.get("provenance") or {}
+        owner = str(prov.get("owner") or "").strip()
+        inst = str(prov.get("source_institution") or "").strip()
+        code = did.split("/")[1].split("_")[0] if did.count("/") >= 1 else did
+        if owner and not owner.upper().startswith("UNVERIFIED"):
+            txt = {"tr": f"{code}: {inst or owner}", "en": f"{code}: {inst or owner}"}
+        else:
+            txt = source_attribution(desc)
+        for loc in ("tr", "en"):
+            if txt[loc] not in parts[loc]:
+                parts[loc].append(txt[loc])
+    if not parts["en"]:
+        return None
+    return {loc: "; ".join(v) for loc, v in parts.items()}
+
+
 def load_layer(ctx: ResolveContext, lay: dict[str, Any]) -> RasterLayer | VectorLayer:
     ref = lay["ref"]
     args = dict(layer_id=lay["layer_id"], role=lay["role"], kind=lay.get("kind", "polygon_outline"))
@@ -333,10 +405,18 @@ def load_layer(ctx: ResolveContext, lay: dict[str, Any]) -> RasterLayer | Vector
         out = fixtures.load(ref["fixture_id"], band=lay.get("band", 1), **args)
     elif ref["kind"] == "heat_result":
         out = heat_result_layer(ctx, ref, **args)
+        if lay["role"] != "thematic" and out.prov.attribution is None:
+            out.prov.attribution = _upstream_attribution(ctx, find_heat_result(ctx.analysis_root, ref["result_id"])[0])
     elif ref["kind"] == "data_source":
         out = data_source_layer(ctx, ref, band=lay.get("band", 1), **args)
+    elif ref["kind"] == "context_resource":
+        if not lay.get("context_fallback"):
+            raise CartographyError("context_resource_requires_fallback_layer", lay["layer_id"])
+        out = context_resource_layer(ctx, ref, **args)
     else:
         raise CartographyError("unauthorized_ref_kind", ref["kind"])
+    if isinstance(out, VectorLayer):
+        out.context_fallback = bool(lay.get("context_fallback"))
     if isinstance(out, VectorLayer):
         out = linearize_curves(out)
     return out
@@ -500,7 +580,7 @@ def transform_vector(v: VectorLayer, dst: osr.SpatialReference, op: dict[str, An
     if cov and cov.get("geometry") is not None:
         cg = cov["geometry"].Clone(); cg.Transform(ct)  # kapsam, katmanla AYNI işlemle taşınır
         cov = {"geometry": cg, "record": {**cov["record"], "coordinate_operation": op.get("kind")}}
-    return VectorLayer(v.layer_id, v.role, v.kind, feats, d, v.prov, cov)
+    return VectorLayer(v.layer_id, v.role, v.kind, feats, d, v.prov, cov, v.context_fallback)
 
 
 # --- ana çözümleme ----------------------------------------------------------------------------------------------------

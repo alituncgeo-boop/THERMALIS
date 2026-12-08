@@ -169,6 +169,10 @@ Tüm kimlikler biçimce doğrulanır; yol bileşeni olarak kullanılmadan önce 
 
 DATA önbelleği bu tahmine dahil değildir. 2026-12-07 boş alan: 124,8 GiB.
 
+**Gerçekleşen (2026-12-08, `cp01-20261208T062931Z-2210aa` + `pres-aa8e162fb3b83216`):** bilimsel yürütme 423 dosya
+1 598 MB; sunum kaydı 654 dosya 586 MB (pafta başına ≈ 7,2 MB: 4 PNG + paket manifesti); toplam ≈ 2,18 GB. Sunum
+tahmini düşük kalmıştı (0,37 → 0,59 GB), bilimsel kısım tahminin altında. Sonrasında boş alan: 122,6 GiB.
+
 ## 11. Doğrulama
 
 `tests/test_analysis_execution_matrix.py` (V01–V25): üretim önkoşulu, pilot denetimlerinin reddi, uçtan uca üretim,
@@ -179,11 +183,19 @@ değişmez; yerel kanıt varsa 80 sahnede 15–55 °C yeniden üretilir), tombst
 checkpoint kaydı. `tests/test_presentation_heat_cp01.py::test_p13`: oran paftası yalnız üretim desteğinden.
 Arayüz: `frontend/src/pages/heatModel.test.ts`.
 
+**Gerçek üretim (2026-12-08).** Kalıcı aday `CP01:cp01-20261208T062931Z-2210aa` arayüzden (UI → API → iş yöneticisi →
+CP01 → kayıt → sunum) üretildi; kayıtta `technically_validated`, kabul edilmedi, yayımlanmadı. Bağımsız tam doğrulama
+(örneklemesiz) veri kökünde `HEAT/istanbul/_reports/20261208_cp01_production/validation/`: 81/80/1 sahne hesabı,
+manifest 422 + 653 dosya SHA-256, 80 sahnede ızgara/CRS/maske/Q1–Q2 dışlama/kaynak üye SHA/USGS çözümü (en büyük fark
+3,8·10⁻⁶ °C), sayım ve oran paydası, 12 pilot sahnesinde bit eşitliği, 162 kompozisyon (normalizasyon, TR/EN eşdeğerliği,
+dışa aktarım doğrulaması). Aynı girdiyle `update` planı `up_to_date` ve üretim yürütmesini yeniden kullanır.
+Üretim sırasında bulunup kalıcı kodda düzeltilen tümleştirme hataları: çalışma zamanı modülü ön denetimi, arayüzden
+sürdürmede yürütme kimliği, D4 karar araması, tamamlanmış-kaydedilmemiş yürütmenin sunum aşamasından sürdürülmesi,
+çökme sonrası kısmi sunum temizliği, Windows yol uzunluğu (kısa hazırlık dizini), kesilmiş iş açıklaması.
+
 ## 12. Sınırlılıklar
 
-- Kalıcı CP01 üretim yürütmesi yapılmadı (sahip yetkisi bekleniyor); dolayısıyla üretim sunum kaydı (normalizasyon +
-  162 kompozisyon) gerçek veriyle henüz uçtan uca çalıştırılmadı; sunum orkestratörü yalnız birim düzeyinde
-  (MapSpec, kimlik, girdi reddi) test edildi.
+- Bilimsel kabul ve görsel onay sahip kararıdır; aday kayıtta `technically_validated` kalır.
 - İptal işbirliklidir: tek bir sahnenin okunması veya tek bir paftanın çizimi sürerken kesilmez.
 - İş kaydı süreç içidir: uygulama kapanırsa iş `interrupted` olur ve `resume` ile elle sürdürülür.
 - Normalizasyon gerçek kanıt karşılaştırması (V21) yalnız yerel veri kökü olan makinede çalışır; CI'da atlanır.

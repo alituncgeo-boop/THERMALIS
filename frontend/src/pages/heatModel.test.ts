@@ -19,7 +19,9 @@ describe("heatModel", () => {
   });
   it("aday ve kabul ayrımı", () => {
     expect(checkpointState({ ...base, entries: [entry("a", "technically_validated")] })).toBe("candidate");
-    expect(checkpointState({ ...base, current_entry: "a", entries: [entry("a", "accepted_with_limitations")] })).toBe("accepted");
+    expect(checkpointState({ ...base, current_entry: "a", entries: [entry("a", "owner_accepted")] })).toBe("accepted");
+    expect(checkpointState({ ...base, current_entry: "a", entries: [entry("a", "accepted_with_limitations")] }))
+      .toBe("accepted_with_limitations");
   });
   it("STALE yalnız gerekçeli ürünler", () => {
     const r = staleProducts({ entry_id: "x", stale: true, products: {

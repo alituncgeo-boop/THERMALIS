@@ -1172,6 +1172,7 @@
     "cp_state": {
       "unimplemented": "Uygulanmadı",
       "accepted": "Kabul edildi",
+      "accepted_with_limitations": "Sınırlılıklarla kabul",
       "candidate": "Aday",
       "no_result": "Kabul edilmiş sonuç yok"
     },

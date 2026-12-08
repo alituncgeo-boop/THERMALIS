@@ -1172,6 +1172,7 @@
     "cp_state": {
       "unimplemented": "Not implemented",
       "accepted": "Accepted",
+      "accepted_with_limitations": "Accepted with limitations",
       "candidate": "Candidate",
       "no_result": "No accepted result"
     },

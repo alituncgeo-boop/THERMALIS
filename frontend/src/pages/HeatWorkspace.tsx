@@ -12,7 +12,7 @@ const CITY = "istanbul";
 const EXECUTIONS = ["initial", "update", "full", "resume"] as const;
 
 function StateIcon({ state }: { state: ReturnType<typeof checkpointState> }) {
-  if (state === "accepted") return <CheckCircle2 size={16} aria-hidden />;
+  if (state === "accepted" || state === "accepted_with_limitations") return <CheckCircle2 size={16} aria-hidden />;
   if (state === "candidate") return <Clock size={16} aria-hidden />;
   if (state === "unimplemented") return <Lock size={16} aria-hidden />;
   return <CircleDashed size={16} aria-hidden />;

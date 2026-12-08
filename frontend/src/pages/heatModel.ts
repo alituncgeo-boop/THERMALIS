@@ -113,11 +113,15 @@ export function codeKey(prefix: string, code: string | null | undefined, known: 
   return `${prefix}.${code && known.includes(code) ? code : "unknown"}`;
 }
 
-/** Bir checkpoint'in ekranda gösterilen durumu: uygulanmamış / kabul / aday / sonuç yok. */
-export function checkpointState(cp: HeatCheckpoint): "unimplemented" | "accepted" | "candidate" | "no_result" {
+/** Bir checkpoint'in ekranda gösterilen durumu: uygulanmamış / kabul / sınırlılıklarla kabul / aday / sonuç yok.
+ * Sınırlılıklarla kabul özet tabloda da ayrı gösterilir (sınırlılık sessizce düz kabule dönüşmez). */
+export function checkpointState(
+  cp: HeatCheckpoint,
+): "unimplemented" | "accepted" | "accepted_with_limitations" | "candidate" | "no_result" {
   if (cp.status !== "implemented") return "unimplemented";
   const cur = cp.entries.find((e) => e.entry_id === cp.current_entry);
-  if (cur && (cur.state === "owner_accepted" || cur.state === "accepted_with_limitations")) return "accepted";
+  if (cur?.state === "owner_accepted") return "accepted";
+  if (cur?.state === "accepted_with_limitations") return "accepted_with_limitations";
   if (cp.entries.some((e) => e.state === "candidate" || e.state === "technically_validated")) return "candidate";
   return "no_result";
 }

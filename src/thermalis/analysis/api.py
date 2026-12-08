@@ -233,24 +233,27 @@ def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable
         base = str(request.base_url).rstrip("/")
         src = source(request)
         try:
-            plan(analysis_root(), city, payload.execution, source=src, resume_run_id=payload.resume_run_id)
+            pl = plan(analysis_root(), city, payload.execution, source=src, resume_run_id=payload.resume_run_id)
         except LifecycleError as exc:
             raise error(409, exc.code) from None
         finally:
             src.close()
         root = analysis_root()
+        # Sürdürmede plan tarafından çözülen yürütme kimliği iş kaydına sabitlenir (iş ne sürdürdüğünü açıkça gösterir).
+        resume_run_id = pl.get("resume_run_id") or payload.resume_run_id
+        params = {**payload.model_dump(), "resume_run_id": resume_run_id}
 
         def fn(cancel, progress):
             from .heat.data_client import HttpDataSource
             s = HttpDataSource(base)
             try:
-                return execute(root, city, payload.execution, source=s, resume_run_id=payload.resume_run_id,
+                return execute(root, city, payload.execution, source=s, resume_run_id=resume_run_id,
                                cancel=cancel, progress=progress, requested_by=channel, channel=channel, log=lambda _m: None)
             finally:
                 s.close()
         try:
             return jobs().start(city_id=city, checkpoint=payload.checkpoint, kind=f"production:{payload.execution}",
-                                params=payload.model_dump(), requested_by=channel, fn=fn)
+                                params=params, requested_by=channel, fn=fn)
         except JobError as exc:
             raise error(409, exc.code) from None
 

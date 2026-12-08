@@ -595,6 +595,7 @@ const KNOWN_ERRORS = new Set([
   "cp00_not_accepted",
   "prerequisite_stale",
   "runtime_dependency_missing",
+  "resume_run_ambiguous",
   "locked",
   "job_already_running",
   "production_confirmation_required",

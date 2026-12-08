@@ -139,6 +139,15 @@ def reuse_base(analysis_root: Path, city_id: str) -> Path | None:
     return p if p.is_dir() else None
 
 
+def resumable_runs(analysis_root: Path, city_id: str) -> list[str]:
+    """``.partial-<run_id>`` klasörleri (geçerli kimlikli), ada göre sıralı."""
+    root = runs_root(analysis_root, city_id, "CP01")
+    if not root.is_dir():
+        return []
+    return sorted(p.name[len(".partial-"):] for p in root.iterdir()
+                  if p.is_dir() and p.name.startswith(".partial-") and C1.RUN_ID_RE.fullmatch(p.name[len(".partial-"):]))
+
+
 def plan(analysis_root: Path, city_id: str, execution_mode: str, *, source: Any | None,
          resume_run_id: str | None = None) -> dict[str, Any]:
     """Başlatmadan önce ne yapılacağı (salt okuma). Hata kodları kullanıcıya gösterilir."""
@@ -163,7 +172,15 @@ def plan(analysis_root: Path, city_id: str, execution_mode: str, *, source: Any 
             p["up_to_date"] = True
         p["reuse_runs"] = [str(base)]
     if execution_mode == "resume":
-        if not resume_run_id or not C1.RUN_ID_RE.fullmatch(resume_run_id):
+        if not resume_run_id:
+            # Arayüz kimlik göndermez: tek sürdürülebilir kısmi yürütme varsa o; birden çoksa açık seçim gerekir.
+            parts = resumable_runs(analysis_root, city_id)
+            if not parts:
+                raise LifecycleError("resume_partial_missing", None)
+            if len(parts) > 1:
+                raise LifecycleError("resume_run_ambiguous", parts)
+            resume_run_id = parts[0]
+        if not C1.RUN_ID_RE.fullmatch(resume_run_id):
             raise LifecycleError("invalid_run_id", resume_run_id)
         if not (runs_root(analysis_root, city_id, "CP01") / f".partial-{resume_run_id}").is_dir():
             raise LifecycleError("resume_partial_missing", resume_run_id)

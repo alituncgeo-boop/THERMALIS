@@ -232,6 +232,30 @@ def test_v11_lifecycle_plan_modes(tmp_path, monkeypatch):
     assert e.value.code == "initial_already_done"
 
 
+def test_v11b_resume_without_run_id_resolves_the_single_partial(tmp_path, monkeypatch):
+    """Regresyon (CP01 üretimi 2026-12-08): arayüzün "Sürdür" kipi yürütme kimliği göndermiyordu → ``invalid_run_id``.
+    Kimliksiz sürdürme tek kısmi yürütmeyi çözer; hiç yoksa / birden çoksa açık hata."""
+    from thermalis.analysis.heat import lifecycle as LC
+    monkeypatch.setattr(LC, "prerequisite_check", lambda *a, **k: {"cp00_run_id": "cp00-test", "cp00_entry": "x",
+                                                                   "cp00_stale_products": {}})
+    with pytest.raises(LC.LifecycleError) as e:
+        LC.plan(tmp_path, "testville", "resume", source=None)
+    assert e.value.code == "resume_partial_missing"
+    root = LC.runs_root(tmp_path, "testville", "CP01")
+    (root / ".partial-cp01-20260101T000000Z-aaaaaa").mkdir(parents=True)
+    (root / ".partial-not-a-run").mkdir()
+    (root / ".partial-pres-0123456789abcdef").mkdir()
+    assert LC.plan(tmp_path, "testville", "resume", source=None)["resume_run_id"] == "cp01-20260101T000000Z-aaaaaa"
+    (root / ".partial-cp01-20260102T000000Z-bbbbbb").mkdir()
+    with pytest.raises(LC.LifecycleError) as e:
+        LC.plan(tmp_path, "testville", "resume", source=None)
+    assert e.value.code == "resume_run_ambiguous"
+    assert e.value.detail == ["cp01-20260101T000000Z-aaaaaa", "cp01-20260102T000000Z-bbbbbb"]
+    # Açık kimlik belirsizliği çözer.
+    assert LC.plan(tmp_path, "testville", "resume", source=None,
+                   resume_run_id="cp01-20260102T000000Z-bbbbbb")["resume_run_id"] == "cp01-20260102T000000Z-bbbbbb"
+
+
 def test_v12_lifecycle_requires_accepted_cp00(tmp_path):
     from thermalis.analysis.heat import lifecycle as LC
     with pytest.raises(LC.LifecycleError) as e:

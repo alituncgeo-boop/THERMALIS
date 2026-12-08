@@ -60,7 +60,10 @@ export function HeatWorkspace({ accent }: { accent: string }) {
     try { setPlan(await api.heatPlan(CITY, execution)); setError(null); } catch (e) { setError(errorKey(e)); }
   };
   const start = async () => {
-    try { await api.heatStartJob(CITY, execution); setConfirm(false); await load(); } catch (e) { setError(errorKey(e)); }
+    try {
+      await api.heatStartJob(CITY, execution, execution === "resume" ? plan?.resume_run_id ?? undefined : undefined);
+      setConfirm(false); await load();
+    } catch (e) { setError(errorKey(e)); }
   };
   const cancel = async (jobId: string) => {
     try { await api.heatCancelJob(CITY, jobId); await load(); } catch (e) { setError(errorKey(e)); }
@@ -187,6 +190,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   <div className="kv-row"><dt>{t("heat.plan_cp00")}</dt><dd><code>{plan.prerequisites?.cp00_run_id}</code></dd></div>
                   <div className="kv-row"><dt>{t("heat.plan_cp00_stale")}</dt><dd>{Object.keys(plan.prerequisites?.cp00_stale_products ?? {}).join(", ") || t("heat.none")}</dd></div>
                   <div className="kv-row"><dt>{t("heat.plan_reuse")}</dt><dd>{plan.reuse_runs?.length ? plan.reuse_runs.length : t("heat.none")}</dd></div>
+                  {plan.resume_run_id && <div className="kv-row"><dt>{t("heat.plan_resume")}</dt><dd><code>{plan.resume_run_id}</code></dd></div>}
                   {plan.up_to_date && <div className="kv-row"><dt>{t("heat.plan_state")}</dt><dd>{t("heat.up_to_date")}</dd></div>}
                 </dl>
               )

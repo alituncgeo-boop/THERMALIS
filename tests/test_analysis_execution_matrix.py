@@ -160,6 +160,31 @@ def test_v04b_presentation_inputs_on_a_production_run(prod, monkeypatch):
     assert e.value.code == "cp01_d4_missing"
 
 
+def test_v04c_presentation_build_removes_partials_left_by_a_crash(tmp_path, monkeypatch):
+    """Regresyon (CP01 üretimi 2026-12-08): sunucu süreci pafta çizimi sırasında çöktü; aynı sunum kimliğinin
+    ``.partial-pres-…`` klasörü kaldı (istisna yolunda silinir, çökmede kalır). Yeni yapım önce bunları temizler;
+    başka kimlikli sunum klasörlerine ve bilimsel yürütmeye dokunulmaz."""
+    from thermalis.analysis.presentation import heat_cp01_production as PP
+    run = tmp_path / "HEAT/testville/CP01/runs/cp01-20260101T000000Z-aaaaaa"
+    run.mkdir(parents=True)
+    (run / "keep.txt").write_text("science", encoding="utf-8")
+    monkeypatch.setattr(PP, "presentation_inputs", lambda run, **k: {"run_id": Path(run).name})
+    monkeypatch.setattr(PP, "presentation_id", lambda inputs: "pres-0123456789abcdef")
+    root = PP.presentations_root(tmp_path, "testville") / run.name
+    (root / ".partial-pres-0123456789abcdef-dead01" / "maps").mkdir(parents=True)
+    (root / ".partial-pres-ffffffffffffffff-other1").mkdir(parents=True)
+
+    def boom(*a, **k):
+        raise RuntimeError("stop after cleanup")
+
+    monkeypatch.setattr(PP, "compute_normalization", boom)
+    with pytest.raises(RuntimeError):
+        PP.build(run, city_id="testville", analysis_root=tmp_path, data_source=None, log=lambda m: None)
+    left = sorted(p.name for p in root.iterdir())
+    assert left == [".partial-pres-ffffffffffffffff-other1"]
+    assert (run / "keep.txt").read_text(encoding="utf-8") == "science"
+
+
 def test_v05_exclusion_identity_conflict_fails_the_run(prod):
     dec = _decisions(prod["tmp"], prod["src"], tamper=True)
     with pytest.raises(cp01.CP01Error) as e:

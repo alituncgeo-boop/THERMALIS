@@ -94,17 +94,18 @@ yalnız `CP00.crs_registry` bayat (`owner_decision_changed`: OD-2 v2). `CP00.gri
 
 | Kip | Ne yapar | Reddedildiği durum |
 | --- | --- | --- |
-| `initial` | Üretim adayı/kabulü yokken tüm uygun sahneler | önceki üretim girdisi varsa `initial_already_done` |
+| `initial` | Üretim adayı/kabulü yokken tüm uygun sahneler | önceki üretim girdisi **veya** kaydı yarım kalmış tamamlanmış üretim yürütmesi varsa `initial_already_done` (ikinci tam arşiv üretilmez) |
 | `update` | Yalnız bayatlık varsa çalışır; değişmemiş sahneler **doğrulanmış yeniden kullanımla** alınır (önceki manifestle eşleşen çıktı SHA-256'ları + QA bit maskesinden yeniden türetilen sayımlar); uyuşmazlıkta sahne yeniden hesaplanır | üretim yoksa `nothing_to_update`; bayatlık yoksa `up_to_date` (yürütme yok) |
 | `full` | Yeniden kullanım olmadan baştan | — |
-| `resume` | `.partial-<run_id>` doğrulanmış durumundan sürer | geçersiz kimlik / kısmi klasör yok |
+| `resume` | `resume_stage = scientific`: `.partial-<run_id>` doğrulanmış durumundan sürer (sahne durumu yalnız hesap parmak izi — girdi, yöntem, **kod ve ortam** kimliği — eşleşirse yeniden kullanılır; aksi hâlde tüm sahneler yeniden hesaplanır). `resume_stage = presentation`: bilimi tamamlanmış (manifestli) ama kabul kaydında girdisi olmayan **üretim** yürütmesi için yalnız sunum kaydı + aday kaydı yapılır; bilimsel çıktılara dokunulmaz. Kimlik verilmezse tek sürdürülebilir yürütme seçilir (arayüz böyle çalışır) | geçersiz kimlik; sürdürülebilir yürütme yok (`resume_partial_missing`); birden çok (`resume_run_ambiguous`) |
 
-Her kipte: CP01 yalnız kayıttaki **güncel CP00 kabulüne** bağlanır (`cp00_not_accepted`); CP01'in kullandığı CP00
-ürünlerinden biri bayatsa `prerequisite_stale`. Şehir+checkpoint başına tek yazıcı (`locked`); ölü sahibin kilidi
+Her kipte önce çalışma ortamı denetlenir: üretimin tüm aşamalarının modülleri (`RUNTIME_MODULES`: numpy, GDAL,
+pyarrow, matplotlib) yoksa plan `runtime_dependency_missing` döner (eksiklik uzun akış aşamasından sonra değil, iş
+başlamadan görülür). CP01 yalnız kayıttaki **güncel CP00 kabulüne** bağlanır (`cp00_not_accepted`); CP01'in kullandığı
+CP00 ürünlerinden biri bayatsa `prerequisite_stale`. Şehir+checkpoint başına tek yazıcı (`locked`); ölü sahibin kilidi
 devralınır ve kaydedilir. Sıra: yürütme → sunum kaydı → kayda `candidate` → teknik doğrulama
 (`TECHNICAL_PASS`, üretim kipi, tüm paftalar doğrulandı, normalizasyon `APPROVED_RANGE_CONFIRMED`). İptal
-işbirliklidir (aşama/sahne arasında); kısmi klasör korunur. Tamamlanmış yürütmenin sunumu yarım kaldıysa
-`finish_presentation` tamamlar.
+işbirliklidir (aşama/sahne arasında); kısmi klasör korunur. Pilot/tarihsel yürütmeler hiçbir zaman sürdürülmez.
 
 CLI:
 

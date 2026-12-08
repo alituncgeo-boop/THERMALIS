@@ -130,6 +130,13 @@ def build(run: Path, *, city_id: str, analysis_root: Path, data_source: Any, log
         verify(final)
         log(f"[CP01 presentation] reuse verified {pres_id}")
         return json.loads((final / "presentation_record.json").read_text(encoding="utf-8"))
+    # Süreç çökmesinden kalan aynı kimlikli yarım sunum klasörleri (istisnada zaten silinir; çökmede kalır).
+    # Çağıran yaşam döngüsü kilidini tuttuğundan eşzamanlı bir yapıcı yoktur. Bilimsel yürütmeye dokunulmaz.
+    if root.is_dir():
+        for stale in root.glob(f".partial-{pres_id}-*"):
+            if stale.is_dir():
+                log(f"[CP01 presentation] removing interrupted partial {stale.name}")
+                shutil.rmtree(stale)
     work = root / f".partial-{pres_id}-{uuid.uuid4().hex[:6]}"
     work.mkdir(parents=True)
     try:

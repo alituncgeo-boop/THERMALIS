@@ -159,8 +159,12 @@ Böylece aynı hesap aynı anahtarı ve `result_id`'yi korur ve mevcut doğrulan
 **Çizim eserlerinin başvuruyla yeniden kullanımı** (`presentation/heat_cp01_production.py`). Önceki doğrulanmış
 paket yeni koleksiyona **kopyalanmadan, yeniden etiketlenmeden** yalnız şu kanıtlarla girer: (1) MapSpec SHA-256 eşit;
 (2) paketteki çizim commit'i temiz ve SCE o commit'ten beri (çalışma ağacı dahil) değişmemiş; (3) aynı yapımda bir aday
-pafta yeniden çizilir ve paket manifesti — grup üyeliği, sunum/eser kimlikleri ve çizim commit'i dışında, eser
-SHA-256'ları dahil — önceki paketle eşittir (`asset_reuse.equivalence`); (4) önceki koleksiyon manifestle doğrulanır.
+pafta yeniden çizilir ve paket manifesti — grup üyeliği, sunum/eser kimlikleri, çizim commit'i ve girdiyi barındıran
+yürütme kimliği (`ident.run_id`; yalnız girdi `result_id` + `computation_fingerprint` + `artifact_sha256` ile
+sabitlenmişse) ile bunlardan türeyen bilimsel kimlik özeti dışında, eser SHA-256'ları dahil — önceki paketle eşittir
+(`asset_reuse.equivalence`); (4) önceki koleksiyon manifestle doğrulanır. İlk güncelleme yürütmesi
+(`cp01-20261208T131212Z-b94a6d`) barındıran yürütme kimliğini hâlâ karşılaştırdığından eşdeğerliği `not_proven` buldu
+ve 80 paftanın tamamını yeniden çizdi (eser baytları öncekilerle aynı); düzeltme sonraki güncellemelerde geçerlidir.
 Dizin girdisi `reference` taşır: kaynak koleksiyon, paket yolu, paket manifest SHA-256'sı, **özgün çizim commit'i**,
 özgün sunum kimliği. Yeni manifestin `referenced_files` listesi bu dosyaları SHA-256 ile bağlar; `verify()` ve API
 önizlemesi (`asset()`) başvuruyu SHA ile çözer. Eşdeğerlik kanıtlanamazsa tüm adaylar yeniden çizilir.

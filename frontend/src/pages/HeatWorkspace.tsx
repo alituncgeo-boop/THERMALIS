@@ -218,7 +218,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                     return (
                       <tr key={j.job_id}>
                         <td><code>{j.job_id}</code><div className="muted small">{fmtDate(j.created_at)}</div></td>
-                        <td>{t(codeKey("heat.job_state", j.state, JOB_STATES))}{j.error && <div className="muted small">{t(errorKey(new ApiError(j.error.code)))}</div>}</td>
+                        <td>{t(codeKey("heat.job_state", j.state, JOB_STATES))}{j.error && <div className="muted small">{t(errorKey(new ApiError(j.error.code)))} <code>{j.error.code}</code></div>}</td>
                         <td>{j.progress?.stage ?? "—"}{f != null && <progress max={1} value={f} aria-label={t("heat.col_progress")} />}</td>
                         <td>{(j.state === "running" || j.state === "queued") && canWrite && (
                           <button type="button" className="ghost-button" onClick={() => void cancel(j.job_id)}>{t("heat.cancel")}</button>)}</td>

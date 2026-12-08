@@ -87,6 +87,7 @@
     "analysis_assign_remove_conflict": "A collection cannot be assigned and removed at once.",
     "cp00_not_accepted": "There is no accepted CP00 result.",
     "prerequisite_stale": "A CP00 product used by CP01 is stale; regenerate CP00 first.",
+    "interrupted": "The application stopped before the job finished; the partial state is kept and can be resumed.",
     "resume_run_ambiguous": "More than one interrupted run can be resumed; resume the intended run explicitly.",
     "runtime_dependency_missing": "The running environment lacks a module required for production; start THERMALIS from the project's own environment.",
     "locked": "Another run is in progress for this checkpoint.",

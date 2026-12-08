@@ -226,3 +226,23 @@ Normalizasyon kuralı test edilmiş üretim kodudur (`heat/normalization.py`); 8
 15–55 °C'yi yeniden üretir (V21).
 
 Durum: üretim kodu ve kapıları hazır; **kalıcı 80 sahnelik üretim yürütmesi sahip yetkisini bekliyor**.
+
+## 10. Karar kaydı v2 (2026-12-08)
+
+Hedefli sıfır altı / 2023-06-16 incelemesinden sonra (kanıt veri kökünde, `_reports/20261208_cp01_production/
+investigation_subzero/`); `record_version: 2`, `revisions[]` v1'i (`700e5d4`) korur:
+
+| Karar | İçerik |
+| --- | --- |
+| CP01-D2 | + `LC09_L2SP_180031_20230616_20230618_02_T1` dışlanır (algılanmamış alçak bulut; mekânsal kapsamı güvenilir biçimde sınırlanamaz). 2013-06-28 dışlaması sürer. Envanter: 81 kaynak / 79 uygun / 2 dışlanan. |
+| CP01-D5 | 2015-08-05 (1 435 hücre) ve 2018-06-10 (13 hücre) korunur; **kanıtla gösterilmiş** kirli hücreler tam ızgarada geçersiz. Hücreler ürün başına bir kez sayılmış, veri kökündeki dosyada (`HEAT/istanbul/CP01/decisions/CP01-D5/`) SHA-256 ile bağlı; ürün kimliği + üye SHA'sı eşleşmezse yürütme durur. Evrensel sıcaklık eşiği **yok**. |
+| CP01-D6 | v7 kartografik tasarım ve belgelenmiş engelleyici olmayan uyarılar kabul (yalnız tasarım; bilimsel kabul veya yayın yetkisi değildir). |
+
+D5 uygulaması (`heat/pixel_quality.py`) `analyse_scene`'e dokunmaz: sahne özgün bantlarla ve karar hücrelerinde
+ST_B10 = kaynak dolgu ile iki kez çözümlenir; fark yalnız karar hücrelerinde ve yalnız `ST_FILL` olmalıdır (aksi hâlde
+`pixel_invalidation_invariant_failed`). Sonra o hücrelerde `ST_FILL` yerine **QA bit 23 `OWNER_INVALIDATED`** yazılır;
+özgün nedenler korunur, LST NaN olur, hücre Q0/Q1/Q2'nin hiçbirinde geçerli değildir ve toplayıcılara, destek
+ürününe, normalizasyona, haritalara ve tablolara giremez. Ek çıktı: `qa_scene/<pid>_owner_invalidated.tif` (1 =
+geçersiz). Sahne metriği `owner_invalidation` özgün LST min/maks/medyanını ve önce/sonra Q0 sayımını kaydeder. Özgün
+gözlemler kaynak üyelerde ve önceki yürütmede değişmeden kalır. Bit 23, `landsat_l2` QA şemasındaki kaynak
+nedenlerinden hiçbiriyle çakışmaz (modül yüklenirken denetlenir).

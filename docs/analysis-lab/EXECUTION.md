@@ -138,6 +138,33 @@ yürütme manifesti, sunum politikası + SCE kaynakları, normalizasyon uygulama
 → `REQUIRES_OWNER_APPROVAL` + öneri), 80 sahne × TR/EN LST paftası + arşiv geçerli gözlem oranı × TR/EN = **162 ana
 kompozisyon** (politika v7, onaylı v6 kompozisyonu; oran: batlow 0–1). Hepsi `local_preview`; yayın yok.
 
+### 7.1 Üç ayrı kimlik (2026-12-08)
+
+| Kimlik | Neyi bağlar | Neyle değişir |
+| --- | --- | --- |
+| **Bilimsel hesap** (sahne düğümü `CP01.scene_lst`) | `ResultSpec`: girdi üye SHA-256'ları, yöntem, parametreler, ızgara, ortam ve **bağımlılık kapsamlı kod kimliği** | `cp01.analyse_scene` + `CP01Run.read_scene` + `CP01Run._write_scene_outputs` AST kapanışı (aynı modülde başvurulan üst düzey adlar ve `self.` yöntemleri, geçişli) ve bu kapanışın başvurduğu yerel modüllerin tamamı (`landsat_l2.py`, `contracts.py`). Sahneye özgü sahip kararı (CP01-D5) yalnız etkilenen sahnenin `parameters` alanına girer. Karar dosyaları, yaşam döngüsü, sunum ve kayıt kodu bu kimliğe **girmez**. |
+| **Kartografik çizim** | MapSpec SHA-256 (bilimsel sonuç kimliği, aralık, sınırlılıklar dahil) + SCE kodu + çizim ortamı | MapSpec, `src/thermalis/analysis/cartography` veya çizim ortamı (yazı tipi, arka uç sürümleri) |
+| **Koleksiyon kökeni** | Sunum dizini/manifesti, normalizasyon kaydı, karşılaştırma grubu üyeliği | Sahne kümesi, kararlar, yürütme manifesti |
+
+`scene_spec` (kimliği kuran yöntem) ve `_member_path` (SHA-256 doğrulamalı girdi erişimi; girdiler kimlikte üye
+SHA'sıyla sabit) kimlik sınırıdır. Uygulama: `heat/computation_identity.py`.
+
+**Uyumluluk köprüsü.** Önceki yürütmeler sahne anahtarında paketin tamamının parmak izini kullandı.
+`establish_bridge(run_dir)` kayıtlı **temiz** commit'teki kapsamlı birimleri bugünkülerle git üzerinden bayt bayt
+karşılaştırır; eşitse `heat/resources/computation_identities.json`'a kapsamlı SHA → kayıtlı kod kimliği eşlemesi yazar.
+Böylece aynı hesap aynı anahtarı ve `result_id`'yi korur ve mevcut doğrulanmış yeniden kullanım (§5 `update`) değişmeden
+çalışır. Kapsamlı birimlerden biri değişirse eşleme uygulanmaz → yeni kimlik → yeniden hesap. Tek kayıt:
+`cp01-20261208T062931Z-2210aa` @ `700e5d4` (20 birim).
+
+**Çizim eserlerinin başvuruyla yeniden kullanımı** (`presentation/heat_cp01_production.py`). Önceki doğrulanmış
+paket yeni koleksiyona **kopyalanmadan, yeniden etiketlenmeden** yalnız şu kanıtlarla girer: (1) MapSpec SHA-256 eşit;
+(2) paketteki çizim commit'i temiz ve SCE o commit'ten beri (çalışma ağacı dahil) değişmemiş; (3) aynı yapımda bir aday
+pafta yeniden çizilir ve paket manifesti — grup üyeliği, sunum/eser kimlikleri ve çizim commit'i dışında, eser
+SHA-256'ları dahil — önceki paketle eşittir (`asset_reuse.equivalence`); (4) önceki koleksiyon manifestle doğrulanır.
+Dizin girdisi `reference` taşır: kaynak koleksiyon, paket yolu, paket manifest SHA-256'sı, **özgün çizim commit'i**,
+özgün sunum kimliği. Yeni manifestin `referenced_files` listesi bu dosyaları SHA-256 ile bağlar; `verify()` ve API
+önizlemesi (`asset()`) başvuruyu SHA ile çözer. Eşdeğerlik kanıtlanamazsa tüm adaylar yeniden çizilir.
+
 ## 8. Emeklilik (tombstone) kaydı
 
 `_retention/retention_register.json`: yalnız eklenir, kilitli, atomik; aynı yol + aynı SHA idempotent, farklı SHA

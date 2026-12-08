@@ -1,7 +1,8 @@
 """HEAT CP01 üretim sunumu: gösterim normalizasyonu + son atlas paftaları (SCE), ayrı ve değişmez bir sunum kaydı.
 
 Bilimsel CP01 yürütmesinden AYRIDIR: kartografya/politika değişikliği yürütmeyi bayatlatmaz, yalnız yeni bir sunum
-kaydı (``HEAT/<city>/CP01/presentations/<run_id>/<presentation_id>/``) üretir. Kayıt ``.partial-`` klasöründe kurulur,
+kaydı (``HEAT/<city>/CP01/presentations/<run_id>/<presentation_id>/``) üretir. Kayıt kısa adlı ``.p-<hex>`` çalışma
+klasöründe kurulur (sahiplik ``PRESENTATION_ID`` işaret dosyasında; SCE yolları Windows MAX_PATH sınırına yakındır),
 manifest (SHA-256) yazılır ve ``os.replace`` ile yerine konur.
 
 İçerik (162 ana kompozisyon = 80 sahne × TR/EN LST + arşiv geçerli gözlem oranı × TR/EN):
@@ -37,6 +38,16 @@ class PresentationError(RuntimeError):
     def __init__(self, code: str, detail: Any = None):
         super().__init__(code)
         self.code, self.detail = code, detail
+
+
+PARTIAL_MARKER = "PRESENTATION_ID"
+
+
+def _partial_owner(d: Path) -> str | None:
+    try:
+        return (d / PARTIAL_MARKER).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
 
 
 def presentations_root(analysis_root: Path, city_id: str) -> Path:
@@ -133,12 +144,15 @@ def build(run: Path, *, city_id: str, analysis_root: Path, data_source: Any, log
     # Süreç çökmesinden kalan aynı kimlikli yarım sunum klasörleri (istisnada zaten silinir; çökmede kalır).
     # Çağıran yaşam döngüsü kilidini tuttuğundan eşzamanlı bir yapıcı yoktur. Bilimsel yürütmeye dokunulmaz.
     if root.is_dir():
-        for stale in root.glob(f".partial-{pres_id}-*"):
-            if stale.is_dir():
+        for stale in list(root.glob(f".partial-{pres_id}-*")) + list(root.glob(".p-*")):
+            if stale.is_dir() and (stale.name.startswith(".partial-") or _partial_owner(stale) == pres_id):
                 log(f"[CP01 presentation] removing interrupted partial {stale.name}")
                 shutil.rmtree(stale)
-    work = root / f".partial-{pres_id}-{uuid.uuid4().hex[:6]}"
+    # Kısa çalışma klasörü adı: SCE paket yolları Windows MAX_PATH sınırına (250) yakındır; ``.partial-<pres_id>-<hex>``
+    # (37 karakter) gerçek veri kökünde sınırı aştı (output_path_too_long:251). Sahiplik içerideki işaret dosyasındadır.
+    work = root / f".p-{uuid.uuid4().hex[:6]}"
     work.mkdir(parents=True)
+    (work / PARTIAL_MARKER).write_text(pres_id, encoding="utf-8")
     try:
         progress({"stage": "normalization", "done": 0, "total": 1})
         ev = compute_normalization(run, inputs, city_id=city_id, analysis_root=analysis_root, check=check)
@@ -239,6 +253,6 @@ def latest(analysis_root: Path, city_id: str, run_id: str) -> Path | None:
     root = presentations_root(analysis_root, city_id) / run_id
     if not root.is_dir():
         return None
-    done = sorted((p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".partial-")
+    done = sorted((p for p in root.iterdir() if p.is_dir() and not p.name.startswith(".")
                    and (p / "presentation_record.json").is_file()), key=lambda p: p.stat().st_mtime)
     return done[-1] if done else None

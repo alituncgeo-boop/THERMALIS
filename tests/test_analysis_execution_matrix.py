@@ -171,18 +171,28 @@ def test_v04c_presentation_build_removes_partials_left_by_a_crash(tmp_path, monk
     monkeypatch.setattr(PP, "presentation_inputs", lambda run, **k: {"run_id": Path(run).name})
     monkeypatch.setattr(PP, "presentation_id", lambda inputs: "pres-0123456789abcdef")
     root = PP.presentations_root(tmp_path, "testville") / run.name
-    (root / ".partial-pres-0123456789abcdef-dead01" / "maps").mkdir(parents=True)
+    (root / ".partial-pres-0123456789abcdef-dead01" / "maps").mkdir(parents=True)   # eski adlandırma
     (root / ".partial-pres-ffffffffffffffff-other1").mkdir(parents=True)
+    (root / ".p-dead02").mkdir(parents=True)
+    (root / ".p-dead02" / PP.PARTIAL_MARKER).write_text("pres-0123456789abcdef", encoding="utf-8")
+    (root / ".p-other2").mkdir(parents=True)
+    (root / ".p-other2" / PP.PARTIAL_MARKER).write_text("pres-ffffffffffffffff", encoding="utf-8")
+    seen = {}
 
     def boom(*a, **k):
+        seen["work"] = sorted(p.name for p in root.iterdir())
         raise RuntimeError("stop after cleanup")
 
     monkeypatch.setattr(PP, "compute_normalization", boom)
     with pytest.raises(RuntimeError):
         PP.build(run, city_id="testville", analysis_root=tmp_path, data_source=None, log=lambda m: None)
+    # Yeni çalışma klasörü kısa adlıdır (.p-<6hex>) ve işaret dosyası taşır
+    new = [n for n in seen["work"] if n.startswith(".p-") and n not in (".p-other2",)]
+    assert len(new) == 1 and len(new[0]) == 9
     left = sorted(p.name for p in root.iterdir())
-    assert left == [".partial-pres-ffffffffffffffff-other1"]
+    assert left == [".p-other2", ".partial-pres-ffffffffffffffff-other1"]
     assert (run / "keep.txt").read_text(encoding="utf-8") == "science"
+    assert PP.latest(tmp_path, "testville", run.name) is None   # yarım klasörler sunum sayılmaz
 
 
 def test_v05_exclusion_identity_conflict_fails_the_run(prod):

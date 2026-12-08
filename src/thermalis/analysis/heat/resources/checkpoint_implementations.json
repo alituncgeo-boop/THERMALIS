@@ -42,8 +42,8 @@
    "owner_acceptance": {"source": "accepted_result_registry"},
    "publication": {"status": "NOT_AUTHORIZED", "restrictions": ["RESTRICTED-derived outputs stay local", "no R2 publication without a separate owner authorization"]},
    "products": {
-    "CP01.scene_lst": {"decisions": ["{city}/OD-1", "{city}/OD-3", "{city}_cp01/CP01-D1", "{city}_cp01/CP01-D3"], "upstream": ["CP00.grids"], "sources": "scenes"},
-    "CP01.observation_support": {"decisions": ["{city}/OD-1", "{city}/OD-3", "{city}_cp01/CP01-D2", "{city}_cp01/CP01-D3"], "upstream": ["CP00.grids", "CP01.scene_lst"], "sources": "scene_set"},
+    "CP01.scene_lst": {"decisions": ["{city}/OD-1", "{city}/OD-3", "{city}_cp01/CP01-D1", "{city}_cp01/CP01-D3", "{city}_cp01/CP01-D5"], "upstream": ["CP00.grids"], "sources": "scenes"},
+    "CP01.observation_support": {"decisions": ["{city}/OD-1", "{city}/OD-3", "{city}_cp01/CP01-D2", "{city}_cp01/CP01-D3", "{city}_cp01/CP01-D5"], "upstream": ["CP00.grids", "CP01.scene_lst"], "sources": "scene_set"},
     "CP01.display_normalization": {"decisions": ["{city}/OD-2", "{city}_cp01/CP01-D2", "{city}_cp01/CP01-D4"], "upstream": ["CP00.domain", "CP01.scene_lst"], "sources": "scene_set"},
     "CP01.maps": {"decisions": ["{city}/OD-2", "{city}_cp01/CP01-D1", "{city}_cp01/CP01-D4"], "upstream": ["CP00.admin_units", "CP00.domain", "CP01.scene_lst", "CP01.observation_support", "CP01.display_normalization"], "sources": "none", "presentation": true}
    }

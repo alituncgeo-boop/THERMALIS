@@ -123,9 +123,129 @@ def compute_normalization(run: Path, inputs: dict[str, Any], *, city_id: str, an
     return ev
 
 
+# ---- Kartografik eser yeniden kullanımı (başvuru ile; kopya ve yeniden etiketleme YOK) -----------------------------
+#
+# Üç kimlik ayrıdır: bilimsel hesap (``scientific_result_id``), kartografik çizim (MapSpec SHA-256 + SCE kodu + çizim
+# ortamı) ve koleksiyon kökeni (bu sunumun dizini/manifesti, karşılaştırma grubu üyeliği). Önceki bir sunumdaki paket,
+# yeni koleksiyona YALNIZ şu kanıtlarla başvuru olarak girer: (1) MapSpec SHA-256 eşit (bilimsel sonuç kimliği, aralık,
+# sınırlılıklar dahil); (2) paket manifestindeki çizim commit'i temiz ve SCE kodu o commit'ten beri değişmemiş;
+# (3) aynı yapımda bir referans pafta yeniden çizilir ve eserleri önceki paketle bayt eşittir (grup üyeliği ve ortam
+# çizime etki etmiyor); (4) önceki dosyalar SHA-256 ile doğrulanır. Başvurulan paket özgün commit'i ve özgün sunum
+# kimliğiyle kaydedilir; yeni çizilmiş gibi gösterilmez. Kanıt yoksa paket yeniden çizilir.
+
+ENGINE_DIR = "src/thermalis/analysis/cartography"
+_COLLECTION_KEYS = ("comparison_group",)
+
+
+def _git(*args: str) -> tuple[int, str]:
+    import subprocess
+    from ..heat.computation_identity import _repo_root
+    try:
+        r = subprocess.run(["git", *args], cwd=_repo_root(), capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+    return r.returncode, r.stdout.decode("utf-8", "replace")
+
+
+def engine_unchanged_since(commit: str) -> bool:
+    """SCE kaynakları ``commit``'ten bugüne (çalışma ağacı dahil) değişmedi mi? Git yoksa False (kanıt yok)."""
+    if not commit or len(commit) != 40:
+        return False
+    rc, _ = _git("diff", "--quiet", commit, "--", ENGINE_DIR)
+    if rc != 0:
+        return False
+    rc, out = _git("status", "--porcelain", "--", ENGINE_DIR)
+    return rc == 0 and not out.strip()
+
+
+def _bundle_signature(man: dict[str, Any]) -> dict[str, Any]:
+    """Çizimi belirleyen manifest içeriği: koleksiyon kökeni (grup üyeliği), sunum kimliği, eser kimlikleri ve çizim
+    commit'i hariç her şey (eser SHA-256'ları dahil)."""
+    m = json.loads(json.dumps(man))
+    m["engine"].pop("source_control", None)
+    m["identity"].pop("presentation", None)
+    for a in m["identity"].get("artifacts", []):
+        a.pop("artifact_id", None)
+    for k in _COLLECTION_KEYS:
+        m.pop(k, None)
+        m.get("presentation_basis", {}).pop(k, None)
+    m.pop("exports", None)       # eser kimliği içerir; doğrulama sonucu ``render`` kaydında
+    return m
+
+
+def _prior_collections(analysis_root: Path, city_id: str, exclude: Path) -> list[Path]:
+    root = presentations_root(analysis_root, city_id)
+    if not root.is_dir():
+        return []
+    out = [p for r in root.iterdir() if r.is_dir() for p in r.iterdir()
+           if p.is_dir() and not p.name.startswith(".") and p != exclude and (p / "presentation_index.json").is_file()]
+    return sorted(out, key=lambda p: p.stat().st_mtime, reverse=True)
+
+
+def reuse_candidates(analysis_root: Path, city_id: str, specs: list[dict[str, Any]], exclude: Path,
+                     log: Callable[[str], None] = print) -> dict[str, dict[str, Any]]:
+    """map_id → önceki doğrulanmış paket (MapSpec SHA eşit, çizim commit'i temiz, SCE değişmemiş, dosyalar sağlam)."""
+    want = {s["identity"]["map_id"]: hashlib.sha256(canonical_json(s).encode("utf-8")).hexdigest() for s in specs}
+    proot = presentations_root(analysis_root, city_id)
+    found: dict[str, dict[str, Any]] = {}
+    engine_ok: dict[str, bool] = {}
+    for prior in _prior_collections(analysis_root, city_id, exclude):
+        idx = json.loads((prior / "presentation_index.json").read_text(encoding="utf-8"))
+        hits = [m for m in idx.get("maps", []) if m["map_id"] in want and m["map_id"] not in found
+                and "reference" not in m and m.get("validation_status") == "PASS"
+                and (idx.get("spec_sha256") or {}).get(m["map_id"]) == want[m["map_id"]]]
+        if not hits:
+            continue
+        try:
+            files = {f["path"]: f for f in verify(prior)["files"]}
+        except PresentationError as e:
+            log(f"[CP01 presentation] prior {prior.name} not reusable: {e.code}")
+            continue
+        for m in hits:
+            brel = f"maps/{m['render']['bundle']}"
+            bfiles = [f for p, f in files.items() if p.startswith(brel + "/")]
+            mp = prior / brel / "manifest.json"
+            if not bfiles or f"{brel}/manifest.json" not in files:
+                continue
+            man = json.loads(mp.read_text(encoding="utf-8"))
+            sc = man["engine"].get("source_control") or {}
+            commit = sc.get("commit") or ""
+            if commit not in engine_ok:
+                engine_ok[commit] = sc.get("tree_state") == "clean" and engine_unchanged_since(commit)
+            if not engine_ok[commit]:
+                continue
+            found[m["map_id"]] = {
+                "entry": m, "manifest": man, "dir": prior,
+                "reference": {"collection": prior.relative_to(proot).as_posix(), "bundle": brel,
+                              "bundle_manifest_sha256": files[f"{brel}/manifest.json"]["sha256"],
+                              "original_render_commit": commit, "original_render_tree_state": sc.get("tree_state"),
+                              "original_presentation_id": idx.get("presentation_id"),
+                              "original_run_id": idx.get("run_id"), "spec_sha256": want[m["map_id"]]},
+                "files": [{"path": f"{prior.relative_to(proot).as_posix()}/{f['path']}", "bytes": f["bytes"],
+                           "sha256": f["sha256"]} for f in bfiles]}
+    return found
+
+
+def asset(pres_dir: Path, map_entry: dict[str, Any], name: str) -> tuple[Path, str | None]:
+    """Paket dosyasının yolu ve beklenen SHA-256'sı (kendi dosyası: sunum manifesti; başvuru: referenced_files)."""
+    pres_dir = Path(pres_dir)
+    man = json.loads((pres_dir / "manifest.json").read_text(encoding="utf-8"))
+    ref = map_entry.get("reference")
+    if ref is None:
+        rel = f"maps/{map_entry['render']['bundle']}/{name}"
+        want = {f["path"]: f["sha256"] for f in man["files"]}.get(rel)
+        p = (pres_dir / rel).resolve()
+        return (p if p.is_relative_to(pres_dir.resolve()) else pres_dir / "__invalid__"), want
+    proot = pres_dir.parent.parent
+    rel = f"{ref['collection']}/{ref['bundle']}/{name}"
+    want = {f["path"]: f["sha256"] for f in man.get("referenced_files", [])}.get(rel)
+    p = (proot / rel).resolve()
+    return (p if p.is_relative_to(proot.resolve()) else pres_dir / "__invalid__"), want
+
+
 def build(run: Path, *, city_id: str, analysis_root: Path, data_source: Any, log: Callable[[str], None] = print,
           check: Callable[[], None] = lambda: None, progress: Callable[[dict[str, Any]], None] = lambda _: None,
-          product_ids: list[str] | None = None) -> dict[str, Any]:
+          product_ids: list[str] | None = None, reuse: bool = True) -> dict[str, Any]:
     """Sunum kaydını üretir (varsa doğrulanmış mevcut kaydı yeniden kullanır). ``check`` iptal için çağrılır."""
     from ..cartography import render_map, validate_map_artifacts
     from ..cartography.resolve import ResolveContext, load_layer
@@ -190,25 +310,57 @@ def build(run: Path, *, city_id: str, analysis_root: Path, data_source: Any, log
         specs = built["specs"] + [ratio["spec"]]
         group = [s for s in built["specs"] if s["identity"]["comparison_group_id"]]
         out_root = work / "maps"
-        maps = []
-        for i, s in enumerate(specs):
+        cands = reuse_candidates(analysis_root, city_id, specs, final, log) if reuse else {}
+        order = sorted(range(len(specs)), key=lambda i: specs[i]["identity"]["map_id"] not in cands)
+        equivalence: dict[str, Any] = {"status": "not_attempted" if not cands else "pending"}
+        slot: dict[int, dict[str, Any]] = {}
+        referenced: list[dict[str, Any]] = []
+        for n, i in enumerate(order):
             check()
+            s = specs[i]
             mid = s["identity"]["map_id"]
             P._atomic_json(work / "mapspecs" / f"{mid}.json", s)
-            log(f"[CP01 presentation] {i + 1}/{len(specs)} {mid}")
-            progress({"stage": "maps", "done": i, "total": len(specs), "current": mid})
+            progress({"stage": "maps", "done": n, "total": len(specs), "current": mid})
+            c = cands.get(mid)
+            if c is not None and equivalence["status"] == "proven":
+                log(f"[CP01 presentation] {n + 1}/{len(specs)} {mid} reference {c['reference']['collection']}")
+                slot[i] = {**c["entry"], "reference": {**c["reference"], "equivalence": equivalence["record_id"]}}
+                referenced.extend(c["files"])
+                continue
+            log(f"[CP01 presentation] {n + 1}/{len(specs)} {mid}")
             kw = {"comparison_group": group} if s["identity"]["comparison_group_id"] else {}
             out = render_map(s, ctx, out_root, **kw)
             rep = validate_map_artifacts(out_root / out["bundle"])
-            maps.append({"map_id": mid, "item": s["spatial"]["thematic_layers"][0]["ref"]["item"],
-                         "scientific_result_id": s["identity"]["scientific_result_id"], "render": out,
-                         "validation_status": rep.get("status"), "locales": locales_of(s)})
+            slot[i] = {"map_id": mid, "item": s["spatial"]["thematic_layers"][0]["ref"]["item"],
+                       "scientific_result_id": s["identity"]["scientific_result_id"], "render": out,
+                       "validation_status": rep.get("status"), "locales": locales_of(s)}
+            if c is not None and equivalence["status"] == "pending":
+                # referans: aynı yapımda yeniden çizilen paket, önceki paketle çizim imzasında bayt eşit mi?
+                new_man = json.loads((out_root / out["bundle"] / "manifest.json").read_text(encoding="utf-8"))
+                a, b = _bundle_signature(c["manifest"]), _bundle_signature(new_man)
+                diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
+                eq = not diff and rep.get("status") == "PASS"
+                equivalence = {"status": "proven" if eq else "not_proven", "record_id": f"equivalence:{mid}",
+                               "reference_map_id": mid, "reference_prior": c["reference"],
+                               "reference_new_bundle": f"maps/{out['bundle']}",
+                               "artifact_sha256_equal": a["identity"].get("artifacts") == b["identity"].get("artifacts"),
+                               "differing_fields": diff,
+                               "method": "fresh render in this build vs prior bundle: manifest content excluding "
+                                         "collection provenance (comparison_group membership), presentation id, "
+                                         "artifact ids and render commit; artifact SHA-256 values included"}
+                log(f"[CP01 presentation] render equivalence {equivalence['status']} {diff[:5]}")
+        maps = [slot[i] for i in range(len(specs))]
         progress({"stage": "maps", "done": len(specs), "total": len(specs)})
+        reuse_rec = {"rendered": sum(1 for m in maps if "reference" not in m),
+                     "referenced": sum(1 for m in maps if "reference" in m),
+                     "candidates": len(cands), "equivalence": equivalence,
+                     "statement": "referenced bundles keep their original render commit and presentation identity; "
+                                  "they are not re-labelled as rendered by this collection"}
         index = {"schema": "thermalis.analysis.presentation.heat-cp01-production-index/1", "run_id": run.name,
                  "presentation_id": pres_id, "policy": built["policy"], "profile": "Q0",
                  "lst_range": built["lst_range"], "clipped_tails": built["clipped_tails"],
                  "spec_sha256": {s["identity"]["map_id"]: hashlib.sha256(canonical_json(s).encode("utf-8")).hexdigest()
-                                 for s in specs}, "maps": maps}
+                                 for s in specs}, "asset_reuse": reuse_rec, "maps": maps}
         P._atomic_json(work / "presentation_index.json", index)
         lst_maps = [m for m in maps if m["item"] == "lst_scene"]
         ratio_maps = [m for m in maps if m["item"] == "valid_observation_fraction"]
@@ -220,13 +372,15 @@ def build(run: Path, *, city_id: str, analysis_root: Path, data_source: Any, log
                   "compositions": {"lst_scenes": len(lst_maps), "ratio": len(ratio_maps),
                                    "principal_compositions": sum(len(m["locales"]) for m in maps)},
                   "maps_valid": all(m["validation_status"] == "PASS" for m in maps),
+                  "assets": {k: reuse_rec[k] for k in ("rendered", "referenced")},
                   "output_class": "local_preview", "publication": "NOT_AUTHORIZED", "created_at": H._now()}
         P._atomic_json(work / "presentation_record.json", record)
         files = sorted((p for p in work.rglob("*") if p.is_file()), key=lambda p: p.relative_to(work).as_posix())
         P._atomic_json(work / "manifest.json", {"schema": "thermalis.analysis.heat.cp01.presentation-manifest/1",
                                                 "presentation_id": pres_id,
                                                 "files": [{"path": p.relative_to(work).as_posix(), "bytes": p.stat().st_size,
-                                                           "sha256": sha256_file(p)} for p in files]})
+                                                           "sha256": sha256_file(p)} for p in files],
+                                                "referenced_files": sorted(referenced, key=lambda f: f["path"])})
         check()
         os.replace(work, final)
         return record
@@ -244,6 +398,9 @@ def verify(pres_dir: Path) -> dict[str, Any]:
     man = json.loads(man_p.read_text(encoding="utf-8"))
     bad = [f["path"] for f in man["files"] if not (pres_dir / f["path"]).is_file()
            or sha256_file(pres_dir / f["path"]) != f["sha256"]]
+    proot = pres_dir.parent.parent   # başvurulan paketler: presentations kökü altında, SHA-256 ile
+    bad += [f["path"] for f in man.get("referenced_files", []) if not (proot / f["path"]).is_file()
+            or sha256_file(proot / f["path"]) != f["sha256"]]
     if bad:
         raise PresentationError("presentation_integrity_failure", bad[:10])
     return man

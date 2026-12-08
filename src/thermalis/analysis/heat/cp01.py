@@ -39,7 +39,9 @@ from typing import Any, Callable, Iterable, Mapping
 import numpy as np
 
 from . import crs as hcrs
+from . import computation_identity as CI
 from . import landsat_l2 as L2
+from . import pixel_quality as PQ
 from .acceptance import gates as acceptance_gates
 from .acceptance import load_owner_decisions
 from .contracts import (InputPin, ResultSpec, canonical_json, code_fingerprint, environment_fingerprint, fingerprint,
@@ -926,6 +928,9 @@ class CP01Run:
         self.final = self.out_root / self.run_id
         self.resume = resume_run_id is not None
         self.code = code_fingerprint()
+        # sahne düğümü: bağımlılık kapsamlı kimlik (kararlar/yaşam döngüsü değişikliği sahne anahtarını değiştirmez)
+        self.scene_code = CI.code_identity("CP01.scene_lst")
+        self.pixel_decisions: dict[str, dict[str, Any]] = {}
         self.env = environment_fingerprint()
         self.method = method_config()
         self.method_sha = fingerprint(self.method)
@@ -1058,13 +1063,20 @@ class CP01Run:
         dedup = deduplicate(records)
         self.exclusions = (apply_owner_exclusions(records, self.cp01_decisions, strict=True)
                            if self.mode == "production" else None)
+        if self.mode == "production":
+            self.pixel_decisions = PQ.load(self.cp01_decisions, self.analysis_root, self.grid.grid_id)
+            PQ.check_identity(records, self.pixel_decisions)
         recon = reconcile(records, self.cfg["expected_inventory"])
         self.dataset_id = ds_id
         self.records = sorted(records, key=lambda r: (r["acquisition_date"], r["product_id"]))
         self.inventory_ev = {"dataset": self.pin.as_dict(), "access_class": self.access_class, "dedup": dedup,
                              "reconciliation": recon, "scene_limit": self.scene_limit,
                              "decision_records": load_references()["decision_records"],
-                             "production_mode": self.mode, "owner_exclusions": self.exclusions}
+                             "production_mode": self.mode, "owner_exclusions": self.exclusions,
+                             "owner_pixel_invalidation": {p: {"decision": d["decision"], "cells": d["cells"],
+                                                              "cells_sha256": d["cells_sha256"]}
+                                                          for p, d in self.pixel_decisions.items()},
+                             "scene_code_identity": self.scene_code}
         write_json(self.work / "evidence" / "source_inventory.json", {"scenes": self.records, **self.inventory_ev})
         self.log(f"[CP01] inventory: {recon['eligible']}/{recon['listed_items']} eligible; by spacecraft {recon['eligible_by_spacecraft']}")
 
@@ -1093,11 +1105,18 @@ class CP01Run:
                           metric_id="lst_scene_degC", city_id=self.city_id, quantity="land_surface_temperature",
                           unit="degC", spatial_support="landsat_30m_delivered_grid_cell (nominal TIRS support ~100 m)",
                           evidence_kind="observation", inputs=pins, upstream_result_ids=(self.g["grid_result_id"],),
-                          method={"method_sha256": self.method_sha}, parameters={"profiles": list(PROFILE_IDS)},
+                          method={"method_sha256": self.method_sha}, parameters=self._scene_parameters(rec),
                           grid_ref=self.grid.grid_id, crs_ref=self.grid.crs_ref,
                           temporal={"acquisition_datetime_utc": rec["acquisition_datetime_utc"],
                                     "observation_id": rec["observation_id"]},
-                          code=self.code, environment=self.env)
+                          code=self.scene_code, environment=self.env)
+
+    def _scene_parameters(self, rec: Mapping[str, Any]) -> dict[str, Any]:
+        p: dict[str, Any] = {"profiles": list(PROFILE_IDS)}
+        d = self.pixel_decisions.get(rec["product_id"])
+        if d is not None:          # sahneye özgü karar yalnız etkilenen sahnenin kimliğine girer
+            p["owner_pixel_invalidation"] = PQ.spec_parameter(d)
+        return p
 
     def read_scene(self, rec: Mapping[str, Any]) -> tuple[dict[str, np.ndarray | None], np.ndarray]:
         gdal = _gdal()
@@ -1184,10 +1203,16 @@ class CP01Run:
                 origin = "reused"
             else:
                 bands, foot = self.read_scene(rec)
-                metrics, derived = analyse_scene(bands, foot, cell_area_m2=self.cell_area)
+                pd = self.pixel_decisions.get(pid)
+                if pd is not None:
+                    metrics, derived = PQ.analyse(analyse_scene, bands, foot, pd, cell_area_m2=self.cell_area)
+                else:
+                    metrics, derived = analyse_scene(bands, foot, cell_area_m2=self.cell_area)
                 del bands
                 if self.mode == "production":
                     metrics["outputs"] = self._write_scene_outputs(rec, derived)
+                    if pd is not None:
+                        metrics["outputs"].append(self._write_owner_mask(rec, derived["owner_invalidated"], pd))
                     self.reuse_report["computed"].append(pid)
                 origin = "computed"
             accumulate(acc, derived)
@@ -1402,6 +1427,20 @@ class CP01Run:
             o["bytes"] = (self.work / o["path"]).stat().st_size
         return outs
 
+    def _write_owner_mask(self, rec: Mapping[str, Any], mask: np.ndarray, d: Mapping[str, Any]) -> dict[str, Any]:
+        pid = rec["product_id"]
+        rel = f"qa_scene/{pid}_owner_invalidated.tif"
+        write_geotiff(self.work / rel, mask.astype(np.uint8), self.grid, nodata=255, valid_mask=None,
+                      tags={"THERMALIS_RESULT_ID": self.scene_spec(rec).result_id(), "THERMALIS_GRID_ID": self.grid.grid_id,
+                            "PRODUCT_ID": pid, "DECISION": d["decision"], "CELLS_SHA256": d["cells_sha256"],
+                            "QA_BIT": str(PQ.OWNER_INVALIDATED_BIT),
+                            "VALUES": "1 = cell invalidated by owner decision (not usable in any profile); 0 otherwise"},
+                      predictor=2, band_description=f"{d['decision']} owner pixel invalidation")
+        return {"item": "owner_invalidation", "path": rel, "kind": "raster", "band": 1,
+                "quantity": "owner_invalidation_mask", "unit": "1", "decision": d["decision"], "cells": int(mask.sum()),
+                "qa_bit": PQ.OWNER_INVALIDATED_BIT, "product_id": pid,
+                "sha256": sha256_file(self.work / rel), "bytes": (self.work / rel).stat().st_size}
+
     def _reuse_index(self) -> dict[str, tuple[Path, dict[str, Any], dict[str, str]]]:
         if hasattr(self, "_reuse_idx"):
             return self._reuse_idx
@@ -1445,7 +1484,7 @@ class CP01Run:
             ds = None
             opp = (reasons & L2.BIT["OUTSIDE_FOOTPRINT"]) == 0
             d = {"reasons": reasons, "opportunity": opp,
-                 **{f"valid_{p}": L2.profile_valid(reasons, p) for p in PROFILE_IDS},
+                 **{f"valid_{p}": PQ.profile_valid(reasons, p) for p in PROFILE_IDS},
                  "clear_opportunity": opp & ((reasons & OBSCURING) == 0),
                  "st_fill": (reasons & L2.BIT["ST_FILL"]) != 0, "emis_missing": (reasons & L2.BIT["EMIS_MISSING"]) != 0}
             if int(opp.sum()) != m["opportunity_cells"] or any(
@@ -1501,10 +1540,14 @@ class CP01Run:
             rec = next(r for r in self.records if r["product_id"] == pid)
             spec = self.scene_spec(rec)
             m = self.scene_metrics[pid]
+            oi = m.get("owner_invalidation")
+            extra = ([f"{oi['decision']}: {oi['cells']} grid cells invalidated by owner decision ({oi['reason_code']}); "
+                      "excluded from every profile and all aggregates; original observations preserved in the source "
+                      "member and prior runs"] if oi else [])
             r = result_record(spec, run_id=self.run_id, status="EXPERIMENTAL", outputs=self.pilot_outputs[pid],
                               coverage={"opportunity_cells": m["opportunity_cells"],
                                         **{f"{p}_valid_cells": m["profiles"][p]["valid_cells"] for p in PROFILE_IDS}},
-                              limitations=lims, license_note=lic, gate=self.gate)
+                              limitations=lims + extra, license_note=lic, gate=self.gate)
             r["derived_access"] = da
             recs.append(r)
         # pilot gözlem desteği (yalnız pilot alt kümesi; üretim çapında destek ürünü Kapı 1 yetkisi ister)

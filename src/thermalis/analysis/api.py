@@ -195,15 +195,17 @@ def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable
         if not PRES_RE.fullmatch(pres_id) or not MAP_RE.fullmatch(map_id) or locale not in LOCALES:
             raise error(400, "invalid_identifier")
         from .heat.contracts import sha256_file
+        from .presentation.heat_cp01_production import asset
         base = analysis_root() / "HEAT" / city / "CP01" / "presentations" / run_id / pres_id
         idx = _read(base / "presentation_index.json") or {}
         m = next((x for x in idx.get("maps", []) if x.get("map_id") == map_id), None)
         if m is None:
             raise error(404, "map_not_found")
-        rel = f"maps/{m['render']['bundle']}/{LOCALES[locale]}_screen_preview.png"
-        man = {f["path"]: f["sha256"] for f in (_read(base / "manifest.json") or {}).get("files", [])}
-        p = (base / rel).resolve()
-        if rel not in man or not p.is_relative_to(base.resolve()) or not p.is_file() or sha256_file(p) != man[rel]:
+        try:   # kendi paketi veya SHA-256 ile bağlı başvurulan önceki paket
+            p, want = asset(base, m, f"{LOCALES[locale]}_screen_preview.png")
+        except (OSError, KeyError, ValueError):
+            raise error(404, "preview_unavailable")
+        if want is None or not p.is_file() or sha256_file(p) != want:
             raise error(404, "preview_unavailable")
         return FileResponse(p, media_type="image/png")
 

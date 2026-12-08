@@ -5,6 +5,7 @@ Kurallar
   Kilit alınamazsa ``locked`` (ikinci bir yürütme ASLA paralel başlamaz).
 * Önkoşul: CP01 üretimi yalnız kabul kaydındaki GÜNCEL CP00 kabulüne bağlanır; yoksa ``cp00_not_accepted``. CP01'in
   kullandığı CP00 ürünlerinden biri bayatsa ``prerequisite_stale`` (gerekçelerle).
+* Çalışma ortamı: üretim modülleri (``RUNTIME_MODULES``) eksikse plan ``runtime_dependency_missing`` döner.
 * Kipler:
   - ``initial``: üretim adayı/kabulü yokken ilk üretim;
   - ``update``: bayatlık varsa yeniden üretir ve değişmemiş sahneleri DOĞRULANMIŞ yeniden kullanımla alır
@@ -30,12 +31,31 @@ from . import cp01 as C1
 
 EXECUTION_MODES = ("initial", "update", "full", "resume")
 CP01_CP00_DEPENDENCIES = ("CP00.grids", "CP00.domain", "CP00.admin_units")
+# Üretimin tüm aşamalarının (S5 tabloları: pyarrow; sunum: matplotlib) ihtiyaç duyduğu modüller. Eksikse yürütme
+# başlamadan reddedilir — aksi hâlde eksiklik ancak uzun akış aşamasından sonra ortaya çıkar.
+RUNTIME_MODULES = ("numpy", "osgeo.gdal", "pyarrow", "pyarrow.parquet", "matplotlib")
 
 
 class LifecycleError(RuntimeError):
     def __init__(self, code: str, detail: Any = None):
         super().__init__(code)
         self.code, self.detail = code, detail
+
+
+def runtime_check(modules: tuple[str, ...] = RUNTIME_MODULES) -> None:
+    """Çalışan ortamda üretim modülleri yoksa ``runtime_dependency_missing`` (eksik modül adlarıyla)."""
+    import importlib.util
+
+    missing = []
+    for m in modules:
+        try:
+            found = importlib.util.find_spec(m) is not None
+        except (ImportError, ValueError):
+            found = False
+        if not found:
+            missing.append(m)
+    if missing:
+        raise LifecycleError("runtime_dependency_missing", missing)
 
 
 def runs_root(analysis_root: Path, city_id: str, cp: str) -> Path:
@@ -125,6 +145,7 @@ def plan(analysis_root: Path, city_id: str, execution_mode: str, *, source: Any 
     if execution_mode not in EXECUTION_MODES:
         raise LifecycleError("invalid_execution_mode", execution_mode)
     CheckpointRegistry().require_implemented("CP01")
+    runtime_check()
     pre = prerequisite_check(analysis_root, city_id, source=source)
     prior = _production_entries(analysis_root, city_id)
     p: dict[str, Any] = {"execution_mode": execution_mode, "prerequisites": pre, "reuse_runs": [], "resume_run_id": None}

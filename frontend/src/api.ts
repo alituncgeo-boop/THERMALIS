@@ -594,6 +594,7 @@ const KNOWN_ERRORS = new Set([
   "network",
   "cp00_not_accepted",
   "prerequisite_stale",
+  "runtime_dependency_missing",
   "locked",
   "job_already_running",
   "production_confirmation_required",

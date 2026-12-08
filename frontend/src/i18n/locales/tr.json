@@ -87,6 +87,7 @@
     "analysis_assign_remove_conflict": "Aynı koleksiyon hem eklenip hem kaldırılamaz.",
     "cp00_not_accepted": "Kabul edilmiş bir CP00 sonucu yok.",
     "prerequisite_stale": "CP01'in kullandığı bir CP00 ürünü bayat; önce CP00 yeniden üretilmeli.",
+    "runtime_dependency_missing": "Çalışan ortamda üretim için gerekli bir modül eksik; THERMALIS'i projenin kendi ortamından başlatın.",
     "locked": "Bu checkpoint için başka bir yürütme sürüyor.",
     "job_already_running": "Bu şehir için zaten çalışan bir iş var.",
     "production_confirmation_required": "Kalıcı üretim için açık onay gerekir.",

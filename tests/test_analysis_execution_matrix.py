@@ -239,6 +239,23 @@ def test_v12_lifecycle_requires_accepted_cp00(tmp_path):
     assert e.value.code == "cp00_not_accepted"
 
 
+def test_v12b_plan_rejects_environment_without_production_modules(tmp_path, monkeypatch):
+    """Regresyon (CP01 üretimi 2026-12-08): pyarrow'suz ortamda yürütme S5'te, 80 sahnelik akıştan SONRA düştü.
+    Plan artık eksik üretim modülünü yürütme başlamadan reddeder (önkoşul/kayıt denetiminden de önce)."""
+    import importlib.util
+
+    from thermalis.analysis.heat import lifecycle as LC
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name, *a, **k: None if name.startswith("pyarrow") else real(name, *a, **k))
+    with pytest.raises(LC.LifecycleError) as e:
+        LC.plan(tmp_path, "testville", "initial", source=None)
+    assert e.value.code == "runtime_dependency_missing"
+    assert e.value.detail == ["pyarrow", "pyarrow.parquet"]
+    monkeypatch.setattr(importlib.util, "find_spec", real)
+    LC.runtime_check()  # gerçek proje ortamında tüm üretim modülleri mevcut
+
+
 # ---- V13–V16: kabul kaydı -------------------------------------------------------------------------------------------
 
 def _reg(tmp_path) -> AcceptedRegistry:

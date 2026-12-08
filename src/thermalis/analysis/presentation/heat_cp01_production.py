@@ -158,6 +158,9 @@ def engine_unchanged_since(commit: str) -> bool:
     return rc == 0 and not out.strip()
 
 
+_PINNED_IDENT = ("result_id", "computation_fingerprint", "artifact_sha256")
+
+
 def _bundle_signature(man: dict[str, Any]) -> dict[str, Any]:
     """Çizimi belirleyen manifest içeriği: koleksiyon kökeni (grup üyeliği), sunum kimliği, eser kimlikleri ve çizim
     commit'i hariç her şey (eser SHA-256'ları dahil)."""
@@ -170,6 +173,21 @@ def _bundle_signature(man: dict[str, Any]) -> dict[str, Any]:
         m.pop(k, None)
         m.get("presentation_basis", {}).pop(k, None)
     m.pop("exports", None)       # eser kimliği içerir; doğrulama sonucu ``render`` kaydında
+    # Barındıran yürütme (``ident.run_id``) koleksiyon kökenidir: içerik result_id + computation_fingerprint +
+    # artifact_sha256 ile sabitlenmişse çıkarılır. ``scientific.id`` / ``scientific_id`` bu alanların türev özetidir.
+    def strip(x: Any) -> None:
+        if isinstance(x, dict):
+            ident = x.get("ident")
+            if isinstance(ident, dict) and all(ident.get(k) for k in _PINNED_IDENT):
+                ident.pop("run_id", None)
+            for v in x.values():
+                strip(v)
+        elif isinstance(x, list):
+            for v in x:
+                strip(v)
+    strip(m)
+    (m["identity"].get("scientific") or {}).pop("id", None)
+    m.get("presentation_basis", {}).pop("scientific_id", None)
     return m
 
 
@@ -346,8 +364,10 @@ def build(run: Path, *, city_id: str, analysis_root: Path, data_source: Any, log
                                "artifact_sha256_equal": a["identity"].get("artifacts") == b["identity"].get("artifacts"),
                                "differing_fields": diff,
                                "method": "fresh render in this build vs prior bundle: manifest content excluding "
-                                         "collection provenance (comparison_group membership), presentation id, "
-                                         "artifact ids and render commit; artifact SHA-256 values included"}
+                                         "collection provenance (comparison_group membership, hosting run id of "
+                                         "inputs pinned by result id, computation fingerprint and artifact SHA-256), "
+                                         "presentation id, derived scientific id, artifact ids and render commit; "
+                                         "artifact SHA-256 values included"}
                 log(f"[CP01 presentation] render equivalence {equivalence['status']} {diff[:5]}")
         maps = [slot[i] for i in range(len(specs))]
         progress({"stage": "maps", "done": len(specs), "total": len(specs)})

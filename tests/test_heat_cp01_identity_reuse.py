@@ -192,6 +192,24 @@ def test_bundle_signature_separates_collection_provenance_from_render():
     assert PP._bundle_signature(a) != PP._bundle_signature(d)
 
 
+def test_bundle_signature_hosting_run_is_provenance_only_when_content_pinned():
+    def man(run, sha="s1", fp="f1"):
+        m = _manifest({"maps": ["x"]}, "art:1", "aa", "c1")
+        ti = {"ident": {"run_id": run, "result_id": "HEAT:r1", "computation_fingerprint": fp, "artifact_sha256": sha}}
+        m["identity"]["scientific"] = {"id": f"sci:{run}", "thematic_input": ti}
+        m["inputs"] = [json.loads(json.dumps(ti))]
+        m.setdefault("presentation_basis", {})["scientific_id"] = f"sci:{run}"
+        return m
+    assert PP._bundle_signature(man("run-a")) == PP._bundle_signature(man("run-b"))
+    assert PP._bundle_signature(man("run-a")) != PP._bundle_signature(man("run-b", sha="s2"))   # içerik farklı
+    assert PP._bundle_signature(man("run-a")) != PP._bundle_signature(man("run-b", fp="f2"))    # hesap farklı
+    unpinned = man("run-a")
+    unpinned["inputs"][0]["ident"].pop("artifact_sha256")
+    other = man("run-b")
+    other["inputs"][0]["ident"].pop("artifact_sha256")
+    assert PP._bundle_signature(unpinned) != PP._bundle_signature(other)   # sabitlenmemişse run_id korunur
+
+
 def _write(p, data: bytes):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_bytes(data)

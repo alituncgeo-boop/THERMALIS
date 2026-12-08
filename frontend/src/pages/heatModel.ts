@@ -65,6 +65,7 @@ export interface HeatPlan {
   up_to_date?: boolean;
   reuse_runs?: string[];
   resume_run_id?: string | null;
+  resume_stage?: "scientific" | "presentation";
   prerequisites?: { cp00_entry: string; cp00_run_id: string; cp00_stale_products: Record<string, StaleReason[]> };
 }
 

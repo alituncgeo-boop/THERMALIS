@@ -1229,13 +1229,18 @@
       "initial": "Henüz üretim yürütmesi yokken tüm uygun sahneler işlenir.",
       "update": "Yalnız bayatlık varsa çalışır; değişmemiş sahneler doğrulanmış yeniden kullanımla alınır.",
       "full": "Yeniden kullanım olmadan tüm sahneler baştan işlenir.",
-      "resume": "Kesilmiş bir yürütme doğrulanmış durumundan sürdürülür."
+      "resume": "Kesilmiş bir yürütme doğrulanmış durumundan sürdürülür; bilimsel yürütme tamamsa yalnız sunum ve kayıt tamamlanır."
     },
     "check_plan": "Önkoşulları ve planı denetle",
     "plan_cp00": "CP00 temeli",
     "plan_cp00_stale": "Bayat CP00 ürünleri (CP01'i engellemeyen)",
     "plan_reuse": "Yeniden kullanılacak yürütmeler",
     "plan_resume": "Sürdürülecek yürütme",
+    "plan_resume_stage": "Sürdürme noktası",
+    "resume_stage": {
+      "scientific": "Bilimsel yürütme (doğrulanmış sahne durumları)",
+      "presentation": "Sunum ve kayıt (bilimsel yürütme tamam)"
+    },
     "plan_state": "Plan",
     "up_to_date": "Güncel; yeniden yürütme gerekmiyor",
     "confirm_production": "Bu kalıcı üretim yürütmesi için sahip yetkisi verildiğini onaylıyorum",

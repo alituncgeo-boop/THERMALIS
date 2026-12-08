@@ -1229,13 +1229,18 @@
       "initial": "Processes every eligible scene while no production run exists yet.",
       "update": "Runs only when something is stale; unchanged scenes are taken over by verified reuse.",
       "full": "Processes every scene from scratch without reuse.",
-      "resume": "Continues an interrupted run from its verified state."
+      "resume": "Continues an interrupted run from its verified state; if the scientific run is complete, only the presentation and registration are finished."
     },
     "check_plan": "Check prerequisites and plan",
     "plan_cp00": "CP00 basis",
     "plan_cp00_stale": "Stale CP00 products (not blocking CP01)",
     "plan_reuse": "Runs to reuse",
     "plan_resume": "Run to resume",
+    "plan_resume_stage": "Resumes from",
+    "resume_stage": {
+      "scientific": "Scientific run (verified scene states)",
+      "presentation": "Presentation and registration (scientific run complete)"
+    },
     "plan_state": "Plan",
     "up_to_date": "Up to date; no re-run needed",
     "confirm_production": "I confirm the owner has authorized this permanent production run",

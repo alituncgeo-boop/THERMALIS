@@ -139,13 +139,35 @@ def reuse_base(analysis_root: Path, city_id: str) -> Path | None:
     return p if p.is_dir() else None
 
 
-def resumable_runs(analysis_root: Path, city_id: str) -> list[str]:
-    """``.partial-<run_id>`` klasörleri (geçerli kimlikli), ada göre sıralı."""
+def _unregistered_production_runs(analysis_root: Path, city_id: str) -> list[str]:
+    """Bilimsel aşaması tamamlanmış (manifestli) ama kabul kaydında girdisi olmayan ÜRETİM yürütmeleri: sunum veya
+    kayıt adımı yarım kalmıştır. Pilot/tarihsel yürütmeler (production_mode ≠ production) dahil edilmez."""
     root = runs_root(analysis_root, city_id, "CP01")
     if not root.is_dir():
         return []
-    return sorted(p.name[len(".partial-"):] for p in root.iterdir()
-                  if p.is_dir() and p.name.startswith(".partial-") and C1.RUN_ID_RE.fullmatch(p.name[len(".partial-"):]))
+    known = {e["run_id"] for e in registry(analysis_root, city_id).entries("CP01")}
+    out = []
+    for p in root.iterdir():
+        if not (p.is_dir() and C1.RUN_ID_RE.fullmatch(p.name) and p.name not in known and (p / "manifest.json").is_file()):
+            continue
+        try:
+            mode = json.loads((p / "run_summary.json").read_text(encoding="utf-8")).get("production_mode")
+        except (OSError, ValueError):
+            continue
+        if mode == "production":
+            out.append(p.name)
+    return sorted(out)
+
+
+def resumable_runs(analysis_root: Path, city_id: str) -> list[str]:
+    """Sürdürülebilir yürütmeler: ``.partial-<run_id>`` klasörleri + sunumu/kaydı yarım kalmış tamamlanmış üretim
+    yürütmeleri; ada göre sıralı."""
+    root = runs_root(analysis_root, city_id, "CP01")
+    if not root.is_dir():
+        return []
+    parts = [p.name[len(".partial-"):] for p in root.iterdir()
+             if p.is_dir() and p.name.startswith(".partial-") and C1.RUN_ID_RE.fullmatch(p.name[len(".partial-"):])]
+    return sorted(set(parts) | set(_unregistered_production_runs(analysis_root, city_id)))
 
 
 def plan(analysis_root: Path, city_id: str, execution_mode: str, *, source: Any | None,
@@ -160,6 +182,9 @@ def plan(analysis_root: Path, city_id: str, execution_mode: str, *, source: Any 
     p: dict[str, Any] = {"execution_mode": execution_mode, "prerequisites": pre, "reuse_runs": [], "resume_run_id": None}
     if execution_mode == "initial" and prior:
         raise LifecycleError("initial_already_done", [e["entry_id"] for e in prior])
+    if execution_mode == "initial" and _unregistered_production_runs(analysis_root, city_id):
+        # Tamamlanmış ama kaydı yarım üretim yürütmesi varken ikinci bir tam arşiv üretilmez: Sürdür kullanılır.
+        raise LifecycleError("initial_already_done", _unregistered_production_runs(analysis_root, city_id))
     if execution_mode == "update":
         base = reuse_base(analysis_root, city_id)
         if base is None:
@@ -182,7 +207,12 @@ def plan(analysis_root: Path, city_id: str, execution_mode: str, *, source: Any 
             resume_run_id = parts[0]
         if not C1.RUN_ID_RE.fullmatch(resume_run_id):
             raise LifecycleError("invalid_run_id", resume_run_id)
-        if not (runs_root(analysis_root, city_id, "CP01") / f".partial-{resume_run_id}").is_dir():
+        if (runs_root(analysis_root, city_id, "CP01") / f".partial-{resume_run_id}").is_dir():
+            p["resume_stage"] = "scientific"
+        elif resume_run_id in _unregistered_production_runs(analysis_root, city_id):
+            # Bilim tamam; yalnız sunum kaydı + aday kaydı yapılır (bilimsel çıktılara dokunulmaz).
+            p["resume_stage"] = "presentation"
+        else:
             raise LifecycleError("resume_partial_missing", resume_run_id)
         p["resume_run_id"] = resume_run_id
     return p
@@ -245,21 +275,28 @@ def execute(analysis_root: Path, city_id: str, execution_mode: str, *, source: A
         if pl.get("up_to_date"):
             return {"status": "up_to_date", "plan": pl}
         pg = progress or (lambda _r: None)
-        run = C1.CP01Run(city_id=city_id, source=source, out_root=root, analysis_root=analysis_root, log=log,
-                         mode="production", cp00_run_id=pl["prerequisites"]["cp00_run_id"], cancel=cancel,
-                         progress=pg, reuse_runs=[Path(x) for x in pl["reuse_runs"]],
-                         resume_run_id=pl["resume_run_id"], execution_mode=execution_mode)
-        summary = run.execute()
+        if pl.get("resume_stage") == "presentation":
+            # Bilimsel yürütme önceden tamamlandı (manifestli, değişmez); yalnız sunum + aday kaydı.
+            run_id = pl["resume_run_id"]
+            run_dir = root / run_id
+            summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
+        else:
+            run = C1.CP01Run(city_id=city_id, source=source, out_root=root, analysis_root=analysis_root, log=log,
+                             mode="production", cp00_run_id=pl["prerequisites"]["cp00_run_id"], cancel=cancel,
+                             progress=pg, reuse_runs=[Path(x) for x in pl["reuse_runs"]],
+                             resume_run_id=pl["resume_run_id"], execution_mode=execution_mode)
+            summary = run.execute()
+            run_id, run_dir = run.run_id, run.final
 
         def check() -> None:
             if cancel is not None and cancel.is_set():
                 raise LifecycleError("cancelled", "presentation cancelled; the completed run is kept")
 
-        rec = PP.build(run.final, city_id=city_id, analysis_root=analysis_root,
+        rec = PP.build(run_dir, city_id=city_id, analysis_root=analysis_root,
                        data_source=data_source_for_maps or source, log=log, check=check,
-                       progress=lambda r: pg({"run_id": run.run_id, "stage": "P_" + r["stage"], **r}))
-        reg = register_candidate(analysis_root, city_id, run.final, rec, by=requested_by, channel=channel)
-        return {"status": "completed", "plan": pl, "run_id": run.run_id, "summary_state": summary.get("implementation_acceptance"),
+                       progress=lambda r: pg({"run_id": run_id, **r, "stage": "P_" + r["stage"]}))
+        reg = register_candidate(analysis_root, city_id, run_dir, rec, by=requested_by, channel=channel)
+        return {"status": "completed", "plan": pl, "run_id": run_id, "summary_state": summary.get("implementation_acceptance"),
                 "presentation_id": rec["presentation_id"], "entry": reg["entry"]["entry_id"],
                 "entry_state": reg["entry"]["state"], "technical_validation": reg["technical_validation"]}
     finally:

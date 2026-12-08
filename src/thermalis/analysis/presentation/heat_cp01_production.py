@@ -65,7 +65,9 @@ def presentation_inputs(run: Path, *, city_id: str, analysis_root: Path) -> dict
     if summ.get("production_mode") != "production":
         raise PresentationError("presentation_requires_production_run", summ.get("production_mode"))
     from .identity import presentation_identity
-    d4 = H.load_cp01_decisions(city_id)["CP01-D4"]
+    d4 = (H.load_cp01_decisions(city_id).get("decisions") or {}).get("CP01-D4")
+    if d4 is None:
+        raise PresentationError("cp01_d4_missing", city_id)
     if d4.get("status") != "ACCEPTED":
         raise PresentationError("cp01_d4_not_accepted", d4.get("status"))
     od2 = _owner_od2(city_id)

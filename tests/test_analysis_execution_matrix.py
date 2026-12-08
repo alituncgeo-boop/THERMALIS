@@ -125,6 +125,41 @@ def test_v04_owner_exclusion_exact_identity_not_in_numerator_or_denominator(prod
     assert ex not in m and den["total_opportunities"] == sum(v["opportunity_cells"] for v in m.values())
 
 
+def test_v04b_presentation_inputs_on_a_production_run(prod, monkeypatch):
+    """Regresyon (CP01 üretimi 2026-12-08): sunum girdileri CP01-D4'ü karar kaydının kökünde arıyordu (KeyError);
+    gerçek üretim 80 sahneden sonra sunum aşamasında düştü. Kararlar ``decisions`` altındadır."""
+    from thermalis.analysis.heat.contracts import fingerprint
+    from thermalis.analysis.presentation import heat_cp01_production as PP
+    # Gerçek CP00 gibi: idari birimler sonucu ve manifestli spatial_reference.gpkg
+    cp00 = prod["ar"] / "HEAT/testville/CP00/runs/cp00-test"
+    res = json.loads((cp00 / "evidence/results.json").read_text("utf-8"))
+    res["records"].append({"identity": {"subtask_id": "admin_units"},
+                           "result_id": "HEAT:testville:CP00:admin_units:0123456789abcdef01234567",
+                           "scientific_status": "PASS_WITH_LIMITATIONS", "approval_status": "OWNER_ACCEPTED_WITH_CONDITIONS",
+                           "derived_access": {"classification": "RESTRICTED"}})
+    (cp00 / "evidence/results.json").write_text(json.dumps(res), encoding="utf-8")
+    (cp00 / "spatial_reference.gpkg").write_bytes(b"test spatial reference")
+    man = {"files": [{"path": r, "sha256": sha256_file(cp00 / r)}
+                     for r in ("grid_registry.json", "evidence/results.json", "spatial_reference.gpkg")]}
+    (cp00 / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    run = _prun(prod)
+    run.execute()
+    dec = json.loads(prod["dec"].read_text("utf-8"))
+    monkeypatch.setattr(cp01, "load_cp01_decisions", lambda city_id, path=None: dec)
+    monkeypatch.setattr(PP, "_owner_od2", lambda city_id: {"status": "TEST", "operation": "test"})
+    try:
+        inp = PP.presentation_inputs(run.final, city_id="testville", analysis_root=prod["ar"])
+    except KeyError as exc:  # yalnız D4 sonrasındaki alanlar kabul edilebilir eksiklik değildir
+        raise AssertionError(f"presentation_inputs KeyError: {exc}") from None
+    assert inp["cp01_d4_sha256"] == fingerprint(dec["decisions"]["CP01-D4"])
+    assert PP.presentation_id(inp).startswith("pres-")
+    # D4 yoksa açık hata (sessiz varsayılan aralık yok)
+    monkeypatch.setattr(cp01, "load_cp01_decisions", lambda city_id, path=None: {"decisions": {}})
+    with pytest.raises(PP.PresentationError) as e:
+        PP.presentation_inputs(run.final, city_id="testville", analysis_root=prod["ar"])
+    assert e.value.code == "cp01_d4_missing"
+
+
 def test_v05_exclusion_identity_conflict_fails_the_run(prod):
     dec = _decisions(prod["tmp"], prod["src"], tamper=True)
     with pytest.raises(cp01.CP01Error) as e:
@@ -252,8 +287,54 @@ def test_v11b_resume_without_run_id_resolves_the_single_partial(tmp_path, monkey
     assert e.value.code == "resume_run_ambiguous"
     assert e.value.detail == ["cp01-20260101T000000Z-aaaaaa", "cp01-20260102T000000Z-bbbbbb"]
     # Açık kimlik belirsizliği çözer.
-    assert LC.plan(tmp_path, "testville", "resume", source=None,
-                   resume_run_id="cp01-20260102T000000Z-bbbbbb")["resume_run_id"] == "cp01-20260102T000000Z-bbbbbb"
+    pl = LC.plan(tmp_path, "testville", "resume", source=None, resume_run_id="cp01-20260102T000000Z-bbbbbb")
+    assert pl["resume_run_id"] == "cp01-20260102T000000Z-bbbbbb" and pl["resume_stage"] == "scientific"
+
+
+def test_v11c_completed_unregistered_production_run_resumes_presentation_only(tmp_path, monkeypatch):
+    """Regresyon (CP01 üretimi 2026-12-08): bilim tamamlandıktan sonra sunum adımı düştüğünde yürütme ``runs/<id>``
+    altında manifestli kaldı, kayıt girdisi oluşmadı; uygulamadan kurtarma yolu yoktu ve ``initial`` ikinci bir tam
+    arşiv başlatabilirdi. Sürdür artık yalnız sunum + aday kaydını yapar; ``initial`` reddedilir; pilot dahil edilmez."""
+    from thermalis.analysis.heat import lifecycle as LC
+    monkeypatch.setattr(LC, "prerequisite_check", lambda *a, **k: {"cp00_run_id": "cp00-test", "cp00_entry": "x",
+                                                                   "cp00_stale_products": {}})
+    root = LC.runs_root(tmp_path, "testville", "CP01")
+
+    def done(rid, mode):
+        d = root / rid
+        d.mkdir(parents=True)
+        (d / "manifest.json").write_text("{}", encoding="utf-8")
+        (d / "run_summary.json").write_text(json.dumps({"production_mode": mode}), encoding="utf-8")
+
+    done("cp01-20260101T000000Z-aaaaaa", None)          # pilot/tarihsel: sürdürülemez
+    with pytest.raises(LC.LifecycleError) as e:
+        LC.plan(tmp_path, "testville", "resume", source=None)
+    assert e.value.code == "resume_partial_missing"
+    done("cp01-20260102T000000Z-bbbbbb", "production")
+    pl = LC.plan(tmp_path, "testville", "resume", source=None)
+    assert pl["resume_run_id"] == "cp01-20260102T000000Z-bbbbbb" and pl["resume_stage"] == "presentation"
+    with pytest.raises(LC.LifecycleError) as e:
+        LC.plan(tmp_path, "testville", "initial", source=None)
+    assert e.value.code == "initial_already_done"
+    # Kayda girdikten sonra artık sürdürülebilir değildir.
+    LC.registry(tmp_path, "testville").register(
+        checkpoint="CP01", run_id="cp01-20260102T000000Z-bbbbbb", run_dir="x", manifest_sha256="a" * 64,
+        implementation_version=None, method_sha256=None, implementation=None, computation_fingerprints=[],
+        inputs=[], limitations=[], basis={}, production_mode="production")
+    assert LC.resumable_runs(tmp_path, "testville") == []
+    # execute(): sunum aşamasında bilimsel yürütme yeniden çalışmaz; yalnız sunum + kayıt çağrılır
+    done("cp01-20260103T000000Z-cccccc", "production")
+    calls = []
+    from thermalis.analysis.presentation import heat_cp01_production as PP
+    monkeypatch.setattr(LC.C1, "CP01Run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("science re-run")))
+    monkeypatch.setattr(PP, "build", lambda run, **k: calls.append(("build", Path(run).name)) or
+                        {"presentation_id": "pres-x"})
+    monkeypatch.setattr(LC, "register_candidate", lambda ar, c, run, rec, **k: calls.append(("register", Path(run).name))
+                        or {"entry": {"entry_id": "CP01:" + Path(run).name, "state": "candidate"},
+                            "technical_validation": {}})
+    out = LC.execute(tmp_path, "testville", "resume", source=None)
+    assert out["run_id"] == "cp01-20260103T000000Z-cccccc"
+    assert calls == [("build", "cp01-20260103T000000Z-cccccc"), ("register", "cp01-20260103T000000Z-cccccc")]
 
 
 def test_v12_lifecycle_requires_accepted_cp00(tmp_path):

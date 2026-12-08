@@ -191,6 +191,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   <div className="kv-row"><dt>{t("heat.plan_cp00_stale")}</dt><dd>{Object.keys(plan.prerequisites?.cp00_stale_products ?? {}).join(", ") || t("heat.none")}</dd></div>
                   <div className="kv-row"><dt>{t("heat.plan_reuse")}</dt><dd>{plan.reuse_runs?.length ? plan.reuse_runs.length : t("heat.none")}</dd></div>
                   {plan.resume_run_id && <div className="kv-row"><dt>{t("heat.plan_resume")}</dt><dd><code>{plan.resume_run_id}</code></dd></div>}
+                  {plan.resume_stage && <div className="kv-row"><dt>{t("heat.plan_resume_stage")}</dt><dd>{t(`heat.resume_stage.${plan.resume_stage}`)}</dd></div>}
                   {plan.up_to_date && <div className="kv-row"><dt>{t("heat.plan_state")}</dt><dd>{t("heat.up_to_date")}</dd></div>}
                 </dl>
               )

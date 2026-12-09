@@ -108,7 +108,23 @@ kıyı çizgisi gereksinimi).
 ANALYSIS LAB haritaları yalnız `src/thermalis/analysis/cartography` ile üretilir (stil `SCIENTIFIC_ATLAS_V1` 1.0.0,
 sahip kabulü 2026-12-04). Motor DATA'yı yalnız Read API ile okur, sonuçları çalıştırma manifestinden SHA doğrulamalı
 alır ve çıktıyı veri kökünde tutar; R2'ye yüklemez. Arayüz ve checkpoint gereksinimleri:
-[analysis-lab/cartography/README.md](analysis-lab/cartography/README.md).
+[analysis-lab/cartography/README.md](analysis-lab/cartography/README.md). CP01 ve sonrası için SCE genel sonuç
+bağdaştırıcısı yalnız sonuç kaydının `outputs` alanında **bildirilen** öğeleri okur (manifest SHA doğrulamalı); checkpoint
+MapSpec'lerini kuran kod `src/thermalis/analysis/presentation/` altındadır (HEAT kod parmak izinin dışında, böylece sunum
+değişikliği bilimsel sonuç kimliğini değiştirmez).
+
+### Raster üyesi okuma (HEAT CP01)
+`data_client.materialize_member(id, version, item, asset)` → `POST /api/data/v1/materialize`; dönen yerel kopya
+kayıttaki SHA-256 ile **yeniden** doğrulanır, uyuşmazlık çalıştırmayı durdurur. Tablolar Parquet (`pyarrow`, zstd) +
+deterministik CSV olarak yazılır.
+
+### Yürütme, kabul ve STALE (ANALYSIS LAB; DATA değişmez)
+
+ANALYSIS LAB sonuçlarını yalnız kendi veri kökü alanında (`analysis_lab/`) yönetir: kabul kaydı, ürün düzeyinde
+bayatlık, yürütme kipleri ve işler [analysis-lab/EXECUTION.md](analysis-lab/EXECUTION.md)'de. Bayatlık için DATA'dan
+yalnız okunur (tanımlayıcıdaki sürüm/içerik kimliği, koleksiyon öğelerinin üye SHA-256'ları); DATA erişilemezse
+sonuç `unverifiable` olur, bayat sayılmaz. Yeni okuma/iş yüzeyi `/api/analysis/v1/...` DATA uç noktalarını
+değiştirmez; üretim yürütmesi DATA'ya aynı yerel API ve bileşen anahtarıyla bağlanır.
 
 ## 5. DATA'nın garanti ettiği / etmediği
 

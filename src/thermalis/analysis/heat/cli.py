@@ -25,6 +25,163 @@ def register(sub: argparse._SubParsersAction) -> None:
     st.add_argument("--city", default="istanbul")
     st.add_argument("--out", default=None)
     st.set_defaults(func=_status)
+    c1 = heat_sub.add_parser("cp01", help="CP01 — Landsat LST (pilot; Kapı 1'de durur / stops at Gate 1)")
+    c1_sub = c1.add_subparsers(dest="cp01_command", required=True)
+    r1 = c1_sub.add_parser("run", help="Tüm arşiv Q0/Q1/Q2 akış değerlendirmesi + deterministik pilot paketi (yayın yok)")
+    r1.add_argument("--city", default="istanbul")
+    r1.add_argument("--api", default="http://127.0.0.1:8765", help="Çalışan THERMALIS DATA API'si (yalnız yerel)")
+    r1.add_argument("--out", default=None, help="Çıktı kökü (varsayılan: <veri kökü>/analysis_lab/HEAT/<şehir>/CP01/runs)")
+    r1.add_argument("--resume", default=None, metavar="RUN_ID", help="Başarısız/kesilmiş yürütmeyi doğrulayarak sürdür")
+    r1.add_argument("--min-free-gib", type=float, default=None, help="Disk güvenlik payı (GiB)")
+    r1.set_defaults(func=_run_cp01)
+    pl = c1_sub.add_parser("plan", help="Üretim yürütmesi planı (salt okuma: önkoşul, STALE, yeniden kullanım)")
+    pl.add_argument("--city", default="istanbul")
+    pl.add_argument("--api", default="http://127.0.0.1:8765")
+    pl.add_argument("--execution", choices=("initial", "update", "full", "resume"), required=True)
+    pl.add_argument("--resume", default=None, metavar="RUN_ID")
+    pl.set_defaults(func=_plan_cp01)
+    pr = c1_sub.add_parser("produce", help="Üretim yürütmesi (kabul edilmiş CP00'a bağlı; aday kaydı; yayın yok)")
+    pr.add_argument("--city", default="istanbul")
+    pr.add_argument("--api", default="http://127.0.0.1:8765")
+    pr.add_argument("--execution", choices=("initial", "update", "full", "resume"), required=True)
+    pr.add_argument("--resume", default=None, metavar="RUN_ID")
+    pr.add_argument("--confirm-production", action="store_true",
+                    help="Kalıcı üretim yürütmesi sahip yetkisi gerektirir; bu bayrak olmadan yalnız plan yazdırılır")
+    pr.set_defaults(func=_produce_cp01)
+    stl = heat_sub.add_parser("stale", help="Kabul kaydındaki sonuçların ürün düzeyinde bayatlık raporu (salt okuma)")
+    stl.add_argument("--city", default="istanbul")
+    stl.add_argument("--api", default="http://127.0.0.1:8765")
+    stl.add_argument("--offline", action="store_true", help="DATA'ya bağlanma (kaynak bileşenleri doğrulanamaz)")
+    stl.set_defaults(func=_stale)
+    rg = heat_sub.add_parser("registry", help="Kabul edilmiş sonuç kaydı / accepted-result registry")
+    rg_sub = rg.add_subparsers(dest="registry_command", required=True)
+    rs = rg_sub.add_parser("show"); rs.add_argument("--city", default="istanbul"); rs.set_defaults(func=_registry_show)
+    ri = rg_sub.add_parser("import-cp00", help="CP00 kapanış kaydını (değiştirmeden) kabul kaydına bağla")
+    ri.add_argument("--city", default="istanbul")
+    ri.add_argument("--run-id", required=True)
+    ri.add_argument("--closure", required=True, help="Kapanış kaydı JSON (veri kökü içinde)")
+    ri.add_argument("--commit", required=True, help="CP00 yürütmesinin kod commit'i")
+    ri.set_defaults(func=_registry_import_cp00)
+    rh = rg_sub.add_parser("historical", help="Önceki yürütmeyi tarihsel girdi olarak kaydet (kabul anlamı yok)")
+    rh.add_argument("--city", default="istanbul")
+    rh.add_argument("--checkpoint", choices=("CP00", "CP01"), required=True)
+    rh.add_argument("--run-id", required=True)
+    rh.add_argument("--note", required=True)
+    rh.set_defaults(func=_registry_historical)
+
+
+def _print(obj: object) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=2, default=str))
+
+
+def _plan_cp01(args: argparse.Namespace) -> int:
+    from .cp01 import default_analysis_root
+    from .data_client import HttpDataSource
+    from .lifecycle import LifecycleError, plan
+
+    src = HttpDataSource(args.api)
+    try:
+        _print({"status": "plan", **plan(default_analysis_root(), args.city, args.execution, source=src,
+                                         resume_run_id=args.resume)})
+        return 0
+    except LifecycleError as exc:
+        _print({"status": "blocked", "error": exc.code, "detail": exc.detail})
+        return 2
+    finally:
+        src.close()
+
+
+def _produce_cp01(args: argparse.Namespace) -> int:
+    if not args.confirm_production:
+        return _plan_cp01(args)
+    from .cp01 import CP01Error, default_analysis_root
+    from .data_client import DataAccessError, HttpDataSource
+    from .lifecycle import LifecycleError, execute
+
+    src = HttpDataSource(args.api)
+    try:
+        _print(execute(default_analysis_root(), args.city, args.execution, source=src, resume_run_id=args.resume,
+                       log=lambda m: print(m, file=sys.stderr, flush=True), requested_by="cli", channel="cli"))
+        return 0
+    except (LifecycleError, CP01Error, DataAccessError) as exc:
+        _print({"status": "failed", "error": exc.code, "detail": getattr(exc, "detail", None)})
+        return 2
+    finally:
+        src.close()
+
+
+def _stale(args: argparse.Namespace) -> int:
+    from .cp01 import default_analysis_root
+    from .data_client import HttpDataSource
+    from .lifecycle import stale_report
+
+    src = None if args.offline else HttpDataSource(args.api)
+    try:
+        _print(stale_report(default_analysis_root(), args.city, source=src))
+        return 0
+    finally:
+        if src is not None:
+            src.close()
+
+
+def _registry_show(args: argparse.Namespace) -> int:
+    from .cp01 import default_analysis_root
+    from .lifecycle import registry
+
+    _print(registry(default_analysis_root(), args.city).load())
+    return 0
+
+
+def _registry_import_cp00(args: argparse.Namespace) -> int:
+    from .cp01 import default_analysis_root
+    from .lifecycle import import_cp00_closure
+
+    root = default_analysis_root()
+    closure = Path(args.closure).resolve()
+    if not closure.is_relative_to(root.resolve()) or not closure.is_file():
+        _print({"status": "failed", "error": "closure_outside_data_root"})
+        return 2
+    c = json.loads(closure.read_text(encoding="utf-8"))
+    runs = {r["run_id"] for r in c.get("closure_runs") or []}
+    if c.get("checkpoint") != "CP00" or args.run_id not in runs:
+        _print({"status": "failed", "error": "run_not_in_closure_record", "closure_runs": sorted(runs)})
+        return 2
+    # kapanış kaydı olduğu gibi anılır: durum ve tarih kayıttan, sınırlılıklar yürütmenin kendi sonuç kayıtlarından
+    _print(import_cp00_closure(root, args.city, run_id=args.run_id, closure_path=closure, commit=args.commit,
+                               decided_by="owner", decided_at=str(c.get("recorded_at") or ""),
+                               status=str(c.get("status")), limitations=None))
+    return 0
+
+
+def _registry_historical(args: argparse.Namespace) -> int:
+    from .cp01 import default_analysis_root
+    from .lifecycle import register_historical
+
+    _print(register_historical(default_analysis_root(), args.city, args.checkpoint, args.run_id, args.note))
+    return 0
+
+
+def _run_cp01(args: argparse.Namespace) -> int:
+    from .cp01 import DEFAULT_MIN_FREE_GIB, CP01Error, CP01Run, default_analysis_root, default_out_root
+    from .data_client import DataAccessError, HttpDataSource
+
+    src = HttpDataSource(args.api)
+    try:
+        run = CP01Run(city_id=args.city, source=src, out_root=Path(args.out) if args.out else default_out_root(args.city),
+                      analysis_root=default_analysis_root(), resume_run_id=args.resume,
+                      min_free_gib=args.min_free_gib if args.min_free_gib is not None else DEFAULT_MIN_FREE_GIB,
+                      log=lambda m: print(m, file=sys.stderr, flush=True))
+        summary = run.execute()
+    except (CP01Error, DataAccessError) as exc:
+        print(json.dumps({"status": "failed", "error": exc.code, "run_id": getattr(locals().get("run"), "run_id", None)},
+                         ensure_ascii=False))
+        return 2
+    finally:
+        src.close()
+    print(json.dumps({"status": "completed", "run_dir": str(run.final), "run_id": summary["run_id"],
+                      "implementation_acceptance": summary["implementation_acceptance"],
+                      "inventory": summary["inventory"], "pilot": summary["pilot"]}, ensure_ascii=False, indent=2))
+    return 0 if summary["implementation_acceptance"] == "TECHNICAL_PASS" else 1
 
 
 def _root(args: argparse.Namespace) -> Path:

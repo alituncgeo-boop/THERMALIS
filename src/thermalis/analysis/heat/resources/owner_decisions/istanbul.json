@@ -14,6 +14,10 @@
   "reviewed_code_commit": "0b58cb2"
  },
  "scope_note": "These decisions do not constitute approval of any CP01-CP23 scientific result.",
+ "decision_log": [
+  {"date": "2026-12-03", "decisions": ["OD-1", "OD-2", "OD-3", "OD-4", "OD-5", "OD-6", "OD-7", "OD-8", "OD-9"], "event": "CP00 closure (historical record; cp00_acceptance below is unchanged)"},
+  {"date": "2026-12-07", "decisions": ["OD-2"], "event": "OD-2 version 2 ACCEPTED_FIT_FOR_PURPOSE supersedes version 1 UNRESOLVED (kept under OD-2.supersedes); no other decision changed"}
+ ],
  "decisions": {
   "OD-1": {
    "status": "ACCEPTED",
@@ -22,13 +26,49 @@
    "limitations": []
   },
   "OD-2": {
-   "status": "UNRESOLVED",
-   "subject": "datum transformation local TM30 <-> Landsat EPSG:32635",
-   "decision": "the ballpark transformation is not accepted as a scientifically validated transformation; transformation accuracy remains UNKNOWN",
+   "version": 2,
+   "status": "ACCEPTED_FIT_FOR_PURPOSE",
+   "decided_at": "2026-12-07",
+   "decided_by": "owner",
+   "basis": "CP01 Gate 1 OD-2 and coverage decision report (PR #24; proposal od2/OD-2_resolution_proposal_v1.json) and the owner direction 'Final Scientific Decisions and Istanbul Cartographic Integration'",
+   "subject": "coordinate operation municipal TM30 vector CRS (crs:72eab304ed867d5bfaf2) -> Landsat raster working CRS WGS 84 / UTM zone 35N",
+   "decision": "accepted fit for purpose for city-scale Landsat thermal mapping: the verified custom TM30 definition is kept unchanged and its geographic coordinates are taken to WGS 84 through the explicit EPSG:5261 pathway (TUREF to WGS 84 (1), null geocentric translations, EPSG-declared accuracy 1 m), then UTM zone 35N; authoritative source datasets are never relabelled or modified",
+   "authorized_operation": {
+    "operation_id": "HEAT-OD2-v2-TM30-EPSG5261-UTM35N",
+    "source_crs_id": "crs:72eab304ed867d5bfaf2",
+    "target_epsg": 32635,
+    "proj_pipeline": "+proj=pipeline +step +inv +proj=tmerc +lat_0=0 +lon_0=30 +k=1 +x_0=500000 +y_0=0 +ellps=GRS80 +step +proj=utm +zone=35 +ellps=WGS84",
+    "via": "EPSG:5261 (+proj=noop between the GRS 1980 based TUREF and WGS 84 geographic coordinates)",
+    "authorized_applications": ["city_scale_thermal_mapping"],
+    "accuracy_statement": "no proven maximum positional error; uncertainty components (not a confidence bound): EPSG:5261 declared 1 m; ITRF96->WGS 84 (G2139) frame 0.02 m; plate motion about 0.027 m/yr between the undocumented source epoch and acquisition epochs (rigid Eurasia model; near-fault deformation not modelled); WGS 84 ensemble accuracy 2 m when the Landsat realization is unspecified; Landsat C2 geometric RMSE 4.1-8.0 m"
+   },
+   "evidence": {
+    "national_frame_definition": "TUREF is coincident with ITRF96 at epoch 2005.0 (BKG CRS-EU description TR_TUREF / TR_TM, read 2026-12-07; owner-supplied reference: HGK Buyuk Olcekli Harita ve Harita Bilgileri Uretim Yonetmeligi, PDF retrieved but its text could not be extracted and was not independently read)",
+    "source_dataset_realization": "UNDOCUMENTED: the municipal ESRI WKT declares D_ITRF_1996 without realization or coordinate epoch; the national frame definition is not proof of the epoch of the actual source datasets",
+    "projection_identity": "conversion parameters and ellipsoid identical to EPSG:5254 TUREF / TM30 (axis order differs; data stored easting,northing)",
+    "domain_extension": "the administrative domain reaches 27.956 E, 0.544 deg west of the EPSG:5254 nominal area (28.5-31.5 E onshore); the custom definition is preserved; over a 2,400-point lattice of the administrative envelope point scale <= 357 ppm, areal scale <= 715 ppm, round trip <= 2e-9 m, exact vs series TM <= 4.4e-7 m",
+    "numerical_identity_with_cp00_ballpark": "0.000 m on 4,244 district-boundary vertices",
+    "independent_check": "administrative coastline vs Landsat QA water-bit frequency (12 pilot scenes, 173,096 coastal cells): agreement maximum within one 7.5 m search step of zero shift; not a geodetic accuracy proof"
+   },
    "limitations": [
-    "scientific acceptance of cross-CRS result families is blocked until sufficient geodetic evidence (frame realization + coordinate epoch, or independent control points) exists"
+    "fit for city-scale Landsat thermal mapping only; not survey-grade, cadastral or sub-metre; no proven maximum positional error",
+    "the realization and coordinate epoch of the municipal source datasets remain undocumented (outstanding provenance requirement, not a blocker for city-scale mapping)",
+    "district statistics require boundary-sensitivity verification; neighbourhood, coastal and pixel-level applications require their own fit-for-purpose evaluation"
    ],
-   "gate": "cross_crs"
+   "released_families": [],
+   "released_families_rule": "no scientific result family is promoted by this decision; a family leaves the cross_crs ceiling only when listed here by a later owner decision after its own fit-for-purpose evaluation",
+   "gate": "cross_crs",
+   "supersedes": {
+    "version": 1,
+    "status": "UNRESOLVED",
+    "decided_at": "2026-12-03",
+    "subject": "datum transformation local TM30 <-> Landsat EPSG:32635",
+    "decision": "the ballpark transformation is not accepted as a scientifically validated transformation; transformation accuracy remains UNKNOWN",
+    "limitations": [
+     "scientific acceptance of cross-CRS result families is blocked until sufficient geodetic evidence (frame realization + coordinate epoch, or independent control points) exists"
+    ],
+    "gate": "cross_crs"
+   }
   },
   "OD-3": {
    "status": "ACCEPTED_WITH_LIMITATIONS",

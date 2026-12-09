@@ -82,7 +82,9 @@ class RasterLayer:
         b = self.ds.GetRasterBand(self.band)
         return {"crs_id": hcrs.crs_id(self.crs), "geotransform": [float(v) for v in self.gt],
                 "size": [self.ds.RasterXSize, self.ds.RasterYSize], "dtype": gdal.GetDataTypeName(b.DataType),
-                "nodata": self.nodata, "orientation": "north_up",
+                # NaN NoData (kayan noktalı bilimsel raster) kanonik JSON'da sayı olamaz → açık "NaN" belirteci
+                "nodata": "NaN" if isinstance(self.nodata, float) and self.nodata != self.nodata else self.nodata,
+                "orientation": "north_up",
                 "pixel_registration": (self.ds.GetMetadataItem("AREA_OR_POINT") or "Area").lower(),
                 "cell_size": [float(self.gt[1]), float(-self.gt[5])]}
 
@@ -102,6 +104,9 @@ class VectorLayer:
     # kaynağın BİLDİRDİĞİ kapsam (ör. DATA tanımlayıcısı spatial_extent): bu alan dışında katman "bilgi yok" demektir,
     # "deniz/su yok" değil. {"geometry": ogr.Geometry (katman CRS'inde), "record": {...}} veya None (bilinmiyor)
     coverage: dict[str, Any] | None = None
+    # MapSpec'te ``context_fallback`` bildirilen bağlam katmanı: yalnız diğer bağlam katmanlarının bildirilmiş kapsamı
+    # DIŞINDA çizilir (ör. yerel deniz verisinin kapsamı bittiği yerde genelleştirilmiş küresel kaynak)
+    context_fallback: bool = False
 
     def union(self) -> ogr.Geometry:
         geoms = [g for g, _ in self.features if g is not None and not g.IsEmpty()]
@@ -147,6 +152,17 @@ class DisplayRaster:
 
 CODE_BASE = 1 << 16   # ön sınıflı kod: durum * CODE_BASE + (sınıf indeksi + 1); indeks −1 → 0
 CLASS_STATES = (sym.VALID, sym.UNDER, sym.OVER)
+
+
+def _block_state_mode(blk_s: np.ndarray, inside: np.ndarray, k: int, nc: int, n_codes: int) -> np.ndarray:
+    """k×k blok çoğunluk durumu. Kaynak penceresinin dışındaki DOLGU hücreleri (son kısmi blok) oy vermez: aksi hâlde
+    kenar sütunu/satırı dolgu çoğunluğuyla "veri yok" görünür ve raster kapsam kenarı sahte bir NoData çizgisi olarak
+    okunur. Gerçek NoData hücreleri sayılmaya devam eder; tamamen dolgu bir blok (olmaz) NODATA kalır."""
+    blk_in = inside.reshape(k, nc, k).transpose(1, 0, 2).reshape(nc, k * k)
+    s_counts = np.stack([((blk_s == c) & blk_in).sum(axis=1) for c in range(n_codes)])
+    mode = np.argmax(s_counts, axis=0).astype(np.uint8)
+    mode[s_counts.sum(axis=0) == 0] = sym.NODATA
+    return mode
 
 
 def _apply_raster_masks(state: np.ndarray, inside: np.ndarray, mv: np.ndarray | None, mq: np.ndarray | None) -> None:
@@ -310,8 +326,7 @@ def display_raster(th: RasterLayer, frame: tuple[float, float, float, float], ta
             # çoğunluk: sınıf indeksi (geçerli/uzatılmış hücreler) ve durum ayrı ayrı
             blk_i = idx.reshape(k, nc, k).transpose(1, 0, 2).reshape(nc, k * k)
             blk_s = state.reshape(k, nc, k).transpose(1, 0, 2).reshape(nc, k * k)
-            s_counts = np.stack([(blk_s == c).sum(axis=1) for c in range(n_codes)])
-            s_mode = np.argmax(s_counts, axis=0).astype(np.uint8)
+            s_mode = _block_state_mode(blk_s, inside, k, nc, n_codes)
             n_cls = len(mapping.classes)
             c_counts = np.stack([(blk_i == c).sum(axis=1) for c in range(n_cls)])
             c_mode = np.argmax(c_counts, axis=0).astype(np.int32)
@@ -322,8 +337,7 @@ def display_raster(th: RasterLayer, frame: tuple[float, float, float, float], ta
         else:
             blk_v = vals.reshape(k, nc, k).transpose(1, 0, 2).reshape(nc, k * k)
             blk_s = state.reshape(k, nc, k).transpose(1, 0, 2).reshape(nc, k * k)
-            s_counts = np.stack([(blk_s == c).sum(axis=1) for c in range(n_codes)])
-            s_mode = np.argmax(s_counts, axis=0).astype(np.uint8)
+            s_mode = _block_state_mode(blk_s, inside, k, nc, n_codes)
             vmask = blk_s == sym.VALID
             cnt = vmask.sum(axis=1)
             with np.errstate(invalid="ignore", divide="ignore"):

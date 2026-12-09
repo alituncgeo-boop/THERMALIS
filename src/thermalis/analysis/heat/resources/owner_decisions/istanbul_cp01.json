@@ -1,0 +1,137 @@
+{
+ "schema": "thermalis.analysis.heat.owner-decisions/1",
+ "analysis_id": "HEAT",
+ "city_id": "istanbul",
+ "checkpoint": "CP01",
+ "decided_at": "2026-12-08",
+ "decided_by": "owner",
+ "record_version": 2,
+ "revisions": [
+  {"version": 1, "decided_at": "2026-12-07", "git_commit": "700e5d4df5333ef868c59a2a81290d86354c07ea", "note": "CP01-D1..D4 as used by production run cp01-20261208T062931Z-2210aa"},
+  {"version": 2, "decided_at": "2026-12-08", "basis": "THERMALIS owner decisions after the targeted sub-zero / 2023-06-16 investigation (2026-12-08)",
+   "changes": ["CP01-D2: second exact product excluded (LC09_L2SP_180031_20230616_20230618_02_T1, excluded_products[1]); 2013-06-28 exclusion retained", "CP01-D5: new cell-level owner invalidation for two retained products", "CP01-D6: v7 cartographic design and its documented non-blocking warnings accepted"]}
+ ],
+ "basis": {
+  "directive": "THERMALIS ANALYSIS - Permanent Scientific Execution Architecture & CP01 Production Readiness (2026-12-07), section 9-11",
+  "prior_directive": "THERMALIS HEAT - CP01 Final Targeted Closure Before Permanent Production (2026-12-07)",
+  "reviewed_run": "cp01-20261207T063837Z-62b450",
+  "closure_report_sha256": "78af41b15ffe9dfed72c3075a3cd9d752cfcacf27f514e1f29b04cf420608066"
+ },
+ "scope_note": "These decisions configure CP01 production. They are not scientific acceptance of any CP01 production result; acceptance is a separate owner decision recorded in the accepted-result registry.",
+ "decisions": {
+  "CP01-D1": {
+   "status": "ACCEPTED",
+   "subject": "canonical quality profile",
+   "decision": "Q0 is the canonical CP01 LST profile; Q1 and Q2 remain internal QA masks (qa_scene bitmask and profile exclusion masks); no Q1/Q2 atlases are produced",
+   "canonical_profile": "Q0",
+   "internal_profiles": ["Q1", "Q2"],
+   "atlases": {"Q0": true, "Q1": false, "Q2": false},
+   "statement": "Q0 is chosen as the canonical support; it is not claimed to be more accurate than Q1 or Q2",
+   "limitations": []
+  },
+  "CP01-D2": {
+   "status": "ACCEPTED",
+   "subject": "exclusion of one exact Landsat product",
+   "decision": "exclude exactly LC08_L2SP_180031_20130628_20200912_02_T1 from CP01 production (undetected, QA_PIXEL-unflagged optically thick cloud over most of the administrative domain)",
+   "excluded_products": [
+    {
+     "product_id": "LC08_L2SP_180031_20130628_20200912_02_T1",
+     "observation_id": "LANDSAT_8|WRS2:180031|2013-06-28T08:47:21.2819040Z",
+     "processing_date_utc": "2020-09-12T17:52:29Z",
+     "dataset_id": "THERMALIS_DATA/HD02_LANDSAT_LST/ISTANBUL_180031/SCENES",
+     "dataset_version": "1.0.0-rc1",
+     "member_sha256": {
+      "ST_B10": "3474a890c7de5641f70b74b2edc8e000d80b1fba8629aa86e8cfbe7a159dc78c",
+      "QA_PIXEL": "f38cd8faa7a9f83f43b6202e8ab02904faeff275a8229c236684d46c109a22cd"
+     },
+     "reason_code": "undetected_cloud_validity_failure",
+     "evidence": [
+      {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/investigation_20130628/recommendation.json", "sha256": "66a1044f1d56a9758e15511739a6042ed4a00399249977284b820f8a4029b778"},
+      {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/investigation_20130628/raster_evidence.json", "sha256": "800198a477970af37b2acd7144a7718a7bb00eadb42c166501a8ad1b3ce2f980"},
+      {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/investigation_20130628/meteo_evidence.json", "sha256": "36e45bc040915b9ebda8a25ba8d3280f11888a2cfe8222a4bfb5970c5e07b3ba"}
+     ]
+    },
+    {
+     "product_id": "LC09_L2SP_180031_20230616_20230618_02_T1",
+     "observation_id": "LANDSAT_9|WRS2:180031|2023-06-16T08:44:42.7917240Z",
+     "processing_date_utc": "2023-06-18T04:22:59Z",
+     "dataset_id": "THERMALIS_DATA/HD02_LANDSAT_LST/ISTANBUL_180031/SCENES",
+     "dataset_version": "1.0.0-rc1",
+     "member_sha256": {
+      "ST_B10": "71cb464b0da31dd10c07f3cda0f612777de656b210bb84d8704939f42f84ea11",
+      "QA_PIXEL": "11c56171c9b7327ffc1588ff483a44b8fdfd83a426dcebdefe2eebb130315314"
+     },
+     "reason_code": "undetected_low_cloud_extent_not_delineable",
+     "decided_at": "2026-12-08",
+     "evidence": [
+      {"path": "HEAT/istanbul/_reports/20261208_cp01_production/investigation_subzero/KANIT_RAPORU_subzero_20230616.md", "sha256": "7fd2803aeaf141a6e172f07a3c617abd5a500ba7a0238a1006fd71fb871f9f80"},
+      {"path": "HEAT/istanbul/_reports/20261208_cp01_production/investigation_subzero/subzero_investigation.json", "sha256": "92c9623af2826907f87ad3455d42b429122a05c1eb4c73e6805c25a3e9ed000e"},
+      {"path": "HEAT/istanbul/_reports/20261208_cp01_production/investigation_subzero/subzero_temporal.json", "sha256": "5bb570c9a6c64d2538648c74b8446582f0b8ca1749951348d24a62d235e874bc"}
+     ]
+    }
+   ],
+   "binding": "the exclusion applies only when product_id AND the recorded member SHA-256 values match; a matching product_id with different member content fails the run (identity conflict) instead of being silently excluded or included",
+   "reprocessed_product_policy": "a different product_id for the same observation_id (USGS reprocessing) is not excluded by this decision; it is held out of production as PENDING_OWNER_EVALUATION and reported, until the owner evaluates it",
+   "generic_rules": "no date-based, temperature-based or threshold-based exclusion is defined",
+   "limitations": []
+  },
+  "CP01-D3": {
+   "status": "ACCEPTED",
+   "subject": "preserved limitations",
+   "decision": "the following limitations stay attached to CP01 production results; no gap filling is performed",
+   "limitations": [
+    "ST-RANGE-01: 13 grid cells in the disputed ST_B10 DN range remain flagged (not interpreted as valid LST)",
+    "persistent source-gap candidates remain unresolved (causal ASTER GED evidence not available through DATA); no gap filling",
+    "single WRS-2 path/row 180/031 coverage: cells outside the acquisition footprint are never observed and are reported as outside-footprint, not as missing data",
+    "OD-2 v2 family restrictions apply: fit for city-scale thermal mapping only; no family is released from the cross_crs ceiling by this decision",
+    "source uncertainties: ST_QA is a product uncertainty estimate, not independent validation error; no independent LST validation data"
+   ]
+  },
+  "CP01-D4": {
+   "status": "ACCEPTED",
+   "subject": "Istanbul display normalization",
+   "decision": "one shared display range 15-55 degC for all Istanbul CP01 LST maps; display only (GeoTIFF values never altered; under/over use the end colours)",
+   "range_degC": [15, 55],
+   "rule": "smallest whole-degree common range with each per-scene tail (below and above) <= 5% of that scene's administrative-domain Q0-valid cells",
+   "rule_parameters": {"tail_fraction_max": 0.05, "histogram_bin_degC": 0.1, "histogram_start_degC": -40.0, "rounding": "floor/ceil to whole degC"},
+   "scene_set": "all production-eligible scenes after CP01-D2 (80 for the reviewed inventory)",
+   "domain": "CP00 admin_union_domain via the OD-2 v2 authorized operation",
+   "evidence": [
+    {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/final/final_normalization.json", "sha256": "d49e932217861af68c457da3cd2563e9f4d6e2fd257c2c6519b4dea5c7b1452c"},
+    {"path": "HEAT/istanbul/CP01/gate1/cp01-20261207T063837Z-62b450/correction/final/domain_q0_hist_per_scene_0p1C.npz", "sha256": "f68d422a18d7d75dff0885449b83771a148bd2dde34db0ab3227f56bf3cadb53"}
+   ],
+   "change_policy": "a different range requires a proposed configuration (computed by the same rule) and a new owner approval; production never changes the approved range by itself",
+   "limitations": []
+  },
+  "CP01-D5": {
+   "status": "ACCEPTED",
+   "subject": "cell-level owner invalidation of demonstrated contaminated pixels in retained products",
+   "decided_at": "2026-12-08",
+   "decision": "retain the listed products; invalidate exactly the enumerated grid cells (full raster grid) in every profile and every downstream calculation; original observations stay preserved in the source members and in prior runs",
+   "generic_rules": "no universal temperature threshold: each cell list is enumerated once for its exact product from the investigation evidence and bound to the product identity, member SHA-256 and the cell-file SHA-256",
+   "binding": "applies only when product_id and member SHA-256 match and the cell file in the data root matches its SHA-256; any mismatch fails the run",
+   "products": [
+    {"product_id": "LC08_L2SP_180031_20150805_20200908_02_T1", "reason_code": "residual_cloud_edge_contamination",
+     "member_sha256": {"ST_B10": "bd762a9901b995de817104adb17cae55f5264f23aa2fc7cc8b0decd2bc2cc210", "QA_PIXEL": "9536a0d2cb03268a8db327c3c905ce7ea7b2204d1b6464d87f2b7e53bda1e5af"},
+     "cells": 1435, "cells_file": {"path": "HEAT/istanbul/CP01/decisions/CP01-D5/LC08_L2SP_180031_20150805_20200908_02_T1.json", "sha256": "ca92a4d4a976918f3a985244baccf3d989606314bea0f6cebb9acb6899a39aec"}},
+    {"product_id": "LC08_L2SP_180031_20180610_20200831_02_T1", "reason_code": "residual_cloud_edge_contamination",
+     "member_sha256": {"ST_B10": "acff71972b93d88209147389dc030cc3d6dba0db5280c0528b3e2554030adaad", "QA_PIXEL": "66226717b102c0a01a9397dbfe578070a48404077b9afb634b19ae9431293ccf"},
+     "cells": 13, "cells_file": {"path": "HEAT/istanbul/CP01/decisions/CP01-D5/LC08_L2SP_180031_20180610_20200831_02_T1.json", "sha256": "bb60d9c580a47ccc29712ecee57c5954b36b2de3327cfaebd5d8c2da7bda0674"}}
+   ],
+   "evidence": [
+    {"path": "HEAT/istanbul/_reports/20261208_cp01_production/investigation_subzero/KANIT_RAPORU_subzero_20230616.md", "sha256": "7fd2803aeaf141a6e172f07a3c617abd5a500ba7a0238a1006fd71fb871f9f80"},
+    {"path": "HEAT/istanbul/_reports/20261208_cp01_production/investigation_subzero/subzero_investigation.json", "sha256": "92c9623af2826907f87ad3455d42b429122a05c1eb4c73e6805c25a3e9ed000e"},
+    {"path": "HEAT/istanbul/_reports/20261208_cp01_production/investigation_subzero/subzero_temporal.json", "sha256": "5bb570c9a6c64d2538648c74b8446582f0b8ca1749951348d24a62d235e874bc"}
+   ],
+   "limitations": ["cells below 15 degC adjacent to the invalidated cells are not proven contaminated and are retained (no threshold-based extension)"]
+  },
+  "CP01-D6": {
+   "status": "ACCEPTED",
+   "subject": "cartographic design",
+   "decided_at": "2026-12-08",
+   "decision": "the v7 cartographic design is accepted together with its documented non-blocking warnings (labels_unplaced: optional water names BOGAZ/HALIC; reduction_to_297mm_min_font 5.94)",
+   "scope_note": "design acceptance only; not scientific acceptance of a CP01 result and not publication authorization",
+   "limitations": []
+  }
+ }
+}

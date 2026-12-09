@@ -1,0 +1,22 @@
+{
+ "schema": "thermalis.analysis.heat.computation-identities/1",
+ "entries": [
+  {
+   "node": "CP01.scene_lst",
+   "scoped_sha256": "bc26950097c3a78fe079df6f15c13abfb0ad5ce9a337e43ee4231c404d057d0f",
+   "scoped_units": 20,
+   "code": {
+    "scope": "thermalis/analysis/heat",
+    "files": 24,
+    "sha256": "5364c59d172a219af06bbace9cdcf6afb0a1babe9126d4846666711f9e335507"
+   },
+   "evidence": {
+    "run_id": "cp01-20261208T062931Z-2210aa",
+    "recorded_commit": "700e5d4df5333ef868c59a2a81290d86354c07ea",
+    "recorded_package_dirty": false,
+    "method": "git blob AST closure byte equality",
+    "statement": "scene computation units at the recorded commit are byte-identical to the current units; the recorded package code identity is therefore used for this node"
+   }
+  }
+ ]
+}

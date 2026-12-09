@@ -8,6 +8,8 @@ tavanı aşan statüyü veya engellenmiş sonucun onayını **reddeder** (sessiz
 Kurallar (bağımlılık grafiğinden türetilir; şehir/kaynak adı içermez):
 - ``cross_crs`` (OD-2 çözülmemişken): kendisi çapraz-CRS işlem yapan CP01+ aileleri ve onlardan türeyen her aile →
   tavan ``INSUFFICIENT_EVIDENCE``; sahip onayı verilemez. Yerel kafes (CP00.grids) bu kuralın dışındadır (OD-3).
+  OD-2 ``ACCEPTED_FIT_FOR_PURPOSE`` iken kural aynen sürer; yalnız kararın ``released_families`` listesindeki aileler
+  (ve yalnız onlardan türeyenler) ``PASS_WITH_LIMITATIONS`` tavanına geçer ve kararın sınırlılıklarını taşır.
 - ``grid_consumers`` (OD-3): CP00.grids'in geçişli tüketicileri → tavan ``PASS_WITH_LIMITATIONS`` (grid kapsamı geçici).
 - ``land_classification_consumers`` (OD-4): CP00.domain'in geçişli tüketicileri → tavan ``PASS_WITH_LIMITATIONS``;
   geçici kara doğrulanmış kara sayılmaz.
@@ -27,6 +29,8 @@ SCHEMA = "thermalis.analysis.heat.acceptance-gate/1"
 ACCEPTING = {"PASS": 0, "PASS_WITH_LIMITATIONS": 1}
 CEILINGS = ("PASS", "PASS_WITH_LIMITATIONS", "INSUFFICIENT_EVIDENCE")
 FOUNDATION_CP = "CP00"
+# OD-2 v2: belirli uygulama için amaca uygun kabul (genel kabul DEĞİL; aileler yalnız açık listeyle serbest kalır)
+FIT_FOR_PURPOSE = "ACCEPTED_FIT_FOR_PURPOSE"
 
 
 class AcceptanceGateError(ValueError):
@@ -65,7 +69,18 @@ def gates(graph: Graph, decisions: Mapping[str, Any], *, cross_crs_unresolved: b
     od2 = _decision(decisions, "cross_crs")
     if od2 and od2[1].get("status") != "ACCEPTED" and cross_crs_unresolved:
         seeds = [n for n, d in graph.nodes.items() if d.get("cross_crs") and d["cp"] != FOUNDATION_CP]
-        rules.append(("cross_crs", closure(seeds, True), "INSUFFICIENT_EVIDENCE", False))
+        released: set[str] = set()
+        if od2[1].get("status") == FIT_FOR_PURPOSE:
+            # amaca uygun kabul hiçbir aileyi kendiliğinden yükseltmez: yalnız kararda açıkça listelenen aileler
+            # (ve yalnız onlardan türeyenler) tavandan çıkar; listelenmeyen bir çapraz-CRS aileden türeyen her aile engelli kalır
+            released = set(od2[1].get("released_families") or [])
+            unknown = released - set(graph.nodes)
+            if unknown:
+                raise AcceptanceGateError(f"released_family_unknown:{sorted(unknown)}")
+        blocked = closure([s for s in seeds if s not in released], True)
+        rules.append(("cross_crs", blocked, "INSUFFICIENT_EVIDENCE", False))
+        if released:
+            rules.append(("cross_crs", closure(sorted(released), True) - blocked, "PASS_WITH_LIMITATIONS", True))
     for gate, node in (("grid_consumers", "CP00.grids"), ("land_classification_consumers", "CP00.domain"),
                        ("admin_unit_consumers", "CP00.admin_units")):
         dec = _decision(decisions, gate)

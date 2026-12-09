@@ -53,6 +53,9 @@ class ResolveContext:
     data_source: Any = None            # thermalis.analysis.heat.data_client.DataSource
     analysis_root: Path | None = None  # <veri kökü>/analysis_lab
     context_root: Path | None = None   # <veri kökü>/analysis_lab/cartography/context (yalnız kartografik bağlam)
+    # sahibin yetkilendirdiği açık koordinat işlemleri (çağıran sağlar; motor şehir/karar bilmez). Yalnız PROJ doğruluğu
+    # bilinen ballpark-dışı işlem bulamadığında ve kaynak/hedef CRS kimliği birebir eşleştiğinde kullanılır.
+    authorized_operations: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass
@@ -115,11 +118,63 @@ def find_heat_result(analysis_root: Path, result_id: str) -> tuple[dict[str, Any
     raise CartographyError("scientific_result_not_found", result_id)
 
 
+def _result_prov(rec: dict[str, Any], run: Path, manifest: dict[str, Any], item: str, rel: str) -> Provenance:
+    sha = next(f["sha256"] for f in manifest["files"] if f["path"] == rel)
+    da = rec.get("derived_access") or {}
+    return Provenance(
+        kind="heat_result",
+        ident={"result_id": rec["result_id"], "run_id": run.name, "item": item,
+               "computation_fingerprint": rec.get("computation_fingerprint"), "artifact_sha256": sha},
+        access=da.get("classification") or "UNKNOWN", license=rec.get("license") or "unknown",
+        content_sha256=sha, attribution=None, scientific_status=rec.get("scientific_status"),
+        approval_status=rec.get("approval_status"), limitations=list(rec.get("limitations") or []),
+        gate=rec.get("acceptance_gate"))
+
+
+def declared_output_layer(rec: dict[str, Any], run: Path, manifest: dict[str, Any], ref: dict[str, Any], *,
+                          layer_id: str, role: str, kind: str) -> RasterLayer | VectorLayer:
+    """Genel sonuç çıktısı: sonuç kaydının ``outputs`` listesinde ``item`` adıyla BİLDİRİLMİŞ, manifestte SHA'lı
+    dosya (raster: ``band``; vektör: ``layers``). Kayıtta bildirilmeyen dosya okunmaz; bant/katman seçimi kayıttan gelir."""
+    out = next((o for o in rec.get("outputs") or [] if o.get("item") == ref["item"]), None)
+    if out is None:
+        raise CartographyError("result_item_mismatch", {"item": ref["item"], "subtask": rec["identity"]["subtask_id"]})
+    rel = str(out.get("path") or "")
+    p = _verified(run, rel, manifest)
+    prov = _result_prov(rec, run, manifest, ref["item"], rel)
+    if out.get("kind") == "raster":
+        if not kind.startswith("raster") and role not in ("valid_data_mask", "quality_exclusion_mask"):
+            raise CartographyError("result_item_kind_mismatch", {"item": ref["item"], "kind": kind})
+        ds = gdal.Open(str(p), gdal.GA_ReadOnly)
+        w = ds.GetProjection()
+        if not w:
+            raise CartographyError("missing_crs", ref["item"])
+        s = hcrs.parse(w); s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        return RasterLayer(layer_id, role, kind, ds, int(out.get("band") or 1), s, prov)
+    if out.get("kind") == "vector":
+        ds = ogr.Open(str(p), 0)
+        feats: list[tuple[ogr.Geometry, dict[str, Any]]] = []
+        srs = None
+        for lname in out.get("layers") or []:
+            lyr = ds.GetLayerByName(lname)
+            if lyr is None:
+                raise CartographyError("result_layer_missing", lname)
+            srs = srs or lyr.GetSpatialRef()
+            feats.extend((f.GetGeometryRef().Clone() if f.GetGeometryRef() else None, {k: f.GetField(k) for k in f.keys()})
+                         for f in lyr)
+        if srs is None:
+            raise CartographyError("missing_crs", ref["item"])
+        s = srs.Clone(); s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
+        return VectorLayer(layer_id, role, kind, feats, s, prov)
+    raise CartographyError("result_item_kind_unsupported", {"item": ref["item"], "kind": out.get("kind")})
+
+
 def heat_result_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str, role: str, kind: str
-                      ) -> VectorLayer:
+                      ) -> RasterLayer | VectorLayer:
     if ctx.analysis_root is None:
         raise CartographyError("analysis_root_not_configured")
     rec, run, manifest = find_heat_result(ctx.analysis_root, ref["result_id"])
+    if ref["item"] not in CP00_ITEMS and rec["identity"].get("checkpoint_id") != "CP00":
+        return declared_output_layer(rec, run, manifest, ref, layer_id=layer_id, role=role, kind=kind)
     item = CP00_ITEMS.get(ref["item"])
     sub = rec["identity"]["subtask_id"]
     if item is None or item[0] != sub:
@@ -271,6 +326,78 @@ def declared_coverage(desc: dict[str, Any], v: VectorLayer, dataset_id: str) -> 
     return {"geometry": g, "record": {**rec, "accepted": True}}
 
 
+def context_resource_layer(ctx: ResolveContext, ref: dict[str, Any], *, layer_id: str, role: str, kind: str
+                           ) -> VectorLayer:
+    """Coğrafi bağlam kaydından YEDEK arka plan katmanı (ör. Natural Earth okyanus/ülke). Yalnız kaydın bu rol için
+    açıkça izin verdiği kaynak (``main_map_fallback_role``) kullanılır; doğrulanmış yerel kopya okunur, ağ yok.
+    Geometri ``clip_lonlat`` penceresine kırpılır (kaynak CRS'te); kapsam = bu pencere. Bilimsel maske değildir."""
+    from . import context as gctx
+    rid = ref["resource_id"]
+    try:
+        r = gctx.resource(rid)
+    except CartographyError:
+        raise
+    except Exception:
+        raise CartographyError("unknown_context_resource", rid) from None
+    if r.get("main_map_fallback_role") != role:
+        raise CartographyError("context_resource_not_authorized_for_role", {"resource": rid, "role": role})
+    b = tuple(float(x) for x in ref["clip_lonlat"])
+    cl = gctx.load(ctx.context_root, rid, bbox=b)
+    win = gctx._rect(b)
+    feats = []
+    for g in gctx._clip(cl, win):
+        feats.append((g, {}))
+    rec = gctx.verify(ctx.context_root, rid)
+    content = fingerprint({"resource": rid, "version": r["version"], "archive_sha256": r["archive_sha256"],
+                           "clip_lonlat": list(b)})
+    prov = Provenance(kind="context_resource",
+                      ident={"resource_id": rid, "version": r["version"], "archive_sha256": r["archive_sha256"],
+                             "clip_lonlat": list(b), "nominal_scale": r["nominal_scale"]},
+                      access="PUBLIC", license=f"{r['provider']}: {r['license']}", content_sha256=content,
+                      attribution={"tr": r["attribution"], "en": r["attribution"]},
+                      scientific_status="CARTOGRAPHIC_CONTEXT", approval_status="NOT_APPLICABLE",
+                      limitations=[r["main_map_fallback_limitation"]] if r.get("main_map_fallback_limitation") else [])
+    v = VectorLayer(layer_id, role, kind, feats, cl.crs, prov)
+    dens = win.Clone(); dens.Segmentize(0.05)
+    v.coverage = {"geometry": dens, "record": {"source": "context registry (clip window of a global resource)",
+                                               "resource_id": rid, "bbox_layer_crs": list(b),
+                                               "layer_crs": cl.crs.GetName(), "accepted": True,
+                                               "receipt_archive_sha256": rec.get("archive_sha256")}}
+    return v
+
+
+def _upstream_attribution(ctx: ResolveContext, rec: dict[str, Any]) -> dict[str, str] | None:
+    """Başvuru (tematik olmayan) sonuç katmanının kaynak satırı: kaydın bildirdiği DATA girdilerinin tanımlayıcısındaki
+    kurum (``provenance.source_institution``, yoksa ``owner``). Uydurulmaz: DATA erişimi yoksa veya kaynak
+    doğrulanmamışsa ``source_attribution`` kuralı uygulanır."""
+    if ctx.data_source is None or not rec.get("inputs"):
+        return None
+    from ..heat.data_client import DataAccessError, resolve_pinned
+    parts: dict[str, list[str]] = {"tr": [], "en": []}
+    for i in rec["inputs"]:
+        did, ver = i.get("dataset_id"), i.get("dataset_version")
+        if not did or not ver:
+            continue
+        try:
+            desc, _pin = resolve_pinned(ctx.data_source, did, ver)
+        except DataAccessError as exc:
+            raise CartographyError("data_access_error", exc.code) from None
+        prov = desc.get("provenance") or {}
+        owner = str(prov.get("owner") or "").strip()
+        inst = str(prov.get("source_institution") or "").strip()
+        code = did.split("/")[1].split("_")[0] if did.count("/") >= 1 else did
+        if owner and not owner.upper().startswith("UNVERIFIED"):
+            txt = {"tr": f"{code}: {inst or owner}", "en": f"{code}: {inst or owner}"}
+        else:
+            txt = source_attribution(desc)
+        for loc in ("tr", "en"):
+            if txt[loc] not in parts[loc]:
+                parts[loc].append(txt[loc])
+    if not parts["en"]:
+        return None
+    return {loc: "; ".join(v) for loc, v in parts.items()}
+
+
 def load_layer(ctx: ResolveContext, lay: dict[str, Any]) -> RasterLayer | VectorLayer:
     ref = lay["ref"]
     args = dict(layer_id=lay["layer_id"], role=lay["role"], kind=lay.get("kind", "polygon_outline"))
@@ -278,10 +405,18 @@ def load_layer(ctx: ResolveContext, lay: dict[str, Any]) -> RasterLayer | Vector
         out = fixtures.load(ref["fixture_id"], band=lay.get("band", 1), **args)
     elif ref["kind"] == "heat_result":
         out = heat_result_layer(ctx, ref, **args)
+        if lay["role"] != "thematic" and out.prov.attribution is None:
+            out.prov.attribution = _upstream_attribution(ctx, find_heat_result(ctx.analysis_root, ref["result_id"])[0])
     elif ref["kind"] == "data_source":
         out = data_source_layer(ctx, ref, band=lay.get("band", 1), **args)
+    elif ref["kind"] == "context_resource":
+        if not lay.get("context_fallback"):
+            raise CartographyError("context_resource_requires_fallback_layer", lay["layer_id"])
+        out = context_resource_layer(ctx, ref, **args)
     else:
         raise CartographyError("unauthorized_ref_kind", ref["kind"])
+    if isinstance(out, VectorLayer):
+        out.context_fallback = bool(lay.get("context_fallback"))
     if isinstance(out, VectorLayer):
         out = linearize_curves(out)
     return out
@@ -310,8 +445,28 @@ def _geog(s: osr.SpatialReference) -> osr.SpatialReference:
     return g
 
 
-def coordinate_operation(src: osr.SpatialReference, dst: osr.SpatialReference, bbox: list[float] | None
-                         ) -> dict[str, Any]:
+AUTH_OP_KEYS = ("operation_id", "source_crs_id", "target_crs_id", "proj_pipeline", "decision_ref", "decision_status",
+                "authorized_applications", "accuracy_statement")
+
+
+def validate_authorized_operation(op: dict[str, Any]) -> dict[str, Any]:
+    """Sahip yetkili işlem kaydı: zorunlu alanlar, açık PROJ boru hattı (ballpark/sınırsız işlem değil) ve doğruluk
+    beyanı. Kayıt bir doğruluk İDDİASI üretmez; manifeste olduğu gibi yazılır."""
+    if not isinstance(op, dict) or any(k not in op for k in AUTH_OP_KEYS):
+        raise CartographyError("invalid_authorized_operation", sorted(set(AUTH_OP_KEYS) - set(op or {})))
+    pipe = op["proj_pipeline"]
+    if not (isinstance(pipe, str) and pipe.startswith("+proj=pipeline") and "ballpark" not in pipe.lower()):
+        raise CartographyError("invalid_authorized_operation_pipeline", pipe)
+    for k in ("source_crs_id", "target_crs_id"):
+        if not (isinstance(op[k], str) and op[k].startswith("crs:")):
+            raise CartographyError("invalid_authorized_operation_crs", {k: op[k]})
+    if not (isinstance(op["authorized_applications"], list) and op["authorized_applications"]):
+        raise CartographyError("invalid_authorized_operation_applications", op["authorized_applications"])
+    return op
+
+
+def coordinate_operation(src: osr.SpatialReference, dst: osr.SpatialReference, bbox: list[float] | None,
+                         authorized: tuple[dict[str, Any], ...] | list[dict[str, Any]] = ()) -> dict[str, Any]:
     rec: dict[str, Any] = {"source_crs_id": hcrs.crs_id(src), "target_crs_id": hcrs.crs_id(dst)}
     if hcrs.equivalent(src, dst):
         rec.update({"kind": "identity", "authorized": True, "basis": "PROJ equivalent CRS"})
@@ -340,6 +495,22 @@ def coordinate_operation(src: osr.SpatialReference, dst: osr.SpatialReference, b
                         "basis": "selected PROJ operation could not be bound to an explicit pipeline — unresolved"})
     else:
         rec.update({"authorized": False, "basis": "no operation with known accuracy (ballpark/unknown) — unresolved"})
+    if not rec["authorized"]:
+        hit = [o for o in authorized if o["source_crs_id"] == rec["source_crs_id"] and o["target_crs_id"] == rec["target_crs_id"]]
+        if len(hit) > 1:
+            raise CartographyError("ambiguous_authorized_operation", [o["operation_id"] for o in hit])
+        if hit:
+            o = hit[0]
+            rec.update({"authorized": True, "authorization": "owner_decision", "candidate_index": None,
+                        "selected": {"id": o["operation_id"], "name": o.get("name") or o["operation_id"],
+                                     "accuracy_m": None, "ballpark": False, "grid_missing": False,
+                                     "time_dependent": False, "proj_pipeline": o["proj_pipeline"],
+                                     "decision_ref": o["decision_ref"], "decision_status": o["decision_status"],
+                                     "authorized_applications": list(o["authorized_applications"]),
+                                     "accuracy_statement": o["accuracy_statement"]},
+                        "basis": f"owner-authorized coordinate operation ({o['decision_ref']}, {o['decision_status']}); "
+                                 "this exact pipeline is applied; fit-for-purpose authorization, not a proven positional "
+                                 "accuracy"})
     return rec
 
 
@@ -409,7 +580,7 @@ def transform_vector(v: VectorLayer, dst: osr.SpatialReference, op: dict[str, An
     if cov and cov.get("geometry") is not None:
         cg = cov["geometry"].Clone(); cg.Transform(ct)  # kapsam, katmanla AYNI işlemle taşınır
         cov = {"geometry": cg, "record": {**cov["record"], "coordinate_operation": op.get("kind")}}
-    return VectorLayer(v.layer_id, v.role, v.kind, feats, d, v.prov, cov)
+    return VectorLayer(v.layer_id, v.role, v.kind, feats, d, v.prov, cov, v.context_fallback)
 
 
 # --- ana çözümleme ----------------------------------------------------------------------------------------------------
@@ -456,10 +627,11 @@ def resolve_map_inputs(spec: dict[str, Any], ctx: ResolveContext | None = None) 
     # koordinat işlemleri
     preview = spec["spatial"]["overlay_policy"] == "local_provisional_preview"
     ops, blockers, provisional = [], [], False
+    auth_ops = tuple(validate_authorized_operation(o) for o in ctx.authorized_operations)
     for lid, layer in sorted(loaded.items()):
         if layer.role == "locator_country":
             continue  # konum haritası kendi izdüşümünü kullanır (render aşamasında, aynı datum şartı)
-        op = coordinate_operation(layer.crs, display, _bbox_wgs84(layer))
+        op = coordinate_operation(layer.crs, display, _bbox_wgs84(layer), auth_ops)
         op["layer_id"] = lid
         ops.append(op)
         if not op["authorized"]:
@@ -529,6 +701,13 @@ def resolve_map_inputs(spec: dict[str, Any], ctx: ResolveContext | None = None) 
         msg = "provisional overlay: unverified coordinate operation (ballpark); local preview only"
         if msg not in inherited:
             inherited.append(msg)
+    for o in ops:
+        sel = o.get("selected") or {}
+        if o.get("authorization") == "owner_decision":
+            msg = (f"overlay coordinate operation {sel['id']} authorized by {sel['decision_ref']} ({sel['decision_status']}) "
+                   f"for {', '.join(sel['authorized_applications'])} only; not a proven positional accuracy")
+            if msg not in inherited:
+                inherited.append(msg)
 
     # erişim
     classes = {lid: lay.prov.access for lid, lay in loaded.items()}

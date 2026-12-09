@@ -442,9 +442,11 @@ class Composer:
         self._coverage()
         # 1) bağlam dolguları
         for lid in by_role.get("sea", []):
-            self._fill(lid, self.C["sea"], z=1, water=True)
+            if not self._vec(lid).context_fallback:
+                self._fill(lid, self.C["sea"], z=1, water=True)
         for lid in by_role.get("context_land", []):
-            self._fill(lid, self.C["reference_land"], z=1)
+            if not self._vec(lid).context_fallback:
+                self._fill(lid, self.C["reference_land"], z=1)
         # 2) rölyef (yalnız bağlam; tematik renge çarpılmaz)
         for lid in by_role.get("hillshade", []):
             self._hillshade(lid)
@@ -504,10 +506,15 @@ class Composer:
         alanı dışı görünür alan "bağlam verisi yok" olarak (açık nötr + ince 45° tarama) çizilir: kaynak kapsamının
         düz kenarı kıyı çizgisi gibi okunmaz. Hiçbir kıyı/deniz/yükseklik uydurulmaz, dönüşüm uygulanmaz."""
         self.uncovered = None
-        recs, geoms = [], []
+        self.fallback_sea_drawn: list[Any] = []
+        recs, geoms, fallback = [], [], []
         for role in ("sea", "context_land", "inland_water"):
             for lid in self.by_role.get(role, []):
-                cov = self._vec(lid).coverage
+                v = self._vec(lid)
+                if v.context_fallback:
+                    fallback.append((lid, role))
+                    continue
+                cov = v.coverage
                 if cov is None:
                     continue
                 r = {**cov["record"], "layer_id": lid, "role": role}
@@ -515,20 +522,28 @@ class Composer:
                 recs.append(r)
                 if cov.get("geometry") is not None:
                     geoms.append(_valid(cov["geometry"]))
-        if not recs:
+        if not recs and not fallback:
             return
         out: dict[str, Any] = {"policy": self.style.get("context_coverage_policy"), "layers": recs,
                                "uncovered_visible_mm2": 0.0}
-        if geoms:
-            u = geoms[0].Clone()
-            for g in geoms[1:]:
-                u = u.Union(g)
-            unc = _valid(self._frame_ring_display()).Difference(u)
+        if geoms or fallback:
+            u = None
+            if geoms:
+                u = geoms[0].Clone()
+                for g in geoms[1:]:
+                    u = u.Union(g)
+            frame_ring = _valid(self._frame_ring_display())
+            unc = frame_ring.Difference(u) if u is not None else frame_ring.Clone()
             try:
                 unc = unc.Difference(_valid(self.study_union))
             except RuntimeError:
                 pass
             area = 0.0 if unc is None or unc.IsEmpty() else unc.GetArea() * self.mm_per_unit ** 2
+            out["uncovered_by_primary_visible_mm2"] = round(area, 3)
+            underlay = self.spec["presentation"].get("context_fallback_mode", "gap_only") == "underlay"
+            if fallback and (area > 0.5 or underlay):
+                unc = self._draw_fallback(fallback, unc, u, out, underlay=underlay)
+                area = 0.0 if unc is None or unc.IsEmpty() else unc.GetArea() * self.mm_per_unit ** 2
             out["uncovered_visible_mm2"] = round(area, 3)
             if area > 0.5:
                 self.uncovered = unc
@@ -537,6 +552,171 @@ class Composer:
                 self._hatch(self.ax, path, units_per_mm=1.0 / self.mm_per_unit, z=0.6)
                 out["representation"] = "context_no_coverage fill + 45° hatch"
         self.sheet.record["context_coverage"] = out
+
+    SEAM_CLOSURE_MM = 0.5
+
+    def _draw_fallback(self, fallback: list[tuple[str, str]], gap: Any, primary: Any, out: dict[str, Any], *,
+                       underlay: bool = False) -> Any:
+        """Opt-in yedek bağlam (``context_fallback``): yalnız birincil bağlam kaynaklarının kapsamadığı, çalışma alanı
+        dışı görünür boşlukta çizilir. Birincil geometri değiştirilmez/uzatılmaz; deniz rengi boşluğa yayılmaz, yalnız
+        yedek kaynağın KENDİ geometrisi çizilir. Yedek kara, harita zemini ("idari alan dışı") renginde çizilir:
+        karayı suyun yokluğundan çıkarmaz, kapsamı kanıtlar. Döner: iki kaynağın da kapsamadığı artık boşluk."""
+        upm = 1.0 / self.mm_per_unit
+        try:
+            # dikiş kapatma bandı: birincil kaynağın bildirdiği kapsam (ör. sınırlayıcı kutu) çoğu kez kendi geometrisinin
+            # kesim kenarından biraz geniştir; aradaki şerit hiçbir kaynakla dolmaz ve kıl çizgisi olarak görünür. Yedek,
+            # boşluğun SEAM_CLOSURE_MM içine kadar birincil dolguların ALTINA çizilir (birincil geometri örtülmez).
+            if underlay:
+                # tek kaynaklı sürekli arka plan: çerçevenin çalışma alanı dışındaki tamamı; birincil bağlam üstte
+                draw_clip = _valid(self._frame_ring_display()).Difference(_valid(self.study_union))
+            else:
+                draw_clip = _valid(gap.Buffer(self.SEAM_CLOSURE_MM * upm)).Intersection(
+                    _valid(self._frame_ring_display()))
+                draw_clip = draw_clip.Difference(_valid(self.study_union))
+        except RuntimeError:
+            draw_clip = gap
+        covered = None
+        fb_sea = None
+        recs = []
+        for lid, role in fallback:
+            v = self._vec(lid)
+            n_drawn = 0
+            for g, _ in v.features:
+                if g is None or g.IsEmpty():
+                    continue
+                try:
+                    gv = _valid(g)
+                    exact = gv.Intersection(gap)
+                    vis = gv.Intersection(draw_clip)
+                except RuntimeError:
+                    continue
+                if exact is not None and not exact.IsEmpty():
+                    covered = exact.Clone() if covered is None else covered.Union(exact)
+                    if role == "sea":
+                        fb_sea = exact.Clone() if fb_sea is None else fb_sea.Union(exact)
+                if vis is None or vis.IsEmpty():
+                    continue
+                s, _q = display_simplify(vis, self.simplify_tol)
+                p = geom_path(s)
+                if role == "sea":
+                    self.ax.add_patch(PathPatch(p, fc=self.C["sea"], ec="none", zorder=0.9))
+                    self._water_pattern(self.ax, p, units_per_mm=upm, z=0.95)
+                    self.fallback_sea_drawn.append(vis)
+                else:
+                    self.ax.add_patch(PathPatch(p, fc=self.C["context_outside"], ec="none", zorder=0.9))
+                n_drawn += 1
+            cov = v.coverage or {}
+            recs.append({**(cov.get("record") or {}), "layer_id": lid, "role": role, "drawn_parts": n_drawn,
+                         "rendering": ("sea fill + water pattern" if role == "sea"
+                                       else "map background colour (context_outside); no boundaries"),
+                         "limitations": list(v.prov.limitations or [])})
+        residual = gap if covered is None else gap.Difference(covered)
+        if underlay:
+            fb = {"layers": recs, "mode": "underlay",
+                  "drawn_only_in": "frame − study area (one continuous background; primary context drawn on top)",
+                  "overlap_with_primary": "primary context geometry is drawn above the fallback and never altered; "
+                                          "no coverage-edge cut exists",
+                  "fallback_covered_mm2": round((covered.GetArea() if covered is not None else 0.0)
+                                                * self.mm_per_unit ** 2, 3)}
+            fb["fallback_water_over_primary_land"] = self._underlay_over_primary_land(primary)
+        else:
+            fb = {"layers": recs, "mode": "gap_only", "drawn_only_in": "frame − primary context coverage − study area",
+                  "overlap_with_primary": f"none visible: clipped to the primary coverage gap plus a "
+                                          f"{self.SEAM_CLOSURE_MM} mm seam-closure band drawn beneath the primary fills "
+                                          f"(closes the strip between a declared coverage edge and the primary "
+                                          f"geometry's cut edge; primary geometry is never covered)",
+                  "seam_closure_mm": self.SEAM_CLOSURE_MM,
+                  "fallback_covered_mm2": round((covered.GetArea() if covered is not None else 0.0)
+                                                * self.mm_per_unit ** 2, 3)}
+        fb["transition_qa"] = self._transition_qa(gap, primary, fb_sea)
+        out["fallback"] = fb
+        return residual
+
+    def _underlay_over_primary_land(self, primary: Any) -> dict[str, Any]:
+        """Alt katman kipinde yedek denizin, birincil kaynağın kapsamı içinde ve birincil su dışında kalan (birincil
+        kaynağa göre kara olan) görünür alanı: iki kıyı çizgisinin uyuşmazlığının ölçüsü. Kaydedilir, düzeltilmez."""
+        if primary is None or not self.fallback_sea_drawn:
+            return {"status": "not_applicable"}
+        try:
+            fs = None
+            for g in self.fallback_sea_drawn:
+                fs = _valid(g).Clone() if fs is None else fs.Union(_valid(g))
+            over = fs.Intersection(_valid(primary))
+            for role in ("sea", "inland_water"):
+                for lid in self.by_role.get(role, []):
+                    v = self._vec(lid)
+                    if v.context_fallback:
+                        continue
+                    for g, _ in v.features:
+                        if g is not None and not g.IsEmpty() and over is not None and not over.IsEmpty():
+                            over = over.Difference(_valid(g))
+        except RuntimeError as exc:
+            return {"status": "not_computed", "reason": str(exc)}
+        a = 0.0 if over is None or over.IsEmpty() else over.GetArea()
+        parts = polygons_of(over) if a > 0 else []
+        wmax = 0.0
+        for p in parts:  # en geniş parçanın kabaca genişliği: 2·alan/çevre (ince şerit için yarı genişlik ×2)
+            per = p.Boundary().Length()
+            if per > 0:
+                wmax = max(wmax, 2 * p.GetArea() / per)
+        return {"status": "computed", "area_mm2": round(a * self.mm_per_unit ** 2, 3), "parts": len(parts),
+                "max_strip_width_mm_approx": round(wmax * self.mm_per_unit, 3),
+                "note": "fallback water visible inside the primary coverage where the primary source has no water "
+                        "(coastline disagreement between sources); recorded, not corrected"}
+
+    def _transition_qa(self, gap: Any, primary: Any, fb_sea: Any) -> dict[str, Any]:
+        """Kaynak geçişi: birincil kapsam sınırının boşluğa değen kesiminde (dikiş) iki kaynağın deniz/kara
+        sınıflaması karşılaştırılır. Uyuşmazlık uzunluğu kıyı çizgisi tutarsızlığının ölçüsüdür (düzeltilmez, kaydedilir)."""
+        if primary is None:
+            return {"status": "no_primary_coverage"}
+        upm = 1.0 / self.mm_per_unit
+        try:
+            seam = _valid(primary).GetBoundary().Intersection(_valid(gap).Buffer(0.01 * upm))
+        except RuntimeError as exc:
+            return {"status": "not_computed", "reason": str(exc)}
+        if seam is None or seam.IsEmpty():
+            return {"status": "no_seam"}
+        # karşılaştırma toleransı 0,25 mm (basılı çözünürlük): kapsam sınırı ve kıyı ayrı dönüştürüldüğünden tam çakışma
+        # beklenmez; tolerans altındaki fark harita ölçeğinde görünmez
+        tol = 0.25 * upm
+        band = seam.Buffer(2 * tol)
+        prim_sea = None
+        for lid in self.by_role.get("sea", []):
+            v = self._vec(lid)
+            if v.context_fallback:
+                continue
+            for g, _ in v.features:
+                if g is None or g.IsEmpty():
+                    continue
+                try:
+                    c = _valid(g).Intersection(band)
+                except RuntimeError:
+                    continue
+                if c is not None and not c.IsEmpty():
+                    prim_sea = c if prim_sea is None else prim_sea.Union(c)
+
+        def _len(a: Any) -> float:
+            return 0.0 if a is None or a.IsEmpty() else a.Length()
+
+        try:
+            s_prim = seam.Intersection(prim_sea.Buffer(tol)) if prim_sea is not None else None
+            s_fb = seam.Intersection(fb_sea.Intersection(band).Buffer(tol)) if fb_sea is not None else None
+            if s_prim is not None and s_fb is not None:
+                dis = _len(s_prim.SymDifference(s_fb))
+            else:
+                dis = _len(s_prim) + _len(s_fb)
+        except RuntimeError as exc:
+            return {"status": "not_computed", "reason": str(exc)}
+        L = _len(seam)
+        return {"status": "computed", "seam_length_display_units": round(L, 1),
+                "seam_sea_primary_display_units": round(_len(s_prim), 1),
+                "seam_sea_fallback_display_units": round(_len(s_fb), 1),
+                "seam_sea_disagreement_display_units": round(dis, 1),
+                "seam_sea_disagreement_mm": round(dis * self.mm_per_unit, 2),
+                "disagreement_fraction_of_seam": round(dis / L, 4) if L > 0 else None,
+                "comparison_tolerance_mm": 0.25,
+                "note": "length along the primary-coverage edge where one source classifies sea and the other does "
+                        "not; recorded, not corrected (no coastline is moved or fabricated)"}
 
     def _hatch(self, ax: Any, clip: MplPath | Rectangle, *, units_per_mm: float, z: float,
                bounds: Sequence[float] | None = None, color: str | None = None, width_mm: float | None = None,
@@ -615,9 +795,12 @@ class Composer:
         fx0, fy0, fx1, fy1 = self.frame
         ds.SetGeoTransform((fx0, (fx1 - fx0) / nx, 0, fy1, 0, -(fy1 - fy0) / ny))
         ds.SetProjection(self.res.display_crs.ExportToWkt())
+        # yedek kara harita zemini renginde çizilir → "idari alan dışı" olarak sayılır; yalnız çizilen yedek deniz örter
         geoms = [self.study_union] + [g for role in ("sea", "context_land", "inland_water")
-                                      for lid in self.by_role.get(role, []) for g, _ in self._vec(lid).features
+                                      for lid in self.by_role.get(role, []) if not self._vec(lid).context_fallback
+                                      for g, _ in self._vec(lid).features
                                       if g is not None and not g.IsEmpty()]
+        geoms += list(getattr(self, "fallback_sea_drawn", []))
         if self.uncovered is not None:
             geoms.append(self.uncovered)  # kapsam dışı alan "çalışma alanı dışı" değil, "bağlam verisi yok"tur
         _ds, lyr = _mem_layer(geoms, self.res.display_crs)
@@ -992,23 +1175,31 @@ class Composer:
             if sym.STATE_NAMES[code] in self.present_states:
                 items.append({"type": "swatch", "rgba": list(m.special[code]), "label": self.tr.t(key),
                               "state": sym.STATE_NAMES[code]})
+        concise = self.spec["presentation"].get("legend_variant", "standard") == "concise"
         if self.by_role.get("sea"):
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["sea"])),
-                          "label": self.tr.t("fill.sea_context"), "state": "context_sea",
+                          "label": self.tr.t("fill.sea" if concise else "fill.sea_context"), "state": "context_sea",
                           **({"hatch": "water"} if self.mono_water else {})})
         if self.by_role.get("inland_water") and getattr(self, "inland_water_outside_drawn", True):
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["inland_water"])),
-                          "label": self.tr.t("fill.inland_water_context"), "state": "context_inland_water",
+                          "label": self.tr.t("fill.inland_water" if concise else "fill.inland_water_context"),
+                          "state": "context_inland_water",
                           **({"hatch": "water"} if self.mono_water else {})})
         if self.context_visible:
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_outside"])),
-                          "label": self.tr.t("fill.context_outside"), "state": "context_outside"})
+                          "label": self.tr.t(self._study_area_keys()[1]), "state": "context_outside"})
         if getattr(self, "uncovered", None) is not None:
             items.append({"type": "swatch", "rgba": list(sym.hex_rgba(self.C["context_no_coverage"])),
                           "label": self.tr.t("fill.context_no_coverage"), "state": "context_no_coverage",
                           "hatch": "coverage"})
-        items.append({"type": "line", "role": "study_area", "label": self.tr.t("line.study_area")})
-        backing, basis = self._representative_rgba()
+        items.append({"type": "line", "role": "study_area",
+                      "label": self.tr.t(self._study_area_keys()[0])})
+        if concise:
+            # açık iç sınır çizgisi tematik renk örneği üstünde gösterilmez (renk sınıfı gibi okunur): nötr koyu zemin
+            backing = [int(v) for v in sym.hex_rgba(self.C["secondary_ink"])]
+            basis = "neutral contrast backing (style secondary_ink); not a data colour"
+        else:
+            backing, basis = self._representative_rgba()
         if self.by_role.get("admin_district"):
             items.append({"type": "line", "role": "district", "label": self.tr.t("line.district"),
                           "backing_rgba": backing, "backing_basis": basis})
@@ -1016,6 +1207,17 @@ class Composer:
             items.append({"type": "line", "role": "neighborhood", "label": self.tr.t("line.neighborhood"),
                           "backing_rgba": backing, "backing_basis": basis})
         return items
+
+    def _data_coverage(self) -> bool:
+        """MapSpec beyanı: çalışma alanı katmanı tematik sonucun veri kapsamıdır (idari/analiz sınırı değil)."""
+        return self.spec["presentation"].get("study_area_semantics", "study_area") == "data_coverage"
+
+    def _study_area_keys(self) -> tuple[str, str]:
+        """Çalışma alanı çizgisi ve dış dolgu lejant anahtarları, MapSpec'in beyan ettiği anlama göre."""
+        sem = self.spec["presentation"].get("study_area_semantics", "study_area")
+        return {"data_coverage": ("line.data_coverage", "fill.context_outside_data_coverage"),
+                "administrative_boundary": ("line.administrative_boundary", "fill.context_outside_administrative"),
+                }.get(sem, ("line.study_area", "fill.context_outside"))
 
     def _representative_rgba(self) -> tuple[list[int], str]:
         """İç sınır çizgilerinin haritada üstüne çizildiği tematik yüzeyin temsilî rengi: görüntüde en çok hücre
@@ -1160,6 +1362,8 @@ class Composer:
         n = m.norm
         vmin, vmax = n["vmin"], n["vmax"]
         ticks = self._ticks(vmin, vmax, n)
+        if self.spec["presentation"].get("legend_range_endpoints") and n["type"] != "log":
+            ticks = self._with_endpoints(ticks, vmin, vmax)
         d = decimals_for(ticks)
         for v in ticks:
             if n["type"] == "log":
@@ -1180,6 +1384,13 @@ class Composer:
                                                lw=lw(0.1), zorder=22))
         self.sheet.record.setdefault("legend_colorbar", {"ticks": ticks, "box_mm": [x, y0, x + w, ytop]})
         return y0 - (3.0 if m.under_over_policy == "extend_end_colors" else 1.0)
+
+    @staticmethod
+    def _with_endpoints(ticks: list[float], vmin: float, vmax: float) -> list[float]:
+        """Gerçek normalizasyon uçları (vmin, vmax) etiketlenir; uca 0.3 adımdan yakın düzenli ara işaretler düşer."""
+        step = (ticks[1] - ticks[0]) if len(ticks) > 1 else (vmax - vmin)
+        keep = [t for t in ticks if abs(t - vmin) >= 0.3 * step and abs(t - vmax) >= 0.3 * step]
+        return sorted(set([float(vmin), *keep, float(vmax)]))
 
     @staticmethod
     def _ticks(vmin: float, vmax: float, n: dict[str, Any]) -> list[float]:
@@ -1227,14 +1438,15 @@ class Composer:
         dgeog = osr.SpatialReference(); dgeog.CopyGeogCSFrom(self.res.display_crs)
         cgeog = osr.SpatialReference(); cgeog.CopyGeogCSFrom(wgs)
         same = bool(hcrs.equivalent(dgeog, cgeog))
+        marker_only = (self.spec["presentation"].get("locator") or {}).get("frame_outline", "auto") == "none"
         frame_geom = None
-        if same:
+        if same and not marker_only:
             d2 = self.res.display_crs.Clone(); d2.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
             ct2 = osr.CoordinateTransformation(d2, lcrs)
             frame_geom = self._frame_ring_display(); frame_geom.Transform(ct2)
         return {"L": L, "lcrs": lcrs, "country": country, "others": [tf(g) for g in L["land_others"]],
                 "ocean": [tf(g) for g in L["ocean"]], "lakes": [tf(g) for g in L["lakes"]], "place": pt,
-                "ext": ext, "height": h, "same_datum": same, "frame": frame_geom,
+                "ext": ext, "height": h, "same_datum": same, "frame": frame_geom, "marker_only": marker_only,
                 "lon0": round(c.GetX(), 1), "lat0": round(c.GetY(), 1)}
 
     def _frame_ring_display(self) -> ogr.Geometry:
@@ -1326,7 +1538,8 @@ class Composer:
                        "positional_semantics": P["L"]["place"]["semantics"],
                        "meaning": "representative city location; not a boundary or the study area",
                        "box_mm": [round(v, 3) for v in mbox]},
-            "main_frame_outline": ("drawn: display datum equals context datum (conversion only)" if P["same_datum"]
+            "main_frame_outline": ("not drawn: marker-only locator declared in the MapSpec" if P.get("marker_only")
+                                   else "drawn: display datum equals context datum (conversion only)" if P["same_datum"]
                                    else "not drawn: display datum differs from WGS 84 and no verified datum "
                                         "transformation is authorized (OD-2); restricted geometries are not transformed"),
             "restricted_geometry_transformed": False,

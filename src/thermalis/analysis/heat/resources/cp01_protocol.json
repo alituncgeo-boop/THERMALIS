@@ -1,0 +1,92 @@
+{
+  "schema": "thermalis.analysis.heat.cp01.protocol/1",
+  "protocol_id": "CP01-K01-QUALITY-SENSITIVITY",
+  "protocol_version": 1,
+  "status": "PRE_REGISTERED",
+  "registration_rule": "This file is committed to version control before any temperature-distribution result of the experiment is computed or inspected. Any later change creates a new protocol_version; results are always reported against the version they were run with.",
+  "methodology_reference": "THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY CP01 + Annex A decision K01 + Annex B",
+  "decision_record_fields": ["decision_id", "candidate_id", "frozen_selection_protocol", "input_id", "sample_or_split_id", "metrics", "coverage", "limitations", "selected_candidate", "rationale", "reviewer", "approval_status"],
+  "candidate_profiles": {
+    "Q0": "product validity and baseline QA: QA_PIXEL bits 0-5, QA_RADSAT bit 11 terrain occlusion, ST_B10 fill and guide valid range; ST_QA / ST_CDIST availability is informational only",
+    "Q1": "Q0 AND valid ST_QA DN <= 500 AND valid ST_CDIST DN >= 50 (integer comparison before scaling)",
+    "Q2": "Q0 AND valid ST_QA DN <= 200 AND valid ST_CDIST DN >= 100 (integer comparison before scaling)",
+    "note": "Q1 and Q2 are scientific sensitivity candidates, not USGS-mandated thresholds. No profile is preselected. Nesting Q2 subset Q1 subset Q0 is enforced by construction and verified."
+  },
+  "required_source_inventory": {
+    "rule": "every scene of the pinned DATA collection whose spacecraft, collection, processing level, tier, WRS path/row and season match the city configuration; deduplicated by acquisition identity (spacecraft + WRS path/row + acquisition date + scene-centre time); processing revisions of one acquisition are never counted twice and are never silently chosen between",
+    "expected_values_are_not_facts": true
+  },
+  "exclusion_policy": {
+    "scene_level": "no fixed scene cloud-percentage exclusion; a scene is excluded only for verified integrity failure, contract violation (CRS/grid/dtype/fill/scale metadata), wrong product identity, unresolved duplicate revision, or missing core band; every exclusion is recorded with its reason",
+    "pixel_level": "quality reason bitmask thermalis.analysis.heat.cp01.quality-reasons/1 and the profile masks; no physical-plausibility temperature cutoff",
+    "disputed_st_range": "ST-RANGE-01: DN 61441-65535 are invalid in the proposed baseline (guide Table 6-1) and flagged with a distinct reason; their count and LST equivalent are reported before method acceptance"
+  },
+  "metrics": {
+    "primary": ["valid_pixel_count per profile", "valid_observation_fraction per profile (denominator: observation opportunity cells)", "support loss Q0->Q1 and Q1->Q2 (cells and fraction of Q0 support)", "common-support LST invariance (max absolute difference between profile rasters on the intersection)"],
+    "secondary": ["LST min, max, mean, median, standard deviation, P05, P25, P75, P95 per profile and per retained/excluded partition", "ST_QA and ST_CDIST distributions (DN-exact quantiles) within Q0 support", "overlapping QA reason counts and exclusive Q0 invalidation counts within opportunity", "missing ancillary fractions", "disputed DN counts", "water-flag stratum counts and LST statistics"],
+    "conventions": {
+      "quantile": "Hyndman-Fan type 7 (numpy 'linear'), computed exactly on the full in-memory scene array (no approximation)",
+      "standard_deviation": "population standard deviation (ddof = 0), float64 accumulation",
+      "mean": "arithmetic mean over valid cells, float64",
+      "empty_support": "all statistics null (not 0) when the valid support is empty",
+      "area": "projected grid area = cell count x 900 m2 on EPSG:32635 (not geodesic area)"
+    }
+  },
+  "coverage_denominators": {
+    "registered_grid_cells": "all cells of the registered CP00 30 m grid window",
+    "observation_opportunity_cells": "grid cells inside the verified acquisition footprint of the scene (QA_PIXEL fill bit clear); an LST retrieval failure does not remove an opportunity",
+    "valid_cells": "opportunity cells passing the profile",
+    "administrative_area": "NOT USED: administrative statistics are deferred under OD-2 (cross-CRS gate)"
+  },
+  "spatial_support_rules": [
+    "native Landsat 30 m distributed grid only; exact integer-offset window extraction from the registered lattice; no resampling",
+    "30 m is the delivered grid spacing; nominal TIRS thermal support is approximately 100 m; no building- or street-scale claim",
+    "neighbouring 30 m cells are not independent samples; no pixel-count-based significance tests or confidence intervals"
+  ],
+  "full_archive_evaluation": "every verified eligible scene is streamed once; Q0/Q1/Q2 metrics are computed from one LST array per scene; rasters are not retained",
+  "sampling_strategy": {
+    "detailed_pilot_size_target": [12, 18],
+    "selection_inputs": "acquisition metadata (year, month, spacecraft, scene cloud-cover metadata, atmospheric auxiliary period) and Q0 observation-support fraction only; temperature statistics are NOT selection inputs",
+    "strata": {
+      "period": {"early": [2013, 2017], "middle": [2018, 2021], "late": [2022, 2026]},
+      "spacecraft": ["LANDSAT_8", "LANDSAT_9"],
+      "month": [6, 7, 8],
+      "scene_cloud_tercile": "terciles of MTL CLOUD_COVER over the eligible inventory",
+      "support_tercile": "terciles of the Q0 valid observation fraction over the eligible inventory",
+      "atmospheric_auxiliary_period": {"GEOS_FP_IT": "acquisition before 2024-01-01", "GEOS_IT": "acquisition on or after 2024-01-01"}
+    },
+    "procedure": "deterministic greedy coverage: repeatedly add the scene that covers the largest number of still-uncovered stratum levels; ties broken by the smaller SHA-256(seed + product_id); stop when every achievable stratum level is covered and the size is at least the lower target, never exceeding the upper target",
+    "seed": "THERMALIS-HEAT-CP01-K01-v1",
+    "missing_strata": "recorded as not achievable; never invented"
+  },
+  "diagnostic_thresholds": {
+    "disputed_range_material": "disputed DN cells that would otherwise be Q0-valid are reported per scene; any non-zero count requires owner review before method acceptance",
+    "common_support_invariance_tolerance_degC": 0.0,
+    "persistent_gap_candidate": "cell with >= 5 observation opportunities in the analysed set, ST fill in 100 % of its opportunities that carry no cloud, shadow, cirrus, snow, dilated-cloud or terrain-occlusion reason, and at least 5 such opportunities; causal attribution to ASTER GED requires external evidence not available to CP01"
+  },
+  "statistical_interpretation": [
+    "profile differences in whole-support mean or median are selection effects on which cells are retained, not corrections to physical temperature",
+    "ST_QA is a product uncertainty estimate, not an independently measured validation error",
+    "IEM ASOS/AWOS air temperature is not ground-truth LST; no accuracy, RMSE or superiority claim without independent validation data",
+    "scene temperature distributions are not climate trends"
+  ],
+  "candidate_comparison_procedure": [
+    "1. verify nesting and common-support invariance for every scene (hard gate)",
+    "2. compare support (valid fraction, loss Q0->Q1, Q1->Q2) by scene and by sensor/year/month/auxiliary period",
+    "3. compare retained vs excluded LST distributions to characterise the selection effect (edge/uncertainty-dominated exclusion)",
+    "4. examine spatial structure of exclusions in the detailed pilot (cloud-edge, coastal/water, persistent gaps)",
+    "5. report trade-offs; no automated selection"
+  ],
+  "profile_selection_decision_framework": {
+    "rule": "methodology K01: the least restrictive scientifically defensible profile is the candidate for owner approval; without independent ground truth no accuracy superiority is claimed",
+    "decision_owner": "project owner (Gate 1)",
+    "agent_role": "evidence and recommendation only; the agent does not lock a production profile and does not relax thresholds",
+    "if_all_candidates_fail": "NOT_RESOLVED"
+  },
+  "limitations": [
+    "the available archive is the deduplicated DATA release, not all theoretical overpasses",
+    "the registered 30 m grid extent is PROVISIONAL (derived through the unresolved OD-2 ballpark transformation); OD-3 gate ceiling PASS_WITH_LIMITATIONS",
+    "the grid window includes sea and inland water; the CP00 provisional land mask is not used (cross-CRS, OD-2)",
+    "no independent LST validation data"
+  ]
+}

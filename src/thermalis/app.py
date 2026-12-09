@@ -789,6 +789,12 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
         watcher.trigger()
         return {"retry": True}
 
+    # ---- ANALYSIS LAB (okuma + yerel kanallı iş/karar; yayın yok) -----------------------------------
+    from .analysis.api import register as register_analysis_api
+
+    register_analysis_api(app, analysis_root=lambda: effective_data_root(load_settings()) / "analysis_lab",
+                          error=_error, verification_channel=verification_channel)
+
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "DELETE"])
     def api_not_found(rest: str) -> None:
         raise _error(404, "not_found")

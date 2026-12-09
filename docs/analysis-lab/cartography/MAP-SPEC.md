@@ -25,6 +25,27 @@ MapSpec'leri veri kökünde tutulur ve repoya girmez.
 | `heat_result` | `result_id`, `item` | `<analysis_lab>/…/<run>/manifest.json` | dosya SHA-256 doğrulanır; kabul kapısı ve sınırlılıklar kalıtılır |
 | `data_source` | `dataset_id`, `version`, `sublayer?` | DATA Read API (`127.0.0.1`) | sürüm sabitlenmelidir; erişim reddi `data_access_denied` |
 | `fixture` | `fixture_id` (`synthetic.<alan>.<ad>`) | `cartography/fixtures.py` | yalnız `output_class = synthetic_fixture` |
+| `context_resource` | `resource_id`, `clip_lonlat` | Coğrafi Bağlam Kaydı (`context_registry.json`, doğrulanmış yerel kopya; ağ yok) | yalnız `context_fallback: true` başvuru katmanında; kaynağın kayıttaki `main_map_fallback_role` alanı katman rolüne eşit olmalı (aksi `context_resource_not_authorized_for_role`) |
+
+### Yedek bağlam (`context_fallback`)
+
+Birincil bağlam kaynaklarının (DATA deniz/iç su/bağlam karası) bildirdiği kapsam çerçeveyi örtmüyorsa, isteğe bağlı
+yedek katman yalnız **çerçeve − birincil kapsam − çalışma alanı** boşluğuna, kendi geometrisiyle çizilir:
+
+- deniz rengi boşluğa yayılmaz, kıyı uydurulmaz; birincil geometri değiştirilmez veya örtülmez;
+- yedek kara harita zemini ("alan dışı") renginde, sınırsız çizilir (karayı suyun yokluğundan çıkarmaz);
+- birincil kapsam kenarı ile birincil geometrinin kesim kenarı arasındaki şerit 0,5 mm dikiş kapatma bandıyla
+  birincil dolguların **altına** çizilerek kapatılır (`seam_closure_mm`);
+- iki kaynağın da kapsamadığı artık boşluk "bağlam verisi yok" taramasıyla kalır;
+- manifest `context_coverage.fallback`: katman kayıtları, kapsanan alan, dikiş QA'sı (kapsam kenarında deniz
+  sınıflaması uyuşmazlığı, 0,25 mm tolerans; kaydedilir, düzeltilmez) ve kaynağın sınırlılık metni.
+
+`presentation.context_fallback_mode: underlay` seçilirse yedek katman yalnız boşluğa değil, **çerçeve − çalışma alanı**
+bölgesine tek, sürekli bir zemin olarak çizilir; birincil bağlam üstte kalır. Böylece birincil kapsamın düz kenarı
+kıyıda basamak üretmez. Yedeğin birincil kara üstünde su gösterdiği alan (`fallback_water_over_primary_land`: alan,
+parça sayısı, yaklaşık en büyük şerit genişliği) manifestte kaydedilir, düzeltilmez. Yedek hiçbir zaman maske değildir.
+
+Varsayılan (yedek bildirilmemiş) davranış ve kilitli stil değişmez.
 
 ## Çıktı sınıfları ve bindirme politikası
 
@@ -37,6 +58,15 @@ MapSpec'leri veri kökünde tutulur ve repoya girmez.
 `overlay_policy = local_provisional_preview` yalnız `local_preview` ile geçerlidir: bilinen doğruluğu olmayan (ballpark)
 koordinat işlemi kullanılabilir, kayıt `authorized: false` olarak tutulur, sınırlılık eklenir ve pafta asla yayına
 uygun olmaz. Diğer tüm sınıflarda doğrulanmamış koordinat işlemi `unverified_coordinate_operation` ile engellenir.
+
+**Sahip kararıyla yetkilendirilmiş koordinat işlemi.** MapSpec dışında, çağıran `ResolveContext.authorized_operations`
+ile bir kayıt verebilir: `operation_id`, `source_crs_id`, `target_crs_id` (`crs:` kimlikleri), `proj_pipeline`
+(`+proj=pipeline`, ballpark içeremez), `decision_ref`, `decision_status`, `authorized_applications` (boş olamaz),
+`accuracy_statement`. PROJ doğrulanmış işlem bulamadığında SCE yalnız **tam** (kaynak, hedef) kimlik eşleşmesinde bu
+boru hattını uygular; kayıt `authorization: owner_decision`, `accuracy_m: null` ile tutulur ve paftaya
+"… authorized by {decision_ref} ({decision_status}) for {applications} only; not a proven positional accuracy"
+sınırlılığı eklenir. Eşleşme yoksa engel aynen kalır; birden çok eşleşme `ambiguous_authorized_operation`, eksik/geçersiz
+kayıt `invalid_authorized_operation*` hatasıdır. Yetki SCE'de üretilmez; HEAT için kaynak OD-2 v2 sahip kararıdır.
 
 ## Maske semantiği
 
@@ -79,7 +109,7 @@ Bu tablo `spec.field_table()` çıktısıdır; `tests/test_cartography_docs.py` 
 | semantics | `scientific_acceptance_status` | string | evet | must equal the status derived from inputs (never upgraded) |
 | semantics | `uncertainty_policy` | enum | evet | not_represented_documented\|separate_map\|represented_in_map\|not_applicable |
 | semantics | `validity_limitations` | list[string] | evet | must include every limitation inherited from inputs |
-| spatial | `input_dataset_refs` | list[ref] | evet | data_source/fixture refs used by layers |
+| spatial | `input_dataset_refs` | list[ref] | evet | data_source/fixture/context_resource refs used by layers; context_resource = {'resource_id': geographic context registry id, 'clip_lonlat': [minlon, minlat, maxlon, maxlat]}, allowed only on a reference layer declared 'context_fallback': true (roles sea\|context_land), drawn only outside the declared coverage of the other context layers |
 | spatial | `upstream_result_refs` | list[ref] | evet | heat_result refs used by layers |
 | spatial | `study_area_geometry_ref` | layer_id | evet | id of the study_area reference layer |
 | spatial | `geographic_context_refs` | list[layer_id] | evet | ids of context layers (may be empty) |
@@ -127,7 +157,11 @@ Bu tablo `spec.field_table()` çıktısıdır; `tests/test_cartography_docs.py` 
 | presentation | `temporal_display_policy` | enum | evet | undated_caption_required\|undated_not_time_dependent |
 | presentation | `district_labels` | bool | hayır | label district polygons (collision-aware) |
 | presentation | `color_mode` | enum | hayır | colour\|monochrome (varsayılan colour). monochrome: açıkça seçilen gri tonlu sunum; tüm renkler aynı CIE L*'li nötr gri. Simetrik ıraksak işaret yalnız açıklıktan okunamaz: sınıflı ıraksak haritada merkez altı sınıflar −45° tarama ile yedek kodlanır; sürekli ıraksak harita ve kategoriler arası en küçük ΔL* < 15 olan kategorik harita QA'da **engelleyici** (profil uygun değil) |
-| presentation | `locator` | object\|null | hayır | {'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name} — country locator from the Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed) |
+| presentation | `locator` | object\|null | hayır | {'country_code': ISO3 (Natural Earth ADM0_A3), 'place': Natural Earth place name, isteğe bağlı 'frame_outline': auto\|none (auto = ana çerçeve dış hattı yalnız görüntü datumu bağlam datumuna eşitse; none = yalnız yer işareti)} — country locator from the Geographic Context Registry (cartographic context only, WGS 84; restricted geometries are never transformed) |
+| presentation | `study_area_semantics` | enum | hayır | study_area\|data_coverage\|administrative_boundary (varsayılan study_area). administrative_boundary: study_area katmanı sunum kırpması için kullanılan idari birim sınırıdır (fiziksel kara maskesi değil); lejantta "İdari sınır" / "Administrative boundary" ve "İdari alan dışı" / "Outside administrative area". data_coverage: study_area katmanı tematik sonucun bildirilmiş veri kapsamıdır (idari veya analiz alanı sınırı değil); yalnız lejantta dış hat ("Veri kapsamı sınırı" / "Data coverage boundary") ve dış dolgu ("Veri kapsamı dışı" / "Outside data coverage") sözcükleri değişir; stil, renk ve çizim değişmez |
+| presentation | `legend_variant` | enum | hayır | standard\|concise (default standard); concise = short context terms (sea, inland water without the 'outside study area' qualifier) and internal-boundary line samples on a neutral contrast backing instead of a representative thematic colour; style colours, widths and symbols unchanged |
+| presentation | `context_fallback_mode` | enum | hayır | gap_only\|underlay (default gap_only); gap_only = fallback context drawn only where the primary context sources declare no coverage; underlay = fallback context is one continuous background under the whole frame outside the study area and the primary context is drawn on top (no straight coverage-edge cut; fallback water over primary land is recorded in QA) |
+| presentation | `legend_range_endpoints` | bool | hayır | default false; true = the continuous colour bar also labels the actual normalization endpoints (vmin, vmax); regular interior ticks closer than 0.3 tick steps to an endpoint are dropped; values and colours unchanged |
 | governance | `output_class` | enum | evet | production\|synthetic_fixture\|local_preview |
 | governance | `source_restrictions` | 'inherit' | evet | restrictions are always inherited from inputs |
 | governance | `derived_access_class` | 'inherit'\|PUBLIC\|RESTRICTED\|UNKNOWN | evet | explicit value must equal the inherited class |

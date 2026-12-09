@@ -1,4 +1,5 @@
 import type { Language } from "./i18n";
+import type { HeatJob, HeatOverview, HeatPlan, HeatPresentation, StaleReport } from "./pages/heatModel";
 
 export interface Settings {
   language: Language;
@@ -542,6 +543,22 @@ export const api = {
   claimSession: (code: string) => request<SessionStatus>("/session/claim", { method: "POST", body: JSON.stringify({ code }) }),
   verifySemantic: (body: SemanticVerification) =>
     request<SemanticField>("/data/v1/semantics/verify", { method: "POST", body: JSON.stringify(body) }),
+  heatOverview: (city: string) => request<HeatOverview>(`/analysis/v1/heat/${encodeURIComponent(city)}/overview`),
+  heatStale: (city: string, offline: boolean) =>
+    request<StaleReport>(`/analysis/v1/heat/${encodeURIComponent(city)}/stale?offline=${offline}`),
+  heatPlan: (city: string, execution: string) =>
+    request<HeatPlan>(`/analysis/v1/heat/${encodeURIComponent(city)}/plan?${new URLSearchParams({ execution })}`),
+  heatJobs: (city: string) => request<{ jobs: HeatJob[] }>(`/analysis/v1/heat/${encodeURIComponent(city)}/jobs`),
+  heatStartJob: (city: string, execution: string, resume_run_id?: string) =>
+    request<HeatJob>(`/analysis/v1/heat/${encodeURIComponent(city)}/jobs`, {
+      method: "POST", body: JSON.stringify({ checkpoint: "CP01", execution, resume_run_id, confirm_production: true }),
+    }),
+  heatCancelJob: (city: string, jobId: string) =>
+    request<HeatJob>(`/analysis/v1/heat/${encodeURIComponent(city)}/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" }),
+  heatPresentation: (city: string, runId: string) =>
+    request<HeatPresentation>(`/analysis/v1/heat/${encodeURIComponent(city)}/runs/CP01/${encodeURIComponent(runId)}/presentation`),
+  heatPreviewUrl: (city: string, runId: string, presId: string, mapId: string, locale: string) =>
+    `/api/analysis/v1/heat/${encodeURIComponent(city)}/presentations/${encodeURIComponent(runId)}/${encodeURIComponent(presId)}/preview/${encodeURIComponent(mapId)}?locale=${locale}`,
 };
 
 const KNOWN_ERRORS = new Set([
@@ -575,6 +592,24 @@ const KNOWN_ERRORS = new Set([
   "insufficient_disk_space",
   "validation",
   "network",
+  "cp00_not_accepted",
+  "prerequisite_stale",
+  "runtime_dependency_missing",
+  "resume_run_ambiguous",
+  "interrupted",
+  "locked",
+  "job_already_running",
+  "production_confirmation_required",
+  "initial_already_done",
+  "nothing_to_update",
+  "resume_partial_missing",
+  "registry_version_conflict",
+  "registry_integrity_failure",
+  "invalid_transition",
+  "limitations_required",
+  "job_not_active",
+  "job_not_in_this_process",
+  "checkpoint_not_implemented",
 ]);
 
 export function errorKey(error: unknown): string {

@@ -184,10 +184,13 @@ def hold_entries(prefix: str, commit: dict[str, Any]) -> list[tuple[str, dict[st
     return out
 
 
-def release_status(data_root: Path, dataset_id: str, version: str, rid: str) -> dict[str, Any]:
-    """Durum yalnız defterden: en yüksek öncelikli kayıt (iptal > bayat > yerini aldı > tarihsel > yetkili güncel).
-    Bu sürüm için hiç kayıt yoksa ``unverified`` (analiz girdisi olamaz)."""
-    rows = [e for e in ledger.entries(data_root, "derived_status")
+def release_status(data_root: Path, dataset_id: str, version: str, rid: str,
+                   rows: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Durum defterden: en yüksek öncelikli kayıt (iptal > bayat > tarihsel > yerini aldı > yetkili güncel).
+    Bu sürüm için hiç kayıt yoksa ``unverified`` (analiz girdisi olamaz). ``rows`` verilmezse yerel yansı okunur
+    (yalnız görüntüleme); veri kararları :class:`Authority` görünümüyle verilir."""
+    source = ledger.entries(data_root, "derived_status") if rows is None else rows
+    rows = [e for e in source
             if e.get("schema") == STATUS_SCHEMA and (e.get("dataset_id"), e.get("version"), e.get("release_id")) == (dataset_id, version, rid)
             and e.get("_ledger_id") == "ds-" + ledger.content_id({k: v for k, v in e.items() if k != "_ledger_id"})]
     accepted = any(r.get("status") == "authorized_current" for r in rows)
@@ -200,19 +203,121 @@ def release_status(data_root: Path, dataset_id: str, version: str, rid: str) -> 
             "accepted": accepted}
 
 
-def refresh_status(store: ObjectStore | None, data_root: Path) -> dict[str, int]:
-    """Yetkili durum tazeliği: paylaşılan defterin ``derived_status`` akışı her analiz/başvuru kararından önce çekilir.
-    Çekme yapılamaz veya geçersiz girdi varsa karar verilmez (kapalı-başarısız). Yerel bekleyen (henüz itilmemiş)
-    kısıtlayıcı kararlar yerel yansıda kalır ve uygulanmaya devam eder."""
+def _valid_status_entry(eid: str, body: Any) -> bool:
+    return isinstance(body, dict) and body.get("schema") == STATUS_SCHEMA and body.get("status") in STATUSES \
+        and all(isinstance(body.get(k), str) and body.get(k) for k in ("dataset_id", "version", "release_id")) \
+        and eid == "ds-" + ledger.content_id(body)
+
+
+def _valid_authorization_entry(eid: str, body: Any) -> bool:
+    from . import grants
+
+    if not isinstance(body, dict) or body.get("id") != eid:
+        return False
+    if body.get("schema") == grants.GRANT_SCHEMA:
+        return eid == "grant-" + ledger.content_id(body)
+    if body.get("schema") == grants.REVOKE_SCHEMA:
+        return eid == "revoke-" + ledger.content_id(body) and isinstance(body.get("grant_id"), str)
+    return False
+
+
+def _verified_stream(store: ObjectStore | None, data_root: Path, stream: str, validate: Callable[[str, Any], bool],
+                     code: str) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Paylaşılan defterde **listelenen** girdiler (yetkili) + yerel bekleyen girdiler.
+
+    Her listelenen girdi için yerel kopya, deposunun kayıtlı SHA-256'sı ile kanonik içerik eşleşirse kullanılır; aksi
+    halde nesne okunur, SHA-256 doğrulanır ve yerel yansı onarılır. Listeleme/okuma hatası, SHA uyuşmazlığı, biçimsiz
+    veya içerik kimliği tutmayan girdi (uzak ya da bekleyen) → ``code`` ile karar verilmez (kapalı-başarısız).
+    Yalnız yerelde bulunan, bekleyen olmayan kopyalar yetkili sayılmaz."""
     if store is None:
-        raise DerivedError("derived_status_unverifiable", "store_not_available")
+        raise DerivedError(code, "store_not_available")
+    prefix = f"{ledger.PREFIX}{stream}/"
+    folder = ledger.ledger_dir(data_root, stream)
+    remote: dict[str, dict[str, Any]] = {}
     try:
-        out = ledger.pull(store, data_root, streams=("derived_status",))
-    except (StorageError, ledger.LedgerError, OSError, ValueError) as exc:
-        raise DerivedError("derived_status_unverifiable", getattr(exc, "code", type(exc).__name__)) from None
-    if out.get("invalid"):
-        raise DerivedError("derived_status_unverifiable", f"invalid_entries={out['invalid']}")
-    return out
+        infos = list(store.list(prefix))
+    except (StorageError, OSError) as exc:
+        raise DerivedError(code, getattr(exc, "code", type(exc).__name__)) from None
+    for info in infos:
+        name = info.key[len(prefix):]
+        if "/" in name or not name.endswith(".json"):
+            raise DerivedError(code, f"unexpected_key:{info.key}")
+        eid, local, body = name[: -len(".json")], folder / name, None
+        if info.sha256 and local.is_file():
+            try:
+                candidate = json.loads(local.read_text(encoding="utf-8"))
+                if _sha(ledger.canonical(candidate)) == info.sha256:
+                    body = candidate
+            except (OSError, ValueError):
+                body = None
+        if body is None:
+            try:
+                with store.open_read(info.key) as handle:
+                    raw = handle.read()
+            except (StorageError, OSError) as exc:
+                raise DerivedError(code, getattr(exc, "code", type(exc).__name__)) from None
+            if info.sha256 and _sha(raw) != info.sha256:
+                raise DerivedError(code, f"sha256_mismatch:{eid}")
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                raise DerivedError(code, f"unreadable:{eid}") from None
+            if validate(eid, body):
+                write_json_atomic(local, body)  # bozuk/eksik yerel kopyayı onar
+        if not validate(eid, body):
+            raise DerivedError(code, f"malformed:{eid}")
+        remote[eid] = body
+    pending: dict[str, dict[str, Any]] = {}
+    pfolder = ledger.pending_dir(data_root, stream)
+    for path in sorted(pfolder.glob("*.json")) if pfolder.is_dir() else []:
+        try:
+            body = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise DerivedError(code, f"pending_unreadable:{path.stem}") from None
+        if not validate(path.stem, body):
+            raise DerivedError(code, f"pending_malformed:{path.stem}")
+        pending[path.stem] = body
+    return remote, pending
+
+
+class Authority:
+    """Bir veri kararı için yetkili görünüm (okuma veya başvurulu yayın başına bir kez kurulur).
+
+    * Durum: paylaşılan defterde listelenen ``derived_status`` girdileri + yerel bekleyen **kısıtlayıcı** girdiler
+      (``authorized_current`` dışındaki). Yalnız yerelde duran izin verici kayıt yetkili değildir.
+    * Yetki: paylaşılan defterdeki operatör yetkileri/geri almaları + yerel bekleyen **geri almalar**.
+    Çekilemeyen veya doğrulanamayan defter → ``derived_status_unverifiable`` / ``derived_authorization_unverifiable``."""
+
+    def __init__(self, store: ObjectStore | None, data_root: Path) -> None:
+        self.store, self.data_root = store, data_root
+        self._status: list[dict[str, Any]] | None = None
+        self._auth: list[dict[str, Any]] | None = None
+
+    def status(self, dataset_id: str, version: str, rid: str) -> dict[str, Any]:
+        if self._status is None:
+            remote, pending = _verified_stream(self.store, self.data_root, "derived_status", _valid_status_entry,
+                                               "derived_status_unverifiable")
+            rows = dict(remote)
+            for eid, body in pending.items():
+                if body["status"] != "authorized_current":
+                    rows.setdefault(eid, body)
+            self._status = [{**b, "_ledger_id": eid} for eid, b in rows.items()]
+        return release_status(self.data_root, dataset_id, version, rid, rows=self._status)
+
+    def grant(self, *, dataset_id: str, version: str, operation: str, provider: str | None,
+              bucket: str | None) -> dict[str, Any] | None:
+        from . import grants
+
+        if self._auth is None:
+            remote, pending = _verified_stream(self.store, self.data_root, "authorizations", _valid_authorization_entry,
+                                               "derived_authorization_unverifiable")
+            rows = dict(remote)
+            for eid, body in pending.items():
+                if body.get("schema") == grants.REVOKE_SCHEMA:
+                    rows.setdefault(eid, body)
+            self._auth = [{**b, "_ledger_id": eid} for eid, b in rows.items()]
+        return grants.find(self.data_root, dataset_id=dataset_id, version=version, operation=operation,
+                           provider=provider, bucket=bucket, entries=self._auth)
 
 
 def holds_on(data_root: Path, target_prefix: str) -> list[dict[str, Any]]:
@@ -368,17 +473,15 @@ def _complete(store: ObjectStore, data_root: Path, prefix: str, commit: dict[str
 REFERENCE_INPUT_STATUSES = ("authorized_current", "superseded")
 
 
-def _guard_target(store: ObjectStore, data_root: Path, tc: dict[str, Any], target_prefix: str, target_key: str, *,
+def _guard_target(store: ObjectStore, auth: Authority, tc: dict[str, Any], target_prefix: str, target_key: str, *,
                   provider: str | None, bucket: str | None, purpose: str = "analysis_input") -> str | None:
     """Başvuru, hedefin kendi yetki, kapı ve durumunu aşamaz: kısıtlı hedef, **hedef** sürüm için etkin
     ``scientific_analysis_internal`` yetkisi ister; türetilmiş hedefte hedef nesneye uygulanan kapı varsa başvuru
     reddedilir (kapı başvuranın yolunda yeniden adlandırılarak atlatılamaz); türetilmiş hedefin güncel durumu
     :data:`REFERENCE_INPUT_STATUSES` politikasına uymalıdır. Türetilmiş hedefin durumunu döndürür (kaynak hedef: ``None``)."""
     if tc["access_class"] not in OPEN_ACCESS:
-        from . import grants
-
-        if grants.find(data_root, dataset_id=tc["dataset_id"], version=tc["version"], operation="scientific_analysis_internal",
-                       provider=provider, bucket=bucket) is None:
+        if auth.grant(dataset_id=tc["dataset_id"], version=tc["version"], operation="scientific_analysis_internal",
+                      provider=provider, bucket=bucket) is None:
             raise DerivedError("derived_reference_access_denied", tc["access_class"])
     if target_prefix.startswith(DERIVED_ROOT):
         obj = next((o for o in tc["objects"] if o["key"] == target_prefix + "records/gates.json"), None)
@@ -391,7 +494,7 @@ def _guard_target(store: ObjectStore, data_root: Path, tc: dict[str, Any], targe
         rel = target_key[len(target_prefix + "payload/"):] if target_key.startswith(target_prefix + "payload/") else None
         if rel is None or gates_for(parse_gates(raw), rel):
             raise DerivedError("derived_reference_target_gated", target_key)
-        st = release_status(data_root, tc["dataset_id"], tc["version"], release_id(tc))
+        st = auth.status(tc["dataset_id"], tc["version"], release_id(tc))
         status = st["status"]
         if status == "revoked" or (purpose == "analysis_input" and (status not in REFERENCE_INPUT_STATUSES
                                                                     or not st["accepted"])):
@@ -401,14 +504,11 @@ def _guard_target(store: ObjectStore, data_root: Path, tc: dict[str, Any], targe
 
 
 # ---- yayın ve uzlaştırma ---------------------------------------------------------------------------------------
-def _authorization_record(data_root: Path, *, dataset_id: str, version: str, access_class: str, provider: str,
+def _authorization_record(auth: Authority, *, dataset_id: str, version: str, access_class: str, provider: str,
                           bucket: str) -> bytes | None:
     if access_class in OPEN_ACCESS:
         return None
-    from . import grants
-
-    g = grants.find(data_root, dataset_id=dataset_id, version=version, operation="cloud_storage", provider=provider,
-                    bucket=bucket)
+    g = auth.grant(dataset_id=dataset_id, version=version, operation="cloud_storage", provider=provider, bucket=bucket)
     if g is None:
         raise PublicationNotAuthorized("derived_publication_grant_missing")
     body = {"schema": "thermalis.derived-authorization/1", "dataset_id": dataset_id, "version": version,
@@ -426,21 +526,20 @@ def publish(store: ObjectStore, data_root: Path, *, dataset_id: str, version: st
     """Türetilmiş sürüm yayını (ve aynı ``operation_id`` ile kurtarma). ``allow_publication`` açık sahip yetkisi
     olmadan ``True`` yapılmaz; RESTRICTED sürüm kapsayan etkin operatör yetkisi ister (yetki kaydı sürüme bağlanır)."""
     records = dict(records)
-    auth = _authorization_record(data_root, dataset_id=dataset_id, version=version, access_class=access_class,
+    authority = Authority(store, data_root)  # yetki ve hedef durumu paylaşılan defterden doğrulanmış görünümle
+    auth = _authorization_record(authority, dataset_id=dataset_id, version=version, access_class=access_class,
                                  provider=provider, bucket=bucket)
     if auth is not None:
         if records.setdefault("THERMALIS_AUTHORIZATION.json", auth) != auth:
             raise PublicationNotAuthorized("derived_authorization_record_mismatch")
     validate_records(dataset_id, version, records, [f.relpath for f in files] + [r.relpath for r in references])
-    if references:
-        refresh_status(store, data_root)  # hedef durumu paylaşılan defterden taze olmalı
     for ref in references:
         try:
             tc = read_commit(store, ref.target_prefix)
         except PublicationError:
             tc = None
         if tc is not None:  # commit'siz/geçersiz hedef ``publish_release`` içinde reddedilir
-            _guard_target(store, data_root, tc, ref.target_prefix, ref.target_key, provider=provider, bucket=bucket)
+            _guard_target(store, authority, tc, ref.target_prefix, ref.target_key, provider=provider, bucket=bucket)
     policy = PublicationPolicy(allow_cloud_publication=allow_publication, allowed_access_classes=(access_class,))
     commit = publish_release(store, dataset_id=dataset_id, version=version, access_class=access_class, files=files,
                              records=records, operation_id=operation_id, policy=policy, journal=journal,
@@ -577,17 +676,16 @@ def _resolve(data_root: Path, store: ObjectStore | None, dataset_id: str, versio
     if purpose not in PURPOSES:
         raise DerivedError("invalid_read_purpose", purpose)
     folder, loc, commit = _mirror_state(data_root, dataset_id, version)
-    refresh_status(store, data_root)  # karar paylaşılan defterin güncel durumundan; çekilemezse veri verilmez
-    state = release_status(data_root, dataset_id, version, loc["release_id"])
+    # karar paylaşılan defterin doğrulanmış güncel durumundan; doğrulanamazsa veri verilmez
+    auth = Authority(store, data_root)
+    state = auth.status(dataset_id, version, loc["release_id"])
     if state["status"] == "revoked":
         raise DerivedError("derived_not_authorized", "revoked")
     if purpose == "analysis_input" and state["status"] != "authorized_current":
         raise DerivedError("derived_not_authorized", state["status"])
     if commit["access_class"] not in OPEN_ACCESS:
-        from . import grants
-
-        if grants.find(data_root, dataset_id=dataset_id, version=version, operation="scientific_analysis_internal",
-                       provider=loc.get("provider"), bucket=loc.get("bucket")) is None:
+        if auth.grant(dataset_id=dataset_id, version=version, operation="scientific_analysis_internal",
+                      provider=loc.get("provider"), bucket=loc.get("bucket")) is None:
             raise DerivedError("derived_access_denied", commit["access_class"])
     gates = parse_gates((folder / "records" / "gates.json").read_bytes())
     applicable = gates_for(gates, relpath)
@@ -616,7 +714,7 @@ def _resolve(data_root: Path, store: ObjectStore | None, dataset_id: str, versio
         if tc is None or not any(o["key"] == ref["target_key"] and o["sha256"] == ref["sha256"] and o["size"] == ref["size"]
                                  for o in tc["objects"]) or ACCESS_RANK.get(tc["access_class"], 99) > ACCESS_RANK[commit["access_class"]]:
             raise DerivedError("derived_reference_broken", relpath)
-        target_status = _guard_target(store, data_root, tc, ref["target_prefix"], ref["target_key"],
+        target_status = _guard_target(store, auth, tc, ref["target_prefix"], ref["target_key"],
                                       provider=loc.get("provider"), bucket=loc.get("bucket"), purpose=purpose)
         phys = {"key": ref["target_key"], "sha256": ref["sha256"], "size": ref["size"]}
     return {"folder": folder, "loc": loc, "commit": commit, "state": state, "gates": applicable, "phys": phys,

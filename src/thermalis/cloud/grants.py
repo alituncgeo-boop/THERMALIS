@@ -77,8 +77,9 @@ def save(data_root: Path, body: dict[str, Any]) -> Path:
     return ledger.record_local(data_root, "authorizations", body["id"], body)
 
 
-def all_grants(data_root: Path) -> tuple[list[dict[str, Any]], set[str]]:
-    items = ledger.entries(data_root, "authorizations")
+def all_grants(data_root: Path, entries: list[dict[str, Any]] | None = None) -> tuple[list[dict[str, Any]], set[str]]:
+    """``entries`` verilirse (ör. paylaşılan defterden doğrulanmış görünüm) yerel yansı yerine o kullanılır."""
+    items = ledger.entries(data_root, "authorizations") if entries is None else entries
     grants = [g for g in items if g.get("schema") == GRANT_SCHEMA and g.get("id") == g.get("_ledger_id")]
     revoked = {r["grant_id"] for r in items if r.get("schema") == REVOKE_SCHEMA}
     return grants, revoked
@@ -100,9 +101,9 @@ def status(grant: dict[str, Any], revoked: set[str], now: datetime | None = None
 
 
 def find(data_root: Path, *, dataset_id: str, version: str, operation: str, provider: str, bucket: str,
-         manifest_sha256: str | None = None) -> dict[str, Any] | None:
+         manifest_sha256: str | None = None, entries: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
     """Bu işlemi kapsayan etkin yetki (yoksa ``None``). Kapsam tam eşleşme ister."""
-    grants, revoked = all_grants(data_root)
+    grants, revoked = all_grants(data_root, entries)
     for g in sorted(grants, key=lambda g: g.get("created_at", ""), reverse=True):
         if status(g, revoked) != "active" or operation not in g.get("operations", []):
             continue

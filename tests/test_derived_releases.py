@@ -128,7 +128,7 @@ def test_reference_cannot_escalate_access(store, tmp_path: Path) -> None:
     root = tmp_path / "root"
     sprefix, scommit = _source_release(store, tmp_path, access="RESTRICTED")
     phys = next(o for o in scommit["objects"] if o["key"].endswith(".bin"))
-    _grant(root, SRC, ["scientific_analysis_internal"])  # hedef yetkisi olsa bile SYNTHETIC sürüm RESTRICTED'e başvuramaz
+    _grant(store, root, SRC, ["scientific_analysis_internal"])  # hedef yetkisi olsa bile SYNTHETIC sürüm RESTRICTED'e başvuramaz
     with pytest.raises(PublicationNotAuthorized):
         _publish(store, root, tmp_path, refs=[ReleaseReference("scientific/s.bin", sprefix, phys["key"], phys["sha256"], phys["size"])])
 
@@ -140,6 +140,9 @@ def test_restricted_derived_requires_grant_and_binds_authorization(store, tmp_pa
     grants.save(root, grants.build_grant(granted_by="owner", attestation="synthetic", attestation_date="2026-12-09",
                                          operations=["cloud_storage"], destinations=[{"provider": PROV, "bucket": BUCKET}],
                                          datasets=[{"dataset_id": DS, "version": "1.0.0"}]))
+    with pytest.raises(PublicationNotAuthorized):  # yalnız yerelde duran (itilmemiş) yetki yetkili değildir
+        _publish(store, root, tmp_path, access_class="RESTRICTED")
+    ledger.push_pending(store, root)
     out = _publish(store, root, tmp_path, access_class="RESTRICTED")
     c = read_commit(store, out["release_prefix"])
     assert any(o["key"].endswith("records/THERMALIS_AUTHORIZATION.json") for o in c["objects"])
@@ -267,36 +270,118 @@ def test_read_api_exposes_no_storage_keys(tmp_path: Path, monkeypatch) -> None:
 DS2 = "THERMALIS_DERIVED/SYN_CP02/TESTKENT"
 
 
-def _grant(root: Path, ds: str, ops: list[str]) -> None:
-    grants.save(root, grants.build_grant(granted_by="owner", attestation="synthetic", attestation_date="2026-12-09",
-                                         operations=ops, destinations=[{"provider": PROV, "bucket": BUCKET}],
-                                         datasets=[{"dataset_id": ds, "version": "1.0.0"}]))
+def _grant(store, root: Path, ds: str, ops: list[str]) -> dict:
+    """Sentetik operatör yetkisi; paylaşılan deftere itilir (yalnız yerel yetki karar için yetkili değildir)."""
+    body = grants.build_grant(granted_by="owner", attestation="synthetic", attestation_date="2026-12-09",
+                              operations=ops, destinations=[{"provider": PROV, "bucket": BUCKET}],
+                              datasets=[{"dataset_id": ds, "version": "1.0.0"}])
+    grants.save(root, body)
+    ledger.push_pending(store, root)
+    return body
 
 
-def test_reference_requires_target_authorization_on_publish_and_every_read(store, tmp_path: Path) -> None:
-    root = tmp_path / "root"
+def _revoke(store, root: Path, grant: dict, *, push: bool = True) -> None:
+    grants.save(root, grants.build_revocation(grant["id"], revoked_by="owner", reason="synthetic revocation"))
+    if push:
+        ledger.push_pending(store, root)
+
+
+def test_reference_requires_target_authorization_and_grant_revocation_is_fresh(store, tmp_path: Path) -> None:
+    root, cache = tmp_path / "root", _cache(tmp_path)
     sprefix, scommit = _source_release(store, tmp_path, access="RESTRICTED")
     phys = next(o for o in scommit["objects"] if o["key"].endswith(".bin"))
     ref = [ReleaseReference("scientific/shared.bin", sprefix, phys["key"], phys["sha256"], phys["size"])]
-    _grant(root, DS, ["cloud_storage", "scientific_analysis_internal"])
+    g_ds = _grant(store, root, DS, ["cloud_storage", "scientific_analysis_internal"])
     with pytest.raises(D.DerivedError) as e:  # türetilmiş sürüm yetkisi, kaynak hedefin yetkisinin yerine geçmez
         _publish(store, root, tmp_path, access_class="RESTRICTED", refs=ref)
     assert e.value.code == "derived_reference_access_denied"
-    _grant(root, SRC, ["scientific_analysis_internal"])
+    g_src = _grant(store, root, SRC, ["scientific_analysis_internal"])
     _publish(store, root, tmp_path, access_class="RESTRICTED", refs=ref)
-    assert D.materialize(root, store, _cache(tmp_path), DS, "1.0.0", "scientific/shared.bin", purpose="archive")["path"]
-    # başka iş istasyonu: yalnız türetilmiş sürüm yetkisi var → arşiv okuması da kaynak baytlarını vermez (önbellek dahil)
+    # ikinci iş istasyonu: eşitlendikten sonra okuyabilir
     other = tmp_path / "other"
-    D.sync(store, other, provider=PROV, bucket=BUCKET, full=True)
-    _grant(other, DS, ["scientific_analysis_internal"])
-    for purpose in ("archive", "analysis_input"):
+    ledger.pull(store, other)
+    D.sync(store, other, provider=PROV, bucket=BUCKET)
+    read = lambda r, rel, p="analysis_input": D.materialize(r, store, cache, DS, "1.0.0", rel, purpose=p)
+    assert read(other, "scientific/shared.bin", "archive")["path"] and read(other, "archive_figures/m1/en.png")["path"]
+    # A, kaynak hedefin yetkisini geri alır ve iter → B eşitlemeden başvurulan üyeyi (arşiv dahil) okuyamaz
+    _revoke(store, root, g_src)
+    for p in ("archive", "analysis_input"):
         with pytest.raises(D.DerivedError) as e:
-            D.materialize(other, store, _cache(tmp_path), DS, "1.0.0", "scientific/shared.bin", purpose=purpose)
-        assert e.value.code in ("derived_reference_access_denied", "derived_not_authorized")
+            read(other, "scientific/shared.bin", p)
+        assert e.value.code == "derived_reference_access_denied"
+    assert read(other, "archive_figures/m1/en.png")["path"]  # kendi üyesi hâlâ yetkili
+    # B'de yerel, henüz itilmemiş geri alma kısıtlayıcıdır ve uygulanır
+    _revoke(store, other, g_ds, push=False)
     with pytest.raises(D.DerivedError) as e:
-        D.materialize(other, store, _cache(tmp_path), DS, "1.0.0", "scientific/shared.bin", purpose="archive")
-    assert e.value.code == "derived_reference_access_denied"
+        read(other, "archive_figures/m1/en.png")
+    assert e.value.code == "derived_access_denied"
+    # A tarafında da (paylaşılan deftere itilince) kendi kısıtlı üyesi reddedilir
+    _revoke(store, root, g_ds)
+    with pytest.raises(D.DerivedError) as e:
+        read(root, "archive_figures/m1/en.png", "archive")
+    assert e.value.code == "derived_access_denied"
+    # yetki akışı doğrulanamıyorsa (biçimsiz listelenmiş girdi) karar verilmez
+    store.put_bytes("state/ledger/authorizations/grant-bogus.json", b'{"schema": "x"}\n', create_only=True, operation_id="t-bad")
+    with pytest.raises(D.DerivedError) as e:
+        read(root, "archive_figures/m1/en.png", "archive")
+    assert e.value.code == "derived_authorization_unverifiable"
 
+
+def test_status_decisions_use_verified_shared_entries(store, tmp_path: Path) -> None:
+    a_root, b_root, cache = tmp_path / "a", tmp_path / "b", _cache(tmp_path)
+    a = _publish(store, a_root, tmp_path)
+    ca = read_commit(store, a["release_prefix"])
+    free = next(o for o in ca["objects"] if o["key"].endswith("payload/archive_figures/m1/en.png"))
+    _publish(store, a_root, tmp_path, ds=DS2, op="b", files=[_file(tmp_path, "archive_figures/x.png", b"x")],
+             refs=[ReleaseReference("archive_figures/m1/en.png", a["release_prefix"], free["key"], free["sha256"], free["size"])])
+    ledger.pull(store, b_root)
+    D.sync(store, b_root, provider=PROV, bucket=BUCKET)
+    own = lambda: D.materialize(b_root, store, cache, DS, "1.0.0", "archive_figures/m1/en.png")
+    via_ref = lambda: D.materialize(b_root, store, cache, DS2, "1.0.0", "archive_figures/m1/en.png")
+    assert own()["authorized_input"] and via_ref()["authorized_input"]
+    rev = D.mark_status(a_root, ca, "revoked", decided_by="owner", reason="synthetic revocation")
+    ledger.push_pending(store, a_root)
+    for fn, code in ((own, "derived_not_authorized"), (via_ref, "derived_reference_target_not_authorized")):
+        with pytest.raises(D.DerivedError) as e:
+            fn()
+        assert e.value.code == code
+    # B'nin yerel iptal kopyası bozulur (kabul satırı sağlam) → paylaşılan girdi yine uygulanır ve kopya onarılır
+    local = ledger.ledger_dir(b_root, "derived_status") / f"{rev}.json"
+    assert local.is_file()
+    local.write_text('{"schema": "corrupted"}', encoding="utf-8")
+    for fn, code in ((own, "derived_not_authorized"), (via_ref, "derived_reference_target_not_authorized")):
+        with pytest.raises(D.DerivedError) as e:
+            fn()
+        assert e.value.code == code
+    assert json.loads(local.read_text(encoding="utf-8"))["status"] == "revoked"
+    local.unlink()  # yerel kopya tamamen kaybolsa da sonuç değişmez
+    with pytest.raises(D.DerivedError) as e:
+        own()
+    assert e.value.code == "derived_not_authorized"
+    # paylaşılan defterde biçimsiz (geçerli JSON, yanlış şema/kimlik) durum girdisi → karar verilmez
+    store.put_bytes("state/ledger/derived_status/ds-bogus.json", b'{"schema": "x"}\n', create_only=True, operation_id="t-bad")
+    with pytest.raises(D.DerivedError) as e:
+        via_ref()
+    assert e.value.code == "derived_status_unverifiable"
+
+
+def test_local_only_acceptance_row_never_authorizes(store, tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    recs = _records("1.0.0")
+    publish_release(store, dataset_id=DS, version="1.0.0", access_class="SYNTHETIC", files=[_file(tmp_path, "archive_figures/a.png", b"a")],
+                    records=recs, operation_id="op-1", policy=PublicationPolicy(True))
+    c = read_commit(store, release_prefix(DS, "1.0.0"))
+    D.sync(store, root, provider=PROV, bucket=BUCKET, full=True)  # yansı var, paylaşılan defterde kabul yok
+    eid, body = D.status_entry(c, "authorized_current", {"synthetic": "local only"})
+    ledger.record_local(root, "derived_status", eid, body, pending=False)
+    for pending in (False, True):
+        if pending:
+            pdir = ledger.pending_dir(root, "derived_status")  # bekleyen izin verici satır da yetkili değil
+            pdir.mkdir(parents=True, exist_ok=True)
+            (pdir / f"{eid}.json").write_text(json.dumps(body), encoding="utf-8")
+        with pytest.raises(D.DerivedError) as e:
+            D.materialize(root, store, _cache(tmp_path), DS, "1.0.0", "archive_figures/a.png")
+        assert (e.value.code, e.value.detail) == ("derived_not_authorized", "unverified")
 
 def test_reference_cannot_strip_target_gates(store, tmp_path: Path) -> None:
     root = tmp_path / "root"

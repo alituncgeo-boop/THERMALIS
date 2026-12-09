@@ -410,3 +410,69 @@ def test_gated_single_band_rejects_other_band(store, tmp_path: Path) -> None:
     with pytest.raises(D.DerivedError) as e:
         D.read_raster(root, store, _cache(tmp_path), DS, "1.0.0", "scientific/lst/SCENE_A.tif", band=2)
     assert e.value.code == "derived_gate_unsupported_raster_layout"
+
+def test_unaccepted_version_never_becomes_reference_eligible(store, tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    _publish(store, root, tmp_path, version="1.0.0", op="v1", records=_records("1.0.0", state="technically_validated"))
+    _publish(store, root, tmp_path, version="2.0.0", op="v2")
+    assert D.describe(root, DS, "1.0.0")["status"] == "historical"
+    c1 = read_commit(store, release_prefix(DS, "1.0.0"))
+    eid, body = D.status_entry(c1, "superseded", {"synthetic": "pre-fix supersession row"})  # eski davranış kalıntısı
+    ledger.record_local(root, "derived_status", eid, body)
+    assert D.describe(root, DS, "1.0.0")["status"] == "historical"
+    free = next(o for o in c1["objects"] if o["key"].endswith("payload/archive_figures/m1/en.png"))
+    with pytest.raises(D.DerivedError) as e:
+        _publish(store, root, tmp_path, ds=DS2, op="b", files=[_file(tmp_path, "archive_figures/x.png", b"x")],
+                 refs=[ReleaseReference("archive_figures/m1/en.png", release_prefix(DS, "1.0.0"), free["key"], free["sha256"], free["size"])])
+    assert e.value.code == "derived_reference_target_not_authorized"
+
+
+class _ListFails:
+    """Paylaşılan defter okunamıyor (ağ/yetki hatası benzetimi); diğer işlemler asıl depoya gider."""
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def list(self, *args, **kwargs):
+        from thermalis.objectstore.errors import StorageError
+
+        raise StorageError("synthetic_unavailable")
+
+
+def test_status_freshness_across_workstations_and_failure(store, tmp_path: Path) -> None:
+    a_root, b_root, cache = tmp_path / "a", tmp_path / "b", _cache(tmp_path)
+    a = _publish(store, a_root, tmp_path)
+    ca = read_commit(store, a["release_prefix"])
+    free = next(o for o in ca["objects"] if o["key"].endswith("payload/archive_figures/m1/en.png"))
+    _publish(store, a_root, tmp_path, ds=DS2, op="b", files=[_file(tmp_path, "archive_figures/x.png", b"x")],
+             refs=[ReleaseReference("archive_figures/m1/en.png", a["release_prefix"], free["key"], free["sha256"], free["size"])])
+    ledger.pull(store, b_root)
+    D.sync(store, b_root, provider=PROV, bucket=BUCKET)
+    own = lambda r, s=store, p="analysis_input": D.materialize(r, s, cache, DS, "1.0.0", "archive_figures/m1/en.png", purpose=p)
+    via_ref = lambda r, s=store: D.materialize(r, s, cache, DS2, "1.0.0", "archive_figures/m1/en.png")
+    assert own(b_root)["authorized_input"] and via_ref(b_root)["reference_target_status"] == "authorized_current"
+    # durum doğrulanamıyorsa (paylaşılan defter okunamıyor) yerel 'yetkili' kayıt yeterli değildir
+    for fn in (lambda: own(b_root, _ListFails(store)), lambda: via_ref(b_root, _ListFails(store))):
+        with pytest.raises(D.DerivedError) as e:
+            fn()
+        assert e.value.code == "derived_status_unverifiable"
+    # A istasyonu iptal kaydını paylaşılan deftere iter; B eşitleme yapmadan okur → reddedilir
+    D.mark_status(a_root, ca, "revoked", decided_by="owner", reason="synthetic revocation")
+    assert ledger.push_pending(store, a_root)["pushed"] >= 1
+    for fn, code in ((lambda: own(b_root), "derived_not_authorized"), (lambda: own(b_root, store, "archive"), "derived_not_authorized"),
+                     (via_ref_b := (lambda: via_ref(b_root)), "derived_reference_target_not_authorized")):
+        with pytest.raises(D.DerivedError) as e:
+            fn()
+        assert e.value.code == code
+    # yerel, henüz itilmemiş kısıtlayıcı karar taze çekmeyle silinmez
+    c_root = tmp_path / "c"
+    ledger.pull(store, c_root)
+    D.sync(store, c_root, provider=PROV, bucket=BUCKET)
+    c2 = read_commit(store, release_prefix(DS2, "1.0.0"))
+    D.mark_status(c_root, c2, "stale", decided_by="owner", reason="local pending decision")
+    with pytest.raises(D.DerivedError) as e:
+        D.materialize(c_root, store, cache, DS2, "1.0.0", "archive_figures/x.png")
+    assert e.value.code == "derived_not_authorized"

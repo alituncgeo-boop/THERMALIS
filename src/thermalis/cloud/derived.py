@@ -56,7 +56,8 @@ CATALOG_DERIVED = "catalog/derived/"
 COMPONENT_CLASSES = ("scientific", "archive_figures", "records")
 ACCEPTED_STATES = ("owner_accepted", "accepted_with_limitations")
 STATUSES = ("authorized_current", "superseded", "stale", "historical", "revoked")
-_PRECEDENCE = {"revoked": 4, "stale": 3, "superseded": 2, "historical": 1, "authorized_current": 0}
+# ``historical`` (hiç kabul edilmemiş) ``superseded``dan önce gelir: yerini alma kabulsüz sürümü yetkilendiremez.
+_PRECEDENCE = {"revoked": 4, "stale": 3, "historical": 2, "superseded": 1, "authorized_current": 0}
 ENFORCEMENTS = ("exclude_cells", "not_authorized_input")
 PURPOSES = ("analysis_input", "archive")
 LOCATION_NAME = "DERIVED_LOCATION.json"
@@ -189,10 +190,29 @@ def release_status(data_root: Path, dataset_id: str, version: str, rid: str) -> 
     rows = [e for e in ledger.entries(data_root, "derived_status")
             if e.get("schema") == STATUS_SCHEMA and (e.get("dataset_id"), e.get("version"), e.get("release_id")) == (dataset_id, version, rid)
             and e.get("_ledger_id") == "ds-" + ledger.content_id({k: v for k, v in e.items() if k != "_ledger_id"})]
+    accepted = any(r.get("status") == "authorized_current" for r in rows)
+    if not accepted:  # ``superseded`` yalnız daha önce commit'li kabulle yetkilenmiş sürüm için anlamlıdır
+        rows = [r for r in rows if r.get("status") != "superseded"]
     if not rows:
-        return {"status": "unverified", "entries": []}
+        return {"status": "unverified", "entries": [], "accepted": False}
     top = max(rows, key=lambda e: _PRECEDENCE.get(e.get("status"), 5))
-    return {"status": top["status"], "basis": top.get("basis"), "entries": [r["_ledger_id"] for r in rows]}
+    return {"status": top["status"], "basis": top.get("basis"), "entries": [r["_ledger_id"] for r in rows],
+            "accepted": accepted}
+
+
+def refresh_status(store: ObjectStore | None, data_root: Path) -> dict[str, int]:
+    """Yetkili durum tazeliği: paylaşılan defterin ``derived_status`` akışı her analiz/başvuru kararından önce çekilir.
+    Çekme yapılamaz veya geçersiz girdi varsa karar verilmez (kapalı-başarısız). Yerel bekleyen (henüz itilmemiş)
+    kısıtlayıcı kararlar yerel yansıda kalır ve uygulanmaya devam eder."""
+    if store is None:
+        raise DerivedError("derived_status_unverifiable", "store_not_available")
+    try:
+        out = ledger.pull(store, data_root, streams=("derived_status",))
+    except (StorageError, ledger.LedgerError, OSError, ValueError) as exc:
+        raise DerivedError("derived_status_unverifiable", getattr(exc, "code", type(exc).__name__)) from None
+    if out.get("invalid"):
+        raise DerivedError("derived_status_unverifiable", f"invalid_entries={out['invalid']}")
+    return out
 
 
 def holds_on(data_root: Path, target_prefix: str) -> list[dict[str, Any]]:
@@ -238,10 +258,12 @@ def _deterministic_entries(store: ObjectStore, prefix: str, commit: dict[str, An
         for p, c, problem in committed_releases(store, base):
             if not c or problem or c["version"] == commit["version"] or p.count("/") != prefix.count("/"):
                 continue
-            if version_sort_key(c["version"]) < version_sort_key(commit["version"]):
+            older = version_sort_key(c["version"]) < version_sort_key(commit["version"])
+            c_accepted = _derived_from_store(store, p, c).get("acceptance", {}).get("state") in ACCEPTED_STATES
+            if older and c_accepted:  # kabul edilmemiş eski sürüm ``historical`` kalır; yerini alma onu yetkilendirmez
                 out.append(("derived_status", *status_entry(c, "superseded", {
                     "superseded_by": {"version": commit["version"], "release_id": release_id(commit)}})))
-            elif _derived_from_store(store, p, c).get("acceptance", {}).get("state") in ACCEPTED_STATES:
+            elif not older and c_accepted:
                 # sıra dışı yayın (geri doldurma/eşzamanlı): daha yeni kabul edilmiş sürüm varsa bu sürüm güncel değildir
                 out.append(("derived_status", *status_entry(commit, "superseded", {
                     "superseded_by": {"version": c["version"], "release_id": release_id(c)}})))
@@ -369,8 +391,10 @@ def _guard_target(store: ObjectStore, data_root: Path, tc: dict[str, Any], targe
         rel = target_key[len(target_prefix + "payload/"):] if target_key.startswith(target_prefix + "payload/") else None
         if rel is None or gates_for(parse_gates(raw), rel):
             raise DerivedError("derived_reference_target_gated", target_key)
-        status = release_status(data_root, tc["dataset_id"], tc["version"], release_id(tc))["status"]
-        if status == "revoked" or (purpose == "analysis_input" and status not in REFERENCE_INPUT_STATUSES):
+        st = release_status(data_root, tc["dataset_id"], tc["version"], release_id(tc))
+        status = st["status"]
+        if status == "revoked" or (purpose == "analysis_input" and (status not in REFERENCE_INPUT_STATUSES
+                                                                    or not st["accepted"])):
             raise DerivedError("derived_reference_target_not_authorized", status)
         return status
     return None
@@ -408,6 +432,8 @@ def publish(store: ObjectStore, data_root: Path, *, dataset_id: str, version: st
         if records.setdefault("THERMALIS_AUTHORIZATION.json", auth) != auth:
             raise PublicationNotAuthorized("derived_authorization_record_mismatch")
     validate_records(dataset_id, version, records, [f.relpath for f in files] + [r.relpath for r in references])
+    if references:
+        refresh_status(store, data_root)  # hedef durumu paylaşılan defterden taze olmalı
     for ref in references:
         try:
             tc = read_commit(store, ref.target_prefix)
@@ -551,7 +577,10 @@ def _resolve(data_root: Path, store: ObjectStore | None, dataset_id: str, versio
     if purpose not in PURPOSES:
         raise DerivedError("invalid_read_purpose", purpose)
     folder, loc, commit = _mirror_state(data_root, dataset_id, version)
+    refresh_status(store, data_root)  # karar paylaşılan defterin güncel durumundan; çekilemezse veri verilmez
     state = release_status(data_root, dataset_id, version, loc["release_id"])
+    if state["status"] == "revoked":
+        raise DerivedError("derived_not_authorized", "revoked")
     if purpose == "analysis_input" and state["status"] != "authorized_current":
         raise DerivedError("derived_not_authorized", state["status"])
     if commit["access_class"] not in OPEN_ACCESS:

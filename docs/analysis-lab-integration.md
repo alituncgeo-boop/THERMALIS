@@ -95,7 +95,7 @@ Kabul kapıları (`thermalis.analysis.heat.acceptance-gate/1`, `acceptance.py`):
 tutar; tavanı aşan statüyü ve engelli ailenin sahip onayını reddeder, kararın sınırlamalarını kayda ekler. Onay durumları:
 `PENDING_OWNER_REVIEW | OWNER_ACCEPTED_WITH_CONDITIONS | OWNER_APPROVED | OWNER_REJECTED`.
 
-**Uygulanmadı:** türetilmiş ürünlerin kalıcı R2 yayın protokolü ve yerleşimi (sahip onayı ve ayrı tasarım gerekir).
+**Türetilmiş ürün sözleşmesi (DATA, P1 altyapısı):** [data-architecture.md](data-architecture.md) §8a — `THERMALIS_DERIVED` koleksiyonları, `derived/` kökü, v2 işaret ve başvurular, durum/saklama defteri, kapalı-başarısız kapılı okuyucular. ANALYSIS paketleme ve tüketim çözücüsü (P2) ile canlı yayın ayrı sahip yetkisi ister.
 Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
 
 ### DATA'ya iletilen CP00 bulguları (DATA sorumluluğu; ANALYSIS LAB değiştirmez)

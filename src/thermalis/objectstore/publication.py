@@ -26,6 +26,7 @@ listelenir, her birinin ``records/*.json`` dosyaları (işaretteki SHA-256 ile d
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -38,9 +39,17 @@ from .keys import validate_key
 
 COMMIT_NAME = "_COMMIT.json"
 COMMIT_SCHEMA = "thermalis.release-commit/1"
+# Türetilmiş bilimsel sürümler (``derived/``): v2 işaret; fiziksel nesneler ``objects``, başka commit'li sürümün aynı
+# SHA-256'lı nesnesine başvurular ``references`` (eski okuyucular yalnız ``objects``'i görür → başvuru sessizce okunmaz).
+COMMIT_SCHEMA_V2 = "thermalis.release-commit/2"
 POINTER_SCHEMA = "thermalis.release-pointer/1"
 RELEASES_ROOT = "releases/"
+DERIVED_ROOT = "derived/"
+DERIVED_ID_PATTERN = re.compile(r"^THERMALIS_DERIVED(/[A-Z0-9_]+){2}$")
 REQUIRED_RECORDS = ("version.json", "quality.json", "integrity.json")
+DERIVED_REQUIRED_RECORDS = REQUIRED_RECORDS + ("derived.json", "lineage.json", "gates.json")
+# Erişim sınıfı sırası: başvuru hedefi, başvuran sürümden daha kısıtlı olamaz (yetki yükseltmesi yok).
+ACCESS_RANK = {"SYNTHETIC": 0, "PUBLIC": 0, "RESTRICTED": 1, "UNKNOWN": 2}
 
 
 @dataclass(frozen=True)
@@ -62,6 +71,17 @@ class ReleaseFile:
 
 
 @dataclass(frozen=True)
+class ReleaseReference:
+    """Türetilmiş sürümde ``payload/<relpath>`` yolunun, başka bir commit'li sürümün fiziksel nesnesiyle karşılanması."""
+
+    relpath: str
+    target_prefix: str
+    target_key: str
+    sha256: str
+    size: int
+
+
+@dataclass(frozen=True)
 class ReleaseState:
     status: str  # ABSENT | INCOMPLETE | COMMITTED | CORRUPT
     prefix: str
@@ -74,19 +94,44 @@ def new_operation_id(kind: str = "pub") -> str:
     return f"{kind}-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:12]}"
 
 
-def release_prefix(dataset_id: str, version: str) -> str:
+def is_derived(dataset_id: str) -> bool:
+    return isinstance(dataset_id, str) and dataset_id.startswith("THERMALIS_DERIVED/")
+
+
+def _segments(dataset_id: str) -> list[str]:
+    """Kaynak (``THERMALIS_DATA/…``) veya türetilmiş (``THERMALIS_DERIVED/<AİLE>/<YER>``) kimliğin önek parçaları."""
+    if is_derived(dataset_id):
+        if not DERIVED_ID_PATTERN.match(dataset_id):
+            raise PublicationError("invalid_derived_dataset_id")
+        return dataset_id.split("/")[1:]
     from ..data.catalog import dataset_segments
+
+    return dataset_segments(dataset_id)
+
+
+def release_root(dataset_id: str) -> str:
+    """Kök kimlikten türetilir: türetilmiş sürümler hiçbir zaman ``releases/`` altına yazılmaz (ve tersi)."""
+    return DERIVED_ROOT if is_derived(dataset_id) else RELEASES_ROOT
+
+
+def release_prefix(dataset_id: str, version: str) -> str:
     from ..data.transfer_package import VERSION_PATTERN
 
     if not VERSION_PATTERN.match(version):
         raise PublicationError("invalid_version")
-    return validate_key("/".join([RELEASES_ROOT.rstrip("/"), *dataset_segments(dataset_id), version])) + "/"
+    return validate_key("/".join([release_root(dataset_id).rstrip("/"), *_segments(dataset_id), version])) + "/"
 
 
 def pointer_key(dataset_id: str) -> str:
-    from ..data.catalog import dataset_segments
+    root = ["state", "derived"] if is_derived(dataset_id) else ["state", "datasets"]
+    return validate_key("/".join([*root, *_segments(dataset_id), "releases.json"]))
 
-    return validate_key("/".join(["state", "datasets", *dataset_segments(dataset_id), "releases.json"]))
+
+def release_id(commit: dict) -> str:
+    """Sürüm kimliği: işaretin kanonik baytlarının SHA-256'sı (içerikten türetilir; konumdan bağımsız)."""
+    import hashlib
+
+    return hashlib.sha256(_canonical(commit)).hexdigest()
 
 
 def _canonical(data: dict) -> bytes:
@@ -94,7 +139,9 @@ def _canonical(data: dict) -> bytes:
 
 
 def _validate_commit(prefix: str, data: object) -> dict:
-    if not isinstance(data, dict) or data.get("schema") != COMMIT_SCHEMA:
+    derived = prefix.startswith(DERIVED_ROOT)
+    schema = COMMIT_SCHEMA_V2 if derived else COMMIT_SCHEMA
+    if not isinstance(data, dict) or data.get("schema") != schema:
         raise PublicationError("commit_schema_invalid", key=prefix + COMMIT_NAME)
     for name in ("dataset_id", "version", "operation_id", "committed_at", "objects", "access_class"):
         if name not in data:
@@ -104,8 +151,26 @@ def _validate_commit(prefix: str, data: object) -> dict:
                 or not isinstance(obj.get("size"), int):
             raise PublicationError("commit_object_entry_invalid", key=prefix + COMMIT_NAME)
     records = {o["key"][len(prefix):] for o in data["objects"]}
-    if any(f"records/{r}" not in records for r in REQUIRED_RECORDS):
+    if any(f"records/{r}" not in records for r in (DERIVED_REQUIRED_RECORDS if derived else REQUIRED_RECORDS)):
         raise PublicationError("commit_missing_required_records", key=prefix + COMMIT_NAME)
+    if derived:
+        refs = data.get("references")
+        if not isinstance(refs, list):
+            raise PublicationError("commit_field_missing:references", key=prefix + COMMIT_NAME)
+        own = {o["key"] for o in data["objects"]}
+        for ref in refs:
+            ok = isinstance(ref, dict) and str(ref.get("key", "")).startswith(prefix + "payload/") \
+                and ref.get("key") not in own and is_sha256_hex(ref.get("sha256")) and isinstance(ref.get("size"), int) \
+                and isinstance(ref.get("target_prefix"), str) and ref["target_prefix"] != prefix \
+                and ref["target_prefix"].startswith((RELEASES_ROOT, DERIVED_ROOT)) \
+                and str(ref.get("target_key", "")).startswith(ref["target_prefix"]) \
+                and ref.get("target_access_class") in ACCESS_RANK \
+                and ACCESS_RANK[ref["target_access_class"]] <= ACCESS_RANK.get(data["access_class"], -1)
+            if not ok:
+                raise PublicationError("commit_reference_entry_invalid", key=prefix + COMMIT_NAME)
+        held = sorted({r["target_prefix"] for r in refs})
+        if (data.get("retention") or {}).get("referenced_prefixes") != held:
+            raise PublicationError("commit_retention_hold_mismatch", key=prefix + COMMIT_NAME)
     return data
 
 
@@ -183,21 +248,32 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
                     records: dict[str, bytes], operation_id: str, policy: PublicationPolicy,
                     cancel: CancelToken | None = None, journal: Path | None = None,
                     progress: Callable[[str, int, int], None] | None = None,
-                    heartbeat: Callable[[], None] | None = None) -> dict:
+                    heartbeat: Callable[[], None] | None = None,
+                    references: list[ReleaseReference] | tuple[ReleaseReference, ...] = ()) -> dict:
     """Sürümü yayımlar veya aynı ``operation_id`` ile yarım kalmış yayını tamamlar. Yetkili kaydı döndürür.
 
     Sürdürme (uzun aktarımlar): aynı işlem kimliği ve aynı SHA-256 ile zaten yazılmış nesne yeniden yüklenmez;
     ``journal`` verilirse tam geri okuması tamamlanmış nesneler (ETag değişmediyse) yeniden okunmaz.
     ``progress(aşama, bayt, toplam)``: ``upload`` / ``verify``. ``heartbeat()``: talep yenileme (parça aralarında).
+
+    ``references`` yalnız türetilmiş sürümlerde: hedef **commit'li** bir sürümün fiziksel nesnesi olmalı (işaretteki
+    SHA-256 + boyut eşit), hedef erişim sınıfı başvurandan kısıtlı olamaz ve hedef nesne baştan sona okunarak doğrulanır.
+    Başvurulan önekler işarette ``retention.referenced_prefixes`` olarak kaydedilir (saklama koruması).
     """
     if not policy.allow_cloud_publication:
         raise PublicationNotAuthorized("cloud_publication_disabled")
     if access_class not in policy.allowed_access_classes:
         raise PublicationNotAuthorized(f"access_class_not_allowed:{access_class}")
-    missing = [r for r in REQUIRED_RECORDS if r not in records]
+    derived = is_derived(dataset_id)
+    if references and not derived:
+        raise PublicationError("references_only_for_derived_releases")
+    missing = [r for r in (DERIVED_REQUIRED_RECORDS if derived else REQUIRED_RECORDS) if r not in records]
     if missing:
         raise PublicationError(f"required_records_missing:{','.join(missing)}")
     prefix = release_prefix(dataset_id, version)
+    own_paths = {f.relpath for f in files}
+    if len({r.relpath for r in references}) != len(references) or own_paths & {r.relpath for r in references}:
+        raise PublicationError("reference_path_collision", key=prefix)
     existing = read_commit(store, prefix)
     if existing is not None:
         if existing["operation_id"] == operation_id:
@@ -258,9 +334,42 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
     if failures:
         raise PublicationError("verification_failed_release_not_committed:" + ";".join(failures[:10]), key=prefix)
 
-    commit = {"schema": COMMIT_SCHEMA, "dataset_id": dataset_id, "version": version, "access_class": access_class,
+    ref_entries: list[dict] = []
+    target_commits: dict[str, dict | None] = {}
+    for ref in sorted(references, key=lambda r: r.relpath):
+        beat()
+        key = validate_key(prefix + "payload/" + validate_key(ref.relpath))
+        tp = ref.target_prefix
+        if tp == prefix or not tp.startswith((RELEASES_ROOT, DERIVED_ROOT)) or not ref.target_key.startswith(tp):
+            raise PublicationError("reference_target_invalid", key=key)
+        if tp not in target_commits:
+            target_commits[tp] = read_commit(store, tp)
+        tc = target_commits[tp]
+        if tc is None:
+            raise PublicationError("reference_target_not_committed", key=ref.target_key)
+        phys = next((o for o in tc["objects"] if o["key"] == ref.target_key), None)
+        if phys is None or phys["sha256"] != ref.sha256 or phys["size"] != ref.size:
+            raise PublicationError("reference_target_mismatch", key=ref.target_key)
+        if ACCESS_RANK.get(tc["access_class"], 99) > ACCESS_RANK.get(access_class, -1):
+            raise PublicationNotAuthorized(f"reference_access_escalation:{tc['access_class']}>{access_class}")
+        info = store.head(ref.target_key)
+        if not (info is not None and verified.valid(ref.target_key, ref.sha256, ref.size, info.etag)):
+            problem = _verify_full(store, ref.target_key, ref.sha256, ref.size, cancel, None)
+            if problem:
+                raise PublicationError(f"reference_target_unverified:{problem}", key=ref.target_key)
+            verified.record(ref.target_key, ref.sha256, ref.size, info.etag if info else None)
+        ref_entries.append({"key": key, "sha256": ref.sha256, "size": ref.size, "target_prefix": tp,
+                            "target_key": ref.target_key, "target_access_class": tc["access_class"],
+                            "target_operation_id": tc["operation_id"]})
+
+    commit = {"schema": COMMIT_SCHEMA_V2 if derived else COMMIT_SCHEMA, "dataset_id": dataset_id, "version": version,
+              "access_class": access_class,
               "operation_id": operation_id, "committed_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
               "verification": "full_sha256_read_back", "objects": planned}
+    if derived:
+        commit["references"] = ref_entries
+        commit["retention"] = {"referenced_prefixes": sorted({r["target_prefix"] for r in ref_entries}),
+                               "rule": "referenced committed objects must never be deleted or expired while this release exists"}
     try:
         store.put_bytes(prefix + COMMIT_NAME, _canonical(commit), create_only=True, operation_id=operation_id,
                         metadata={"thermalis-part": "commit"}, cancel=cancel)
@@ -290,7 +399,26 @@ def inspect_release(store: ObjectStore, prefix: str, *, full: bool = False) -> R
             store.check_metadata(obj["key"], expected_size=obj["size"], expected_sha256=obj["sha256"])
         if not check.ok:
             problems.append(f"{obj['key']}:{check.problem}")
+    for ref in commit.get("references") or []:  # başvuru bütünlüğü: hedef commit'li kalmalı ve nesnesi sağlam olmalı
+        try:
+            tc = read_commit(store, ref["target_prefix"])
+        except PublicationError:
+            tc = None
+        if tc is None or not any(o["key"] == ref["target_key"] and o["sha256"] == ref["sha256"] for o in tc["objects"]):
+            problems.append(f"{ref['key']}:REFERENCE_TARGET_NOT_COMMITTED")
+            continue
+        check = store.verify_object(ref["target_key"], ref["sha256"], expected_size=ref["size"]) if full else \
+            store.check_metadata(ref["target_key"], expected_size=ref["size"], expected_sha256=ref["sha256"])
+        if not check.ok:
+            problems.append(f"{ref['key']}:REFERENCE_{check.problem}")
     return ReleaseState("CORRUPT" if problems else "COMMITTED", prefix, (commit["operation_id"],), len(objects), tuple(problems))
+
+
+def referencing_releases(store: ObjectStore, target_prefix: str) -> list[str]:
+    """Saklama koruması: ``target_prefix``'teki nesnelere başvuran commit'li türetilmiş sürümlerin önekleri.
+    Boş değilse hedef sürümün hiçbir nesnesi silinemez veya süre sonu kuralına bağlanamaz."""
+    return sorted(p for p, c, problem in committed_releases(store, DERIVED_ROOT)
+                  if c and not problem and target_prefix in (c.get("retention") or {}).get("referenced_prefixes", []))
 
 
 def committed_releases(store: ObjectStore, root: str = RELEASES_ROOT) -> Iterator[tuple[str, dict | None, str | None]]:

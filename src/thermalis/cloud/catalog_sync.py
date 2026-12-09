@@ -76,6 +76,7 @@ class SyncResult:
     committed_bytes: int = 0
     error: str | None = None
     ledger: dict[str, Any] = field(default_factory=dict)
+    derived: dict[str, Any] = field(default_factory=dict)
 
 
 def _drop(folder: Path) -> None:
@@ -268,6 +269,14 @@ def sync_catalog(store: ObjectStore, data_root: Path, *, provider: str, bucket: 
         restored = result.ledger.get("restored") or {}
         ledger_changed = bool(result.ledger.get("pulled") or result.ledger.get("exported") or restored.get("semantic_restored")
                               or restored.get("reverifications_restored"))
+        # Türetilmiş bilimsel sürümler ayrı kökte (``derived/``) ve ayrı yansıda; kaynak sürüm akışı değişmez.
+        from . import derived
+
+        try:
+            result.derived = derived.sync(store, data_root, provider=provider, bucket=bucket, namespace=namespace, full=full)
+            result.problems.extend(f"derived:{p}" for p in result.derived.get("problems", []))
+        except StorageError as exc:
+            result.problems.append(f"derived:{exc.code}")
     folders = cloud_record_folders(data_root)
     locations = []
     for folder in folders:

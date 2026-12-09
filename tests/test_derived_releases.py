@@ -357,3 +357,56 @@ def test_raster_internal_mask_preserved(store, tmp_path: Path) -> None:
     _publish(store, root, tmp_path, files=[ReleaseFile("scientific/lst/SCENE_C.tif", p, hashlib.sha256(data).hexdigest(), len(data))])
     arr, meta = D.read_raster(root, store, _cache(tmp_path), DS, "1.0.0", "scientific/lst/SCENE_C.tif")
     assert arr.mask[1, 2] and int(arr.mask.sum()) == 1 and meta["gates_applied"] == [{"id": "G1", "cells": 0}]
+
+def test_reference_target_status_policy_at_consumption(store, tmp_path: Path) -> None:
+    root, cache = tmp_path / "root", _cache(tmp_path)
+    a = _publish(store, root, tmp_path)
+    ca = read_commit(store, a["release_prefix"])
+    free = next(o for o in ca["objects"] if o["key"].endswith("payload/archive_figures/m1/en.png"))
+    ref = ReleaseReference("archive_figures/m1/en.png", a["release_prefix"], free["key"], free["sha256"], free["size"])
+    own = [_file(tmp_path, "archive_figures/x.png", b"x")]
+    _publish(store, root, tmp_path, ds=DS2, op="b", files=own, refs=[ref])
+    read = lambda purpose="analysis_input": D.materialize(root, store, cache, DS2, "1.0.0", "archive_figures/m1/en.png", purpose=purpose)
+    assert read()["reference_target_status"] == "authorized_current"
+    _publish(store, root, tmp_path, version="1.1.0", op="a2")  # hedef yerini aldı: aynı içeriğin meşru yeniden kullanımı sürer
+    assert D.describe(root, DS, "1.0.0")["status"] == "superseded" and read()["reference_target_status"] == "superseded"
+    D.mark_status(root, ca, "stale", decided_by="owner", reason="synthetic stale decision")  # yayından SONRA değişen durum
+    with pytest.raises(D.DerivedError) as e:
+        read()
+    assert e.value.code == "derived_reference_target_not_authorized"
+    arch = read("archive")
+    assert arch["reference_target_status"] == "stale" and arch["authorized_input"] is False
+    with pytest.raises(D.DerivedError) as e:  # bayat hedefe yeni başvuru yayımlanamaz
+        _publish(store, root, tmp_path, ds=DS2, version="2.0.0", op="b2", files=own, refs=[ref])
+    assert e.value.code == "derived_reference_target_not_authorized"
+    D.mark_status(root, ca, "revoked", decided_by="owner", reason="synthetic revocation")
+    for purpose in ("analysis_input", "archive"):
+        with pytest.raises(D.DerivedError) as e:
+            read(purpose)
+        assert e.value.code == "derived_reference_target_not_authorized"
+
+
+def test_gated_multiband_raster_refused(store, tmp_path: Path) -> None:
+    from osgeo import gdal
+
+    root = tmp_path / "root"
+    p = tmp_path / "src" / "scientific/lst/SCENE_A.tif"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    ds = gdal.GetDriverByName("GTiff").Create(str(p), 4, 3, 2, gdal.GDT_Float32)
+    for i in (1, 2):
+        ds.GetRasterBand(i).WriteArray(np.full((3, 4), float(i), dtype=np.float32))
+    ds = None
+    data = p.read_bytes()
+    _publish(store, root, tmp_path, files=[ReleaseFile("scientific/lst/SCENE_A.tif", p, hashlib.sha256(data).hexdigest(), len(data))])
+    for band in (1, 2):
+        with pytest.raises(D.DerivedError) as e:
+            D.read_raster(root, store, _cache(tmp_path), DS, "1.0.0", "scientific/lst/SCENE_A.tif", band=band)
+        assert e.value.code == "derived_gate_unsupported_raster_layout"
+
+
+def test_gated_single_band_rejects_other_band(store, tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    _publish(store, root, tmp_path)
+    with pytest.raises(D.DerivedError) as e:
+        D.read_raster(root, store, _cache(tmp_path), DS, "1.0.0", "scientific/lst/SCENE_A.tif", band=2)
+    assert e.value.code == "derived_gate_unsupported_raster_layout"

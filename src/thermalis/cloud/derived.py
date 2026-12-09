@@ -339,11 +339,19 @@ def _complete(store: ObjectStore, data_root: Path, prefix: str, commit: dict[str
 
 
 # ---- başvuru hedefi koruması (yayında ve her okumada) ------------------------------------------------------------
+# Başvuru hedefi durum politikası (türetilmiş hedef; tüketim anında defterden, yayından sonra değişen durum dahil):
+#   analiz girdisi: hedef ``authorized_current`` veya ``superseded`` olmalı (aynı içeriğin meşru yeniden kullanımı;
+#   yerini alma bir geçersizlik değildir); ``stale``/``historical``/``unverified`` → ret; ``revoked`` her amaçta ret.
+#   arşiv: ``revoked`` dışında verilir, hedef durumu sonuçta açıkça bildirilir.
+REFERENCE_INPUT_STATUSES = ("authorized_current", "superseded")
+
+
 def _guard_target(store: ObjectStore, data_root: Path, tc: dict[str, Any], target_prefix: str, target_key: str, *,
-                  provider: str | None, bucket: str | None) -> None:
-    """Başvuru, hedefin kendi yetki ve kapılarını aşamaz: kısıtlı hedef, **hedef** sürüm için etkin
+                  provider: str | None, bucket: str | None, purpose: str = "analysis_input") -> str | None:
+    """Başvuru, hedefin kendi yetki, kapı ve durumunu aşamaz: kısıtlı hedef, **hedef** sürüm için etkin
     ``scientific_analysis_internal`` yetkisi ister; türetilmiş hedefte hedef nesneye uygulanan kapı varsa başvuru
-    reddedilir (kapı başvuranın yolunda yeniden adlandırılarak atlatılamaz)."""
+    reddedilir (kapı başvuranın yolunda yeniden adlandırılarak atlatılamaz); türetilmiş hedefin güncel durumu
+    :data:`REFERENCE_INPUT_STATUSES` politikasına uymalıdır. Türetilmiş hedefin durumunu döndürür (kaynak hedef: ``None``)."""
     if tc["access_class"] not in OPEN_ACCESS:
         from . import grants
 
@@ -361,6 +369,11 @@ def _guard_target(store: ObjectStore, data_root: Path, tc: dict[str, Any], targe
         rel = target_key[len(target_prefix + "payload/"):] if target_key.startswith(target_prefix + "payload/") else None
         if rel is None or gates_for(parse_gates(raw), rel):
             raise DerivedError("derived_reference_target_gated", target_key)
+        status = release_status(data_root, tc["dataset_id"], tc["version"], release_id(tc))["status"]
+        if status == "revoked" or (purpose == "analysis_input" and status not in REFERENCE_INPUT_STATUSES):
+            raise DerivedError("derived_reference_target_not_authorized", status)
+        return status
+    return None
 
 
 # ---- yayın ve uzlaştırma ---------------------------------------------------------------------------------------
@@ -560,6 +573,7 @@ def _resolve(data_root: Path, store: ObjectStore | None, dataset_id: str, versio
     if store is None:
         raise DerivedError("derived_store_not_available")
     obj = next((o for o in commit["objects"] if o["key"] == key), None)
+    target_status = None
     if obj is not None:
         phys = {"key": key, "sha256": obj["sha256"], "size": obj["size"]}
     else:
@@ -573,10 +587,11 @@ def _resolve(data_root: Path, store: ObjectStore | None, dataset_id: str, versio
         if tc is None or not any(o["key"] == ref["target_key"] and o["sha256"] == ref["sha256"] and o["size"] == ref["size"]
                                  for o in tc["objects"]) or ACCESS_RANK.get(tc["access_class"], 99) > ACCESS_RANK[commit["access_class"]]:
             raise DerivedError("derived_reference_broken", relpath)
-        _guard_target(store, data_root, tc, ref["target_prefix"], ref["target_key"], provider=loc.get("provider"),
-                      bucket=loc.get("bucket"))
+        target_status = _guard_target(store, data_root, tc, ref["target_prefix"], ref["target_key"],
+                                      provider=loc.get("provider"), bucket=loc.get("bucket"), purpose=purpose)
         phys = {"key": ref["target_key"], "sha256": ref["sha256"], "size": ref["size"]}
-    return {"folder": folder, "loc": loc, "commit": commit, "state": state, "gates": applicable, "phys": phys}
+    return {"folder": folder, "loc": loc, "commit": commit, "state": state, "gates": applicable, "phys": phys,
+            "target_status": target_status}
 
 
 def _fetch(store: ObjectStore, cache, r: dict[str, Any], relpath: str) -> Path:
@@ -605,7 +620,8 @@ def materialize(data_root: Path, store: ObjectStore | None, cache, dataset_id: s
     path = _fetch(store, cache, r, relpath)
     return {"path": str(path), "purpose": purpose, "release_id": r["loc"]["release_id"], "status": r["state"]["status"],
             "authorized_input": purpose == "analysis_input",
-            "gates_unapplied": [g["id"] for g in r["gates"]] if purpose == "archive" else []}
+            "gates_unapplied": [g["id"] for g in r["gates"]] if purpose == "archive" else [],
+            "reference_target_status": r["target_status"]}
 
 
 def _gate_cells(folder: Path, gate: dict[str, Any], key: str) -> list[tuple[int, int]]:
@@ -631,6 +647,12 @@ def read_raster(data_root: Path, store: ObjectStore | None, cache, dataset_id: s
     if ds is None:
         raise DerivedError("derived_raster_unreadable", relpath)
     try:
+        # Hücre kapıları (satır, sütun) yalnız tek bantlı raster için tanımlıdır; çok bantlı/farklı bantlı kapılı girdi
+        # doğrulanmamış bir kapı uygulamasına izin vermek yerine reddedilir (kapalı-başarısız).
+        if r["gates"] and (band != 1 or ds.RasterCount != 1):
+            raise DerivedError("derived_gate_unsupported_raster_layout", f"bands={ds.RasterCount};band={band}")
+        if not 1 <= band <= ds.RasterCount:
+            raise DerivedError("derived_raster_band_invalid", band)
         b = ds.GetRasterBand(band)
         arr = b.ReadAsArray()
         nodata = b.GetNoDataValue()

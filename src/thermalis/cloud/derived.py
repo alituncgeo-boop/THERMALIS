@@ -241,6 +241,10 @@ def _deterministic_entries(store: ObjectStore, prefix: str, commit: dict[str, An
             if version_sort_key(c["version"]) < version_sort_key(commit["version"]):
                 out.append(("derived_status", *status_entry(c, "superseded", {
                     "superseded_by": {"version": commit["version"], "release_id": release_id(commit)}})))
+            elif _derived_from_store(store, p, c).get("acceptance", {}).get("state") in ACCEPTED_STATES:
+                # sıra dışı yayın (geri doldurma/eşzamanlı): daha yeni kabul edilmiş sürüm varsa bu sürüm güncel değildir
+                out.append(("derived_status", *status_entry(commit, "superseded", {
+                    "superseded_by": {"version": c["version"], "release_id": release_id(c)}})))
     else:
         out.append(("derived_status", *status_entry(commit, "historical", {**basis, "reason": "acceptance_state_not_accepted"})))
     return out
@@ -580,8 +584,17 @@ def _fetch(store: ObjectStore, cache, r: dict[str, Any], relpath: str) -> Path:
 
     name = "d-" + _sha(f"{r['loc']['release_id']}|{relpath}".encode("utf-8"))[:16]
     item = CacheItem(r["phys"]["key"], relpath, r["phys"]["sha256"], r["phys"]["size"])
-    with cache.materialize(store, name, [item]) as root:
-        return root.joinpath(*relpath.split("/"))
+    # Önbellek isabeti yalnız boyutu denetler; burada blob tam doğrulanır ve verilen dosyanın kendisi SHA-256 ile
+    # yeniden hesaplanır. Uyuşmazlıkta veri verilmez (önbellek atlatma yolu yok).
+    with cache.materialize(store, name, [item], full_verify=True) as root:
+        path = root.joinpath(*relpath.split("/"))
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1 << 20), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != r["phys"]["sha256"]:
+            raise DerivedError("derived_cache_integrity_failed", relpath)
+        return path
 
 
 def materialize(data_root: Path, store: ObjectStore | None, cache, dataset_id: str, version: str, relpath: str, *,
@@ -621,9 +634,11 @@ def read_raster(data_root: Path, store: ObjectStore | None, cache, dataset_id: s
         b = ds.GetRasterBand(band)
         arr = b.ReadAsArray()
         nodata = b.GetNoDataValue()
+        mask = np.zeros(arr.shape, dtype=bool)
+        if not b.GetMaskFlags() & gdal.GMF_ALL_VALID:  # iç/kapsam maskesi (ör. GeoTIFF iç maskesi): geçersiz = 0
+            mask |= b.GetMaskBand().ReadAsArray() == 0
     finally:
         ds = None
-    mask = np.zeros(arr.shape, dtype=bool)
     if nodata is not None:
         mask |= arr == nodata
     if np.issubdtype(arr.dtype, np.floating):

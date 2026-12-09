@@ -315,3 +315,45 @@ def test_reference_cannot_strip_target_gates(store, tmp_path: Path) -> None:
     assert D.materialize(root, store, _cache(tmp_path), DS2, "1.0.0", "archive_figures/m1/en.png")["authorized_input"]
     assert read_commit(store, release_prefix(DS2, "1.0.0"))["references"][0]["target_key"] == free["key"]  # zincir yok: fiziksel hedef
     assert out["release_id"]
+
+def test_cache_tamper_never_served(store, tmp_path: Path) -> None:
+    root, cache = tmp_path / "root", _cache(tmp_path)
+    _publish(store, root, tmp_path)
+    first = Path(D.materialize(root, store, cache, DS, "1.0.0", "archive_figures/m1/en.png")["path"])
+    good = first.read_bytes()
+    os.chmod(first, 0o666)
+    first.write_bytes(bytes(b ^ 1 for b in good))  # aynı boyut, farklı içerik (yalnız boyut denetimi bunu kaçırır)
+    try:
+        again = Path(D.materialize(root, store, cache, DS, "1.0.0", "archive_figures/m1/en.png")["path"])
+        assert again.read_bytes() == good
+    except D.DerivedError as exc:
+        assert exc.code == "derived_cache_integrity_failed"
+
+
+def test_out_of_order_publication_supersedes_older(store, tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    _publish(store, root, tmp_path, version="2.0.0", op="new")
+    _publish(store, root, tmp_path, version="1.0.0", op="backfill")
+    assert D.describe(root, DS, "2.0.0")["status"] == "authorized_current"
+    assert D.describe(root, DS, "1.0.0")["status"] == "superseded"
+
+
+def test_raster_internal_mask_preserved(store, tmp_path: Path) -> None:
+    from osgeo import gdal
+
+    root = tmp_path / "root"
+    p = tmp_path / "src" / "scientific/lst/SCENE_C.tif"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    ds = gdal.GetDriverByName("GTiff").Create(str(p), 4, 3, 1, gdal.GDT_Float32)
+    ds.GetRasterBand(1).WriteArray(np.ones((3, 4), dtype=np.float32))
+    ds.CreateMaskBand(gdal.GMF_PER_DATASET)
+    m = np.full((3, 4), 255, dtype=np.uint8)
+    m[1, 2] = 0
+    ds.GetRasterBand(1).GetMaskBand().WriteArray(m)
+    ds = None
+    for side in p.parent.glob("SCENE_C.tif.msk"):
+        pytest.skip("GDAL wrote an external mask; internal-mask case not exercised")
+    data = p.read_bytes()
+    _publish(store, root, tmp_path, files=[ReleaseFile("scientific/lst/SCENE_C.tif", p, hashlib.sha256(data).hexdigest(), len(data))])
+    arr, meta = D.read_raster(root, store, _cache(tmp_path), DS, "1.0.0", "scientific/lst/SCENE_C.tif")
+    assert arr.mask[1, 2] and int(arr.mask.sum()) == 1 and meta["gates_applied"] == [{"id": "G1", "cells": 0}]

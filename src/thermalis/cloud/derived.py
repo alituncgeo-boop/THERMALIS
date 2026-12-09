@@ -334,6 +334,31 @@ def _complete(store: ObjectStore, data_root: Path, prefix: str, commit: dict[str
     return out
 
 
+# ---- başvuru hedefi koruması (yayında ve her okumada) ------------------------------------------------------------
+def _guard_target(store: ObjectStore, data_root: Path, tc: dict[str, Any], target_prefix: str, target_key: str, *,
+                  provider: str | None, bucket: str | None) -> None:
+    """Başvuru, hedefin kendi yetki ve kapılarını aşamaz: kısıtlı hedef, **hedef** sürüm için etkin
+    ``scientific_analysis_internal`` yetkisi ister; türetilmiş hedefte hedef nesneye uygulanan kapı varsa başvuru
+    reddedilir (kapı başvuranın yolunda yeniden adlandırılarak atlatılamaz)."""
+    if tc["access_class"] not in OPEN_ACCESS:
+        from . import grants
+
+        if grants.find(data_root, dataset_id=tc["dataset_id"], version=tc["version"], operation="scientific_analysis_internal",
+                       provider=provider, bucket=bucket) is None:
+            raise DerivedError("derived_reference_access_denied", tc["access_class"])
+    if target_prefix.startswith(DERIVED_ROOT):
+        obj = next((o for o in tc["objects"] if o["key"] == target_prefix + "records/gates.json"), None)
+        if obj is None:
+            raise DerivedError("derived_reference_target_gates_missing", target_prefix)
+        with store.open_read(obj["key"]) as handle:
+            raw = handle.read()
+        if _sha(raw) != obj["sha256"]:
+            raise DerivedError("derived_reference_target_gates_tampered", target_prefix)
+        rel = target_key[len(target_prefix + "payload/"):] if target_key.startswith(target_prefix + "payload/") else None
+        if rel is None or gates_for(parse_gates(raw), rel):
+            raise DerivedError("derived_reference_target_gated", target_key)
+
+
 # ---- yayın ve uzlaştırma ---------------------------------------------------------------------------------------
 def _authorization_record(data_root: Path, *, dataset_id: str, version: str, access_class: str, provider: str,
                           bucket: str) -> bytes | None:
@@ -366,6 +391,13 @@ def publish(store: ObjectStore, data_root: Path, *, dataset_id: str, version: st
         if records.setdefault("THERMALIS_AUTHORIZATION.json", auth) != auth:
             raise PublicationNotAuthorized("derived_authorization_record_mismatch")
     validate_records(dataset_id, version, records, [f.relpath for f in files] + [r.relpath for r in references])
+    for ref in references:
+        try:
+            tc = read_commit(store, ref.target_prefix)
+        except PublicationError:
+            tc = None
+        if tc is not None:  # commit'siz/geçersiz hedef ``publish_release`` içinde reddedilir
+            _guard_target(store, data_root, tc, ref.target_prefix, ref.target_key, provider=provider, bucket=bucket)
     policy = PublicationPolicy(allow_cloud_publication=allow_publication, allowed_access_classes=(access_class,))
     commit = publish_release(store, dataset_id=dataset_id, version=version, access_class=access_class, files=files,
                              records=records, operation_id=operation_id, policy=policy, journal=journal,
@@ -537,6 +569,8 @@ def _resolve(data_root: Path, store: ObjectStore | None, dataset_id: str, versio
         if tc is None or not any(o["key"] == ref["target_key"] and o["sha256"] == ref["sha256"] and o["size"] == ref["size"]
                                  for o in tc["objects"]) or ACCESS_RANK.get(tc["access_class"], 99) > ACCESS_RANK[commit["access_class"]]:
             raise DerivedError("derived_reference_broken", relpath)
+        _guard_target(store, data_root, tc, ref["target_prefix"], ref["target_key"], provider=loc.get("provider"),
+                      bucket=loc.get("bucket"))
         phys = {"key": ref["target_key"], "sha256": ref["sha256"], "size": ref["size"]}
     return {"folder": folder, "loc": loc, "commit": commit, "state": state, "gates": applicable, "phys": phys}
 

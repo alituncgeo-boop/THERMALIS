@@ -55,16 +55,16 @@ def _raster(tmp_path: Path, rel: str) -> ReleaseFile:
 CELLS = b"product_id,row,col,lst_degC\nSCENE_A,0,0,-2.0000\nSCENE_A,0,1,-1.0000\nSCENE_B,2,3,9.0000\n"
 
 
-def _records(version: str, *, state: str = "accepted_with_limitations", gates: list | None = None) -> dict[str, bytes]:
+def _records(version: str, *, state: str = "accepted_with_limitations", gates: list | None = None, ds: str = DS) -> dict[str, bytes]:
     j = lambda d: (json.dumps(d, sort_keys=True) + "\n").encode("utf-8")
     if gates is None:
         gates = [{"id": "G1", "enforcement": "exclude_cells", "applies_to": ["scientific/lst/*.tif"], "key": "stem",
                   "cells": {"path": "records/gates/G1.csv", "sha256": hashlib.sha256(CELLS).hexdigest()}, "rule": "suspect"},
                  {"id": "STALE-CRS", "enforcement": "not_authorized_input", "applies_to": ["scientific/evidence/crs.json"]}]
-    return {"version.json": j({"dataset_id": DS, "version": version}), "quality.json": j({}), "integrity.json": j({}),
+    return {"version.json": j({"dataset_id": ds, "version": version}), "quality.json": j({}), "integrity.json": j({}),
             "lineage.json": j({"inputs": [{"dataset_id": SRC, "version": "1.0.0"}]}),
             "gates.json": j({"schema": D.GATES_SCHEMA, "gates": gates}), "gates/G1.csv": CELLS,
-            "derived.json": j({"schema": D.DERIVED_SCHEMA, "dataset_id": DS, "version": version, "kind": "scientific_derived",
+            "derived.json": j({"schema": D.DERIVED_SCHEMA, "dataset_id": ds, "version": version, "kind": "scientific_derived",
                                "analysis_id": "SYN", "checkpoint": "CP01", "city_id": "testkent",
                                "acceptance": {"state": state, "entry_id": "CP01:run-x", "decision_ref": "closure.json#sha256=" + "0" * 64},
                                "identities": {"scientific_result_ids": ["SYN:r1"], "presentation_ids": []}})}
@@ -74,8 +74,9 @@ def _publish(store, root: Path, tmp_path: Path, version="1.0.0", op="op-1", refs
     files = files if files is not None else [_raster(tmp_path, "scientific/lst/SCENE_A.tif"),
                                              _file(tmp_path, "scientific/evidence/crs.json", b"{}"),
                                              _file(tmp_path, "archive_figures/m1/en.png", b"png" + version.encode())]
-    return D.publish(store, root, dataset_id=DS, version=version, access_class=kw.pop("access_class", "SYNTHETIC"),
-                     files=files, records=kw.pop("records", _records(version)), operation_id=op, provider=PROV,
+    ds = kw.pop("ds", DS)
+    return D.publish(store, root, dataset_id=ds, version=version, access_class=kw.pop("access_class", "SYNTHETIC"),
+                     files=files, records=kw.pop("records", _records(version, ds=ds)), operation_id=op, provider=PROV,
                      bucket=BUCKET, references=refs, allow_publication=True, **kw)
 
 
@@ -127,6 +128,7 @@ def test_reference_cannot_escalate_access(store, tmp_path: Path) -> None:
     root = tmp_path / "root"
     sprefix, scommit = _source_release(store, tmp_path, access="RESTRICTED")
     phys = next(o for o in scommit["objects"] if o["key"].endswith(".bin"))
+    _grant(root, SRC, ["scientific_analysis_internal"])  # hedef yetkisi olsa bile SYNTHETIC sürüm RESTRICTED'e başvuramaz
     with pytest.raises(PublicationNotAuthorized):
         _publish(store, root, tmp_path, refs=[ReleaseReference("scientific/s.bin", sprefix, phys["key"], phys["sha256"], phys["size"])])
 
@@ -261,3 +263,55 @@ def test_read_api_exposes_no_storage_keys(tmp_path: Path, monkeypatch) -> None:
     assert "derived/" not in d.text and "referenced_prefixes" not in d.text
     assert client.get("/api/data/v1/derived/release", params={"id": DS, "version": "9.9.9"}).status_code == 404
     assert client.get("/api/data/v1/derived/release", params={"id": "../x", "version": "1.0.0"}).status_code == 404
+
+DS2 = "THERMALIS_DERIVED/SYN_CP02/TESTKENT"
+
+
+def _grant(root: Path, ds: str, ops: list[str]) -> None:
+    grants.save(root, grants.build_grant(granted_by="owner", attestation="synthetic", attestation_date="2026-12-09",
+                                         operations=ops, destinations=[{"provider": PROV, "bucket": BUCKET}],
+                                         datasets=[{"dataset_id": ds, "version": "1.0.0"}]))
+
+
+def test_reference_requires_target_authorization_on_publish_and_every_read(store, tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    sprefix, scommit = _source_release(store, tmp_path, access="RESTRICTED")
+    phys = next(o for o in scommit["objects"] if o["key"].endswith(".bin"))
+    ref = [ReleaseReference("scientific/shared.bin", sprefix, phys["key"], phys["sha256"], phys["size"])]
+    _grant(root, DS, ["cloud_storage", "scientific_analysis_internal"])
+    with pytest.raises(D.DerivedError) as e:  # türetilmiş sürüm yetkisi, kaynak hedefin yetkisinin yerine geçmez
+        _publish(store, root, tmp_path, access_class="RESTRICTED", refs=ref)
+    assert e.value.code == "derived_reference_access_denied"
+    _grant(root, SRC, ["scientific_analysis_internal"])
+    _publish(store, root, tmp_path, access_class="RESTRICTED", refs=ref)
+    assert D.materialize(root, store, _cache(tmp_path), DS, "1.0.0", "scientific/shared.bin", purpose="archive")["path"]
+    # başka iş istasyonu: yalnız türetilmiş sürüm yetkisi var → arşiv okuması da kaynak baytlarını vermez (önbellek dahil)
+    other = tmp_path / "other"
+    D.sync(store, other, provider=PROV, bucket=BUCKET, full=True)
+    _grant(other, DS, ["scientific_analysis_internal"])
+    for purpose in ("archive", "analysis_input"):
+        with pytest.raises(D.DerivedError) as e:
+            D.materialize(other, store, _cache(tmp_path), DS, "1.0.0", "scientific/shared.bin", purpose=purpose)
+        assert e.value.code in ("derived_reference_access_denied", "derived_not_authorized")
+    with pytest.raises(D.DerivedError) as e:
+        D.materialize(other, store, _cache(tmp_path), DS, "1.0.0", "scientific/shared.bin", purpose="archive")
+    assert e.value.code == "derived_reference_access_denied"
+
+
+def test_reference_cannot_strip_target_gates(store, tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    a = _publish(store, root, tmp_path)
+    ca = read_commit(store, a["release_prefix"])
+    obj = lambda rel: next(o for o in ca["objects"] if o["key"] == a["release_prefix"] + "payload/" + rel)
+    gated, free = obj("scientific/lst/SCENE_A.tif"), obj("archive_figures/m1/en.png")
+    own = [_file(tmp_path, "archive_figures/x.png", b"x")]
+    for i, (o, rel) in enumerate([(gated, "scientific/raw/a.tif"), (obj("scientific/evidence/crs.json"), "records/crs.json")]):
+        with pytest.raises(D.DerivedError) as e:  # yeniden adlandırma kapıyı atlatamaz
+            _publish(store, root, tmp_path, ds=DS2, op=f"g{i}", files=own,
+                     refs=[ReleaseReference(rel, a["release_prefix"], o["key"], o["sha256"], o["size"])])
+        assert e.value.code == "derived_reference_target_gated"
+    out = _publish(store, root, tmp_path, ds=DS2, op="ok", files=own,
+                   refs=[ReleaseReference("archive_figures/m1/en.png", a["release_prefix"], free["key"], free["sha256"], free["size"])])
+    assert D.materialize(root, store, _cache(tmp_path), DS2, "1.0.0", "archive_figures/m1/en.png")["authorized_input"]
+    assert read_commit(store, release_prefix(DS2, "1.0.0"))["references"][0]["target_key"] == free["key"]  # zincir yok: fiziksel hedef
+    assert out["release_id"]

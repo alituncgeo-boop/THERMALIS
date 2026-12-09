@@ -1,8 +1,9 @@
 # HEAT CP01 — Landsat yüzey sıcaklığı (LST): gözlem düzeyi ürün ve kalite duyarlılık deneyi
 
-> Sahibi: ANALYSIS LAB. Durum: **uygulandı, Kapı 1'de duruyor** — bilimsel statü `EXPERIMENTAL`,
-> onay `PENDING_OWNER_REVIEW`. Üretim profili (Q0/Q1/Q2) ve mutlak LST sunum aralığı **kilitlenmedi**; 81 sahnelik kalıcı
-> üretim arşivi başlatılmadı; R2 yayını yok. Otorite: *THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY* CP01 + Ek A (K01) + Ek B.
+> Sahibi: ANALYSIS LAB. Durum: **sahip tarafından sınırlılıklarla kabul edildi (2026-12-09)** — güncel kayıt
+> `CP01:cp01-20261208T131212Z-b94a6d` (`accepted_with_limitations`, 79 sahne), kapı CP01-G1 ve sınırlılıklar §11'de.
+> Yayın yok (`NOT_PUBLISHED`); R2 yayını, CP02 ve yayın figürleri ayrı sahip yetkisi gerektirir.
+> Otorite: *THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY* CP01 + Ek A (K01) + Ek B. §1–§9 tarihsel karar sırasını korur.
 
 ## 1. Kapsam
 
@@ -246,3 +247,19 @@ ST_B10 = kaynak dolgu ile iki kez çözümlenir; fark yalnız karar hücrelerind
 geçersiz). Sahne metriği `owner_invalidation` özgün LST min/maks/medyanını ve önce/sonra Q0 sayımını kaydeder. Özgün
 gözlemler kaynak üyelerde ve önceki yürütmede değişmeden kalır. Bit 23, `landsat_l2` QA şemasındaki kaynak
 nedenlerinden hiçbiriyle çakışmaz (modül yüklenirken denetlenir).
+
+## 11. Sahip kabulü (2026-12-09)
+
+Güncel kabul: `CP01:cp01-20261208T131212Z-b94a6d` → `accepted_with_limitations` (kabul kaydı sürüm 9; önceki teknik
+aday `cp01-20261208T062931Z-2210aa` değişmeden `technically_validated`, pilot `historical`). Değişmez kabul kaydı veri
+kökünde: `HEAT/istanbul/CP01/closure/cp01-acceptance-2026-12-09.json` (salt okunur; kayıttaki `decision_ref` SHA-256 ile
+bağlar). Yayın durumu `NOT_PUBLISHED`.
+
+| Konu | Karar |
+| --- | --- |
+| Görüntü aralığı | 15–55 °C, İstanbul CP01 için **sabit onaylı karşılaştırma aralığı** olarak korunur. 79 sahnede aynı kural 20–55 °C verir; 15–55 artık en dar histogram aralığı değildir (yalnız görüntü; GeoTIFF değerleri değişmez). CP01-D4 bu kabulle değiştirilmedi (sunum kimliğine bağlı); sonraki karar kaydı revizyonu sabit aralığı kodlamalıdır, aksi hâlde sonraki güncellemeler `REQUIRES_OWNER_APPROVAL` ile teknik doğrulamadan geçemez. |
+| Teknik doğrulama | Tek başarısız denetim `normalization_confirmed` idi ve bu sahip kararını bekliyordu; kayıt olayı kararı (`normalization_basis`) kanıt olarak taşır. |
+| Kapı CP01-G1 | İdari alan **dışındaki** 713 Q0-geçerli, 0 °C altı gözlem (5 sahne: 2014-06-15 1, 2014-07-17 34, 2018-08-13 16, 2024-06-02 344, 2024-08-05 318) şüphelidir ve hiçbir aşağı akış kullanımına yetkili değildir. Tüketiciler CP01 gözlemlerini idari alanla sınırlar veya listelenen hücreleri dışlar (hücre listesi `closure/cp01-outside-domain-suspect-cells-2026-12-09.csv`, SHA-256 kabul kaydında). İdari alan içinde 0 °C altı Q0 gözlemi: 0. |
+| Harita yeniden kullanımı | Başvuruyla eşdeğerlik çevrimdışı gerçek manifestlerde gösterildi (`3fd3924`), sonraki bir üretim güncellemesinde henüz **uygulanmadı**; bu adayın 80 paftası yeni çizimdir. |
+| Figür sınıfları | Mevcut paftalar **bilimsel gözlem arşivi** figürleridir (başlıkta “experimental; pending owner review”, “restricted (no redistribution)”); değişmez, yeniden etiketlenmez. **Yetkili, filigransız yayın figürleri** üretilmedi; figürleri, erişim/yeniden dağıtım dayanağını ve kabul statüsüyle ayrı çizimi adlandıran ayrı sahip yetkisi gerekir. |
+| Sınırlılıklar | Tüm kayıtlı bilimsel ve kartografik sınırlılıklar sürer (OD-2/OD-3, bağımsız doğrulama yok, tek iz, ST-RANGE-01, kaynak boşlukları, D5 komşu hücreleri, D6 uyarıları, kısıtlı erişim). |

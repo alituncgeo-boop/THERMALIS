@@ -226,7 +226,7 @@ sürdürmede yürütme kimliği, D4 karar araması, tamamlanmış-kaydedilmemiş
 
 ## 12. Sınırlılıklar
 
-- Bilimsel kabul ve görsel onay sahip kararıdır; aday kayıtta `technically_validated` kalır.
+- Bilimsel kabul ve görsel onay sahip kararıdır. İstanbul CP01 güncel kabulü: `cp01-20261208T131212Z-b94a6d`, `accepted_with_limitations` (2026-12-09; [HEAT-CP01.md](HEAT-CP01.md) §11).
 - İptal işbirliklidir: tek bir sahnenin okunması veya tek bir paftanın çizimi sürerken kesilmez.
 - İş kaydı süreç içidir: uygulama kapanırsa iş `interrupted` olur ve `resume` ile elle sürdürülür.
 - Normalizasyon gerçek kanıt karşılaştırması (V21) yalnız yerel veri kökü olan makinede çalışır; CI'da atlanır.

@@ -67,7 +67,8 @@ function ReleaseDetail({ release }: { release: DerivedRelease }) {
     <section className="panel derived-detail" aria-label={t("data.derived.detail_title", { id: release.dataset_id, version: release.version })}>
       <div className="derived-detail-head">
         <h3 className="group-title">{release.dataset_id} <span className="cell-muted">{versionLabel(release)}</span></h3>
-        <DerivedStatusChip status={release.status} />
+        {/* ayrıntı yanıtındaki güncel durum, liste yüklendiğinden beri değişmiş olabilir */}
+        <DerivedStatusChip status={d.status} />
       </div>
       <nav className="ws-tabs compact" role="tablist" aria-label={t("data.derived.detail_tabs")}>
         {DETAIL_TABS.map((k, i) => (

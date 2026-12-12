@@ -103,7 +103,8 @@ Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
   girdisindeki SHA ile, her dosya manifestle (SHA + boyut), kabul kaydı `decision_ref` SHA'sıyla, kapı hücre listesi ve
   hücre karar dosyaları (CP01-D5) kendi SHA'larıyla doğrulanır; uymayan her şey `release_not_eligible` vb. ile reddedilir.
   Kimlik `THERMALIS_DERIVED/<ANALİZ>_<CP>/<ŞEHİR>`; sürüm `<N>.0.0` (DATA semver sözleşmesi), `N` = checkpoint'te kabul
-  almış girdiler arasındaki sıra (kayıtta `acceptance.ordinal = a<N>`). Bileşenler: `scientific/` (yürütme + manifest),
+  almış girdiler arasındaki değişmez kabul olayı sırası (kayıt sırası değil; sonraki kabul/yerini alma ile değişmez;
+  kayıtta `acceptance.ordinal = a<N>`). Bileşenler: `scientific/` (yürütme + manifest),
   `archive_figures/<pres_id>/` (kabul kaydında SHA'sı bağlı sunum paketi; başvurulu varlık içeren paket reddedilir),
   `records/` (kabul kaydı baytları, kapılar, karar kayıtları, kayıt girdisinin değişmez kimlik alanları, soy).
   `write_plan` yalnız-oluşturdur (aynı içerik idempotent, farklı içerik `package_plan_conflict`). Bu modül yayın yapmaz.
@@ -113,7 +114,11 @@ Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
 - *Tek çözücü* `accepted_product` / `accepted_raster`: yerel kabul edilmiş yürütme (manifest SHA = kayıt, üye SHA = manifest)
   varsa yerel, yoksa DATA türetilmiş sürümü (`authorized_current`, SHA doğrulamalı). İki yolda aynı kapılar: bayat ürün
   analiz girdisi olamaz; G1 kapılı LST yalnız `accepted_raster` ile hücreler maskelenerek verilir. Yerel üye bozuksa sessizce
-  başka kaynağa geçilmez (`local_product_integrity_failure`).
+  başka kaynağa geçilmez (`local_product_integrity_failure`). Yerelde güncel kabul varsa: yürütme klasörü yoksa türetilmiş
+  sürüm yalnız bu kabule (`entry_id` + yürütme manifest SHA) bağlıysa kullanılır (`derived_release_acceptance_mismatch`);
+  klasör var ama manifest yok/farklıysa geri dönüş yok (`local_manifest_integrity_failure`). Çağıranın `stale_products`
+  kısıtları her iki yolda, bu girdi için yazılmış plan(lar)ın `not_authorized_input` kapıları yerel yolda da uygulanır
+  (bütünlüğü bozuk plan → `package_plan_integrity_failure`).
 - *Kabul kaydı:* `publications[]` yalnız-ekleme (`record_publication`), kimlik özetine girmez; `publication_status` değişmez.
 - *CP01-D7:* İstanbul CP01 sabit karşılaştırma aralığı 15–55 °C ayrı karar olarak kodlandı; CP01-D4 dokunulmadan tarihsel
   kural kanıtı olarak kalır (sunum kimliği değişmez). Teknik doğrulamada `normalization_confirmed` =

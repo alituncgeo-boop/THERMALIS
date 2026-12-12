@@ -14,8 +14,12 @@
   Bu modül YAYIN YAPMAZ; canlı yayın ayrı sahip yetkisi ister.
 * :func:`accepted_product` / :func:`accepted_raster` — analiz tüketimi için tek çözücü: yerel kabul edilmiş yürütme
   (manifest SHA = kayıt girdisi, üye SHA = manifest) varsa yerel, yoksa DATA türetilmiş sürümü (``authorized_current``,
-  SHA doğrulamalı). Her iki yolda aynı kapılar uygulanır: ``not_authorized_input`` analiz girdisi olarak reddedilir,
-  ``exclude_cells`` yalnız :func:`accepted_raster` ile (hücreler maskelenerek) verilir.
+  SHA doğrulamalı). Yerelde güncel kabul varsa türetilmiş sürüm o kabul girdisine (``entry_id`` + yürütme manifest SHA)
+  bağlı olmalıdır; yerel yürütme klasörü var ama manifest yok/bozuksa geri dönüş yapılmaz. Her iki yolda aynı kapılar
+  uygulanır (çağıranın ``stale_products`` kısıtları ve bu girdi için yazılmış plan kapıları dahil):
+  ``not_authorized_input`` analiz girdisi olarak reddedilir, ``exclude_cells`` yalnız :func:`accepted_raster` ile
+  (hücreler maskelenerek) verilir.
+* Sürüm sırası: ``<N>.0.0``, N = değişmez kabul olayı sırası (kayıt sırası değil).
 """
 
 from __future__ import annotations
@@ -127,12 +131,31 @@ def _verified_manifest(run: Path, expected_sha: str) -> dict[str, Any]:
     return man
 
 
+def _acceptance_version(e: dict[str, Any]) -> int | None:
+    """Girdinin İLK sahip kabulü olayının ``registry_version`` değeri (yalnız-ekleme olay günlüğü; kayıt genelinde
+    kesin artan). Kabul olayı yoksa ``None``."""
+    vs = [int(ev["registry_version"]) for ev in e.get("events") or []
+          if ev.get("state") in ACCEPTED_STATES and isinstance(ev.get("registry_version"), int)]
+    return min(vs) if vs else None
+
+
 def _acceptance_ordinal(analysis_root: Path, analysis_id: str, city_id: str, entry: dict[str, Any]) -> int:
-    """N: girdinin, checkpoint'te sahip kabulü almış girdiler arasındaki sırası (kayıt sırası; kararlı). Etiket ``a<N>``;
-    DATA sürüm sözleşmesi semver istediğinden sürüm ``<N>.0.0``."""
-    accepted = [x["entry_id"] for x in AcceptedRegistry(analysis_root, analysis_id, city_id).entries(entry["checkpoint"])
-                if x["state"] in ACCEPTED_STATES + ("superseded",)]
-    return accepted.index(entry["entry_id"]) + 1
+    """N: girdinin, checkpoint'te sahip kabulü almış girdiler arasındaki KABUL sırası (değişmez kabul olayı sırası;
+    kayıt sırasından bağımsız, sonradan gelen kabul/yerini alma ile değişmez). Etiket ``a<N>``; DATA sürüm sözleşmesi
+    semver istediğinden sürüm ``<N>.0.0``. Kabul durumunda olup kabul olayı olmayan girdi → kapalı-başarısız."""
+    order: list[tuple[int, str]] = []
+    for x in AcceptedRegistry(analysis_root, analysis_id, city_id).entries(entry["checkpoint"]):
+        v = _acceptance_version(x)
+        if v is None:
+            if x["state"] in ACCEPTED_STATES + ("superseded",):
+                raise PackageError("release_not_eligible", f"acceptance_event_missing:{x['entry_id']}")
+            continue
+        order.append((v, x["entry_id"]))
+    order.sort()
+    ids = [eid for _, eid in order]
+    if entry["entry_id"] not in ids:
+        raise PackageError("release_not_eligible", "acceptance_event_missing")
+    return ids.index(entry["entry_id"]) + 1
 
 
 # ---- kapılar ----------------------------------------------------------------------------------------------------
@@ -174,18 +197,51 @@ def gates_for_entry(analysis_root: Path, entry: dict[str, Any], *, manifest_path
         g, name, raw = _cell_gate(analysis_root, cp, dg)
         gates.append(g)
         records[name] = raw
-    stale = sorted(set(ALWAYS_STALE.get(cp, ())) | {p for p in stale_products if p.startswith(cp + ".")})
+    gates.extend(_stale_gates(cp, stale_products, manifest_paths))
+    return gates, records, acc_raw
+
+
+def _stale_gates(checkpoint: str, stale_products: tuple[str, ...] | list[str] | set[str],
+                 manifest_paths: set[str] | None) -> list[dict[str, Any]]:
+    """Bayat ürün kapıları (``not_authorized_input``): sahip kararıyla her zaman bayat + çağıranın verdiği. Eşlemesi
+    bilinmeyen ürün → ret. ``manifest_paths`` verilirse eşlenen dosyalar yürütmede bulunmalıdır."""
+    stale = sorted(set(ALWAYS_STALE.get(checkpoint, ())) | {p for p in stale_products if p.startswith(checkpoint + ".")})
+    out = []
     for prod in stale:
         files = STALE_PRODUCT_FILES.get(prod)
         if not files:
             raise PackageError("release_not_eligible", f"stale_product_unmapped:{prod}")
-        missing = [f for f in files if f not in manifest_paths]
-        if missing:
+        if manifest_paths is not None and any(f not in manifest_paths for f in files):
             raise PackageError("release_not_eligible", f"stale_product_files_missing:{prod}")
-        gates.append({"id": f"STALE-{prod}", "enforcement": "not_authorized_input",
-                      "applies_to": [f"scientific/{f}" for f in files],
-                      "rule": f"{prod} is stale; archived for provenance only and never a current analysis input"})
-    return gates, records, acc_raw
+        out.append({"id": f"STALE-{prod}", "enforcement": "not_authorized_input",
+                    "applies_to": [f"scientific/{f}" for f in files],
+                    "rule": f"{prod} is stale; archived for provenance only and never a current analysis input"})
+    return out
+
+
+def _planned_input_gates(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str,
+                         entry_id: str) -> list[dict[str, Any]]:
+    """Bu girdi için yazılmış paket planlarındaki ``not_authorized_input`` kapıları (planlamada kullanılan bayatlık
+    kısıtları yerel yolda kaybolmasın). Bütünlüğü doğrulanamayan plan → kapalı-başarısız."""
+    folder = Path(analysis_root) / analysis_id / city_id / "registry" / "package_plans"
+    out: list[dict[str, Any]] = []
+    for path in sorted(folder.glob(f"{checkpoint}-*.json")) if folder.is_dir() else []:
+        try:
+            body = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise PackageError("package_plan_integrity_failure", path.name) from None
+        if not isinstance(body, dict) or \
+                fingerprint({k: v for k, v in body.items() if k != "plan_sha256"}) != body.get("plan_sha256"):
+            raise PackageError("package_plan_integrity_failure", path.name)
+        if body.get("entry_id") != entry_id:
+            continue
+        out.extend(g for g in body.get("gates") or [] if g.get("enforcement") == "not_authorized_input")
+    return out
+
+
+def _merge_gates(gates: list[dict[str, Any]], extra: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    ids = {g["id"] for g in gates}
+    return gates + [g for g in extra if g["id"] not in ids and not ids.add(g["id"])]
 
 
 # ---- plan --------------------------------------------------------------------------------------------------------
@@ -371,17 +427,25 @@ def release_inputs(analysis_root: Path, p: dict[str, Any]) -> tuple[list[Any], d
 
 
 # ---- tüketim: tek çözücü -----------------------------------------------------------------------------------------
-def _local(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str, rel: str) -> dict[str, Any] | None:
+def _local(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str, rel: str,
+           stale_products: tuple[str, ...] | list[str] | set[str] = ()) -> dict[str, Any]:
+    """Yerel çözüm. Dönüş: ``{"local": {...}}`` (doğrulanmış yerel yürütme) veya ``{"local": None, "bind": ...}``.
+    ``bind`` None → yerelde güncel kabul bilinmiyor (kayıt yok / kabul yok); aksi hâlde türetilmiş sürüm bu kabul
+    girdisine (``entry_id`` + yürütme manifest SHA'sı) bağlı OLMALIDIR. Yürütme klasörü hiç yoksa ``missing``
+    (bağlı geri dönüş); klasör var ama manifest yok/SHA farklı → bozuk, geri dönüş yok (kapalı-başarısız)."""
     reg = AcceptedRegistry(analysis_root, analysis_id, city_id)
     if not reg.path.is_file():
-        return None
+        return {"local": None, "bind": None}
     e = reg.current(checkpoint)
     if e is None or e["state"] not in ACCEPTED_STATES:
-        return None
+        return {"local": None, "bind": None}
+    bind = {"entry_id": e["entry_id"], "run_manifest_sha256": e["manifest_sha256"]}
     run = _under(analysis_root, e["run_dir"])
     mp = run / "manifest.json"
+    if not run.exists():
+        return {"local": None, "bind": bind}  # yerel yürütme yok → yalnız bu kabule bağlı DATA türetilmiş sürümü
     if not mp.is_file() or sha256_file(mp) != e["manifest_sha256"]:
-        return None  # yerel yürütme yok veya kabul edilenle aynı değil → DATA türetilmiş sürümü
+        raise PackageError("local_manifest_integrity_failure", e["entry_id"])  # sessizce başka kaynağa geçilmez
     man = json.loads(mp.read_text(encoding="utf-8"))
     f = next((x for x in man["files"] if x["path"] == rel), None)
     if f is None:
@@ -389,8 +453,11 @@ def _local(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str,
     p = _under(run, rel)
     if not p.is_file() or sha256_file(p) != f["sha256"]:
         raise PackageError("local_product_integrity_failure", rel)  # sessizce başka kaynağa geçilmez
-    gates, gate_records, _ = gates_for_entry(analysis_root, e, manifest_paths={x["path"] for x in man["files"]})
-    return {"entry": e, "path": p, "sha256": f["sha256"], "gates": gates, "gate_records": gate_records}
+    gates, gate_records, _ = gates_for_entry(analysis_root, e, manifest_paths={x["path"] for x in man["files"]},
+                                             stale_products=stale_products)
+    gates = _merge_gates(gates, _planned_input_gates(analysis_root, analysis_id, city_id, checkpoint, e["entry_id"]))
+    return {"local": {"entry": e, "path": p, "sha256": f["sha256"], "gates": gates, "gate_records": gate_records},
+            "bind": bind}
 
 
 def _applicable(gates: list[dict[str, Any]], rel: str) -> list[dict[str, Any]]:
@@ -398,24 +465,46 @@ def _applicable(gates: list[dict[str, Any]], rel: str) -> list[dict[str, Any]]:
     return D.gates_for(gates, f"scientific/{rel}")
 
 
-def _derived_version(data_root: Path, dataset_id: str) -> str:
+def _derived_version(data_root: Path, dataset_id: str, bind: dict[str, Any] | None) -> str:
     from ..cloud import derived as D
     cur = [r for r in D.list_releases(data_root) if r.get("dataset_id") == dataset_id and r.get("status") == "authorized_current"]
     if not cur:
         raise PackageError("accepted_product_unavailable", f"no authorized_current derived release of {dataset_id}")
     if len(cur) > 1:
         raise PackageError("accepted_product_ambiguous", sorted(r["version"] for r in cur))
-    return cur[0]["version"]
+    version = cur[0]["version"]
+    if bind is not None:
+        try:
+            d = D.describe(data_root, dataset_id, version, detail=True)
+        except D.DerivedError as exc:
+            raise PackageError(exc.code, exc.detail) from None
+        got = {"entry_id": (d.get("acceptance") or {}).get("entry_id"),
+               "run_manifest_sha256": (d.get("identities") or {}).get("run_manifest_sha256")}
+        if got != bind:
+            raise PackageError("derived_release_acceptance_mismatch",
+                               {"version": version, "expected_entry_id": bind["entry_id"], "release_entry_id": got["entry_id"]})
+    return version
+
+
+def _check_caller_stale(checkpoint: str, rel: str, stale_products: tuple[str, ...] | list[str] | set[str],
+                        purpose: str) -> None:
+    """Türetilmiş sürüm yolunda da çağıranın bayatlık kısıtları uygulanır (sürüm kapılarına ek olarak)."""
+    if purpose != "analysis_input":
+        return
+    for g in _applicable(_stale_gates(checkpoint, stale_products, None), rel):
+        raise PackageError("derived_input_not_authorized_by_gate", g["id"])
 
 
 def accepted_product(analysis_root: Path, city_id: str, checkpoint: str, item: str, *, analysis_id: str = "HEAT",
                      purpose: str = "analysis_input", data_root: Path | None = None, store: Any = None,
-                     cache: Any = None) -> dict[str, Any]:
-    """Kabul edilmiş bir ürün üyesinin (yürütmeye göre yol, ör. ``lst_scene/<ürün>.tif``) doğrulanmış yolu."""
+                     cache: Any = None, stale_products: tuple[str, ...] | list[str] | set[str] = ()) -> dict[str, Any]:
+    """Kabul edilmiş bir ürün üyesinin (yürütmeye göre yol, ör. ``lst_scene/<ürün>.tif``) doğrulanmış yolu.
+    ``stale_products``: planlamadaki gibi çağıranın güncel bayatlık bulguları (her iki yolda uygulanır)."""
     if purpose not in PURPOSES:
         raise PackageError("invalid_read_purpose", purpose)
     rel = _safe_rel(item)
-    loc = _local(Path(analysis_root), analysis_id, city_id, checkpoint, rel)
+    res = _local(Path(analysis_root), analysis_id, city_id, checkpoint, rel, stale_products)
+    loc = res["local"]
     dataset_id = derived_dataset_id(analysis_id, checkpoint, city_id)
     if loc is not None:
         app = _applicable(loc["gates"], rel)
@@ -430,7 +519,8 @@ def accepted_product(analysis_root: Path, city_id: str, checkpoint: str, item: s
     if data_root is None or store is None or cache is None:
         raise PackageError("accepted_product_unavailable", "no verified local run and no DATA store configured")
     from ..cloud import derived as D
-    version = _derived_version(Path(data_root), dataset_id)
+    _check_caller_stale(checkpoint, rel, stale_products, purpose)
+    version = _derived_version(Path(data_root), dataset_id, res["bind"])
     try:
         out = D.materialize(Path(data_root), store, cache, dataset_id, version, f"scientific/{rel}", purpose=purpose)
     except D.DerivedError as exc:
@@ -439,19 +529,22 @@ def accepted_product(analysis_root: Path, city_id: str, checkpoint: str, item: s
 
 
 def accepted_raster(analysis_root: Path, city_id: str, checkpoint: str, item: str, *, analysis_id: str = "HEAT",
-                    data_root: Path | None = None, store: Any = None, cache: Any = None):
+                    data_root: Path | None = None, store: Any = None, cache: Any = None,
+                    stale_products: tuple[str, ...] | list[str] | set[str] = ()):
     """Analiz girdisi raster: ``exclude_cells`` kapıları uygulanmış maskeli dizi (yerel veya türetilmiş sürüm)."""
     import numpy as np
     from osgeo import gdal
 
     rel = _safe_rel(item)
-    loc = _local(Path(analysis_root), analysis_id, city_id, checkpoint, rel)
+    res = _local(Path(analysis_root), analysis_id, city_id, checkpoint, rel, stale_products)
+    loc = res["local"]
     if loc is None:
         if data_root is None or store is None or cache is None:
             raise PackageError("accepted_product_unavailable", "no verified local run and no DATA store configured")
         from ..cloud import derived as D
+        _check_caller_stale(checkpoint, rel, stale_products, "analysis_input")
         dataset_id = derived_dataset_id(analysis_id, checkpoint, city_id)
-        version = _derived_version(Path(data_root), dataset_id)
+        version = _derived_version(Path(data_root), dataset_id, res["bind"])
         try:
             arr, meta = D.read_raster(Path(data_root), store, cache, dataset_id, version, f"scientific/{rel}")
         except D.DerivedError as exc:

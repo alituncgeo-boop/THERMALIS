@@ -71,16 +71,16 @@ def _manifest(folder: Path, rels: dict[str, dict], **extra) -> str:
 G1_CSV = b"product_id,row,col,lst_degC\nPROD_A,0,0,-2.0000\nPROD_A,0,1,-1.0000\n"
 
 
-def _cp01(root: Path, *, gate_total: int = 2, referenced: bool = False, accept: bool = True) -> dict:
+def _cp01(root: Path, *, gate_total: int = 2, referenced: bool = False, accept: bool = True, run_id: str = RUN) -> dict:
     base = root / "HEAT" / CITY / "CP01"
-    run = base / "runs" / RUN
+    run = base / "runs" / run_id
     access = {"classification": "SYNTHETIC"}
     rels = {"lst_scene/PROD_A.tif": _tif(run / "lst_scene" / "PROD_A.tif"),
             "coverage/summary.json": _w(run / "coverage" / "summary.json", b"{}\n"),
             "evidence/results.json": _w(run / "evidence" / "results.json", json.dumps(
                 {"records": [{"result_id": "HEAT:testkent:CP01:scene_lst:x", "derived_access": access}]}).encode())}
     msha = _manifest(run, rels, derived_access=access)
-    pres = base / "presentations" / RUN / PRES
+    pres = base / "presentations" / run_id / PRES
     pfiles = {"maps/a.png": _w(pres / "maps" / "a.png", b"png")}
     psha = _manifest(pres, pfiles, referenced_files=[{"path": "x"}] if referenced else [])
     gate_csv = _w(base / "closure" / "g1.csv", G1_CSV)
@@ -92,16 +92,21 @@ def _cp01(root: Path, *, gate_total: int = 2, referenced: bool = False, accept: 
                                "cells_file": {"path": f"HEAT/{CITY}/CP01/closure/g1.csv", "sha256": gate_csv["sha256"]}}}
     acc_sha = _w(base / "closure" / "acc.json", json.dumps(acc, sort_keys=True).encode())["sha256"]
     reg = AcceptedRegistry(root, "HEAT", CITY)
-    e = reg.register(checkpoint="CP01", run_id=RUN, run_dir=f"HEAT/{CITY}/CP01/runs/{RUN}", manifest_sha256=msha,
+    e = reg.register(checkpoint="CP01", run_id=run_id, run_dir=f"HEAT/{CITY}/CP01/runs/{run_id}", manifest_sha256=msha,
                      implementation_version="impl", method_sha256="m" * 64, implementation={"v": "2"},
                      computation_fingerprints=["fp"], inputs=[{"dataset_id": "THERMALIS_DATA/SYN", "dataset_version": "1"}],
                      limitations=["synthetic"], basis={}, production_mode="production",
                      origin={"kind": "run", "presentation_id": PRES})
     reg.technically_validate(e["entry_id"], passed=True, evidence={})
+    ref = f"HEAT/{CITY}/CP01/closure/acc.json#sha256={acc_sha}"
     if accept:
-        reg.owner_decide(e["entry_id"], decision="accept_with_limitations", decided_by="owner", channel="test",
-                         decision_ref=f"HEAT/{CITY}/CP01/closure/acc.json#sha256={acc_sha}", limitations=["synthetic"])
-    return {"run": run, "entry_id": e["entry_id"]}
+        _accept(root, e["entry_id"], ref)
+    return {"run": run, "entry_id": e["entry_id"], "decision_ref": ref}
+
+
+def _accept(root: Path, entry_id: str, ref: str) -> None:
+    AcceptedRegistry(root, "HEAT", CITY).owner_decide(entry_id, decision="accept_with_limitations", decided_by="owner",
+                                                      channel="test", decision_ref=ref, limitations=["synthetic"])
 
 
 def _cp00(root: Path) -> dict:
@@ -249,6 +254,98 @@ def test_accepted_product_local_then_derived_with_same_gates(store, tmp_path: Pa
     with pytest.raises(P.PackageError) as e:
         P.accepted_product(root, CITY, "CP01", "coverage/summary.json", data_root=data_root, store=store, cache=cache)
     assert e.value.code == "local_product_integrity_failure"
+
+
+def test_version_follows_acceptance_order_not_registration_order(tmp_path: Path) -> None:
+    root = tmp_path / "analysis"
+    run_b = "cp01-20261209T000000Z-bbbbbb"
+    a = _cp01(root, accept=False)               # A önce kaydedilir
+    b = _cp01(root, accept=False, run_id=run_b)  # B sonra kaydedilir
+    _accept(root, b["entry_id"], b["decision_ref"])  # ... ama B önce kabul edilir
+    pb = P.plan(root, CITY, "CP01")
+    assert (pb["entry_id"], pb["version"]) == (b["entry_id"], "1.0.0")
+    P.write_plan(root, pb)
+    _accept(root, a["entry_id"], a["decision_ref"])  # A sonra kabul edilir → B yerini alır (superseded)
+    pa = P.plan(root, CITY, "CP01")
+    assert (pa["entry_id"], pa["version"]) == (a["entry_id"], "2.0.0")
+    assert json.loads(pa["_records"]["derived.json"])["acceptance"]["ordinal"] == "a2"
+    P.write_plan(root, pa)  # çakışma yok: farklı sürüm
+    reg = AcceptedRegistry(root, "HEAT", CITY)
+    assert reg.entry(b["entry_id"])["state"] == "superseded"
+    # yerini alma sonrası B'nin sırası kararlı
+    assert P._acceptance_ordinal(root, "HEAT", CITY, reg.entry(b["entry_id"])) == 1
+    assert P._acceptance_ordinal(root, "HEAT", CITY, reg.entry(a["entry_id"])) == 2
+
+
+def test_fallback_is_bound_to_local_current_acceptance(store, tmp_path: Path, monkeypatch) -> None:
+    import shutil
+
+    root, data_root = tmp_path / "analysis", tmp_path / "data"
+    s = _cp01(root)
+    cache = ObjectCache(tmp_path / "cache", 50 * 1024 * 1024)
+    p = P.plan(root, CITY, "CP01")
+    files, records = P.release_inputs(root, p)
+    out = D.publish(store, data_root, dataset_id=p["dataset_id"], version=p["version"], access_class=p["access_class"],
+                    files=files, records=records, operation_id="p2-op", provider=PROV, bucket=BUCKET, allow_publication=True)
+    kw = dict(data_root=data_root, store=store, cache=cache)
+    item = "coverage/summary.json"
+    # bozuk yerel manifest (yürütme klasörü var) → geri dönüş yok
+    good = (s["run"] / "manifest.json").read_bytes()
+    (s["run"] / "manifest.json").write_bytes(b"{}")
+    with pytest.raises(P.PackageError) as e:
+        P.accepted_product(root, CITY, "CP01", item, **kw)
+    assert e.value.code == "local_manifest_integrity_failure"
+    (s["run"] / "manifest.json").unlink()  # klasör var, manifest yok → yine bozuk sayılır
+    with pytest.raises(P.PackageError) as e:
+        P.accepted_product(root, CITY, "CP01", item, **kw)
+    assert e.value.code == "local_manifest_integrity_failure"
+    (s["run"] / "manifest.json").write_bytes(good)
+    # yerel yürütme klasörü yok → yalnız bu kabule bağlı türetilmiş sürüm
+    shutil.rmtree(s["run"])
+    got = P.accepted_product(root, CITY, "CP01", item, **kw)
+    assert got["source"] == "derived" and got["release_id"] == out["release_id"]
+    _, meta = P.accepted_raster(root, CITY, "CP01", "lst_scene/PROD_A.tif", **kw)
+    assert meta["source"] == "derived"
+    # çağıranın bayatlık kısıtı türetilmiş yolda da uygulanır
+    monkeypatch.setitem(P.STALE_PRODUCT_FILES, "CP01.coverage", ("coverage/summary.json",))
+    with pytest.raises(P.PackageError) as e:
+        P.accepted_product(root, CITY, "CP01", item, stale_products=["CP01.coverage"], **kw)
+    assert e.value.code == "derived_input_not_authorized_by_gate"
+    # yeni yerel kabul (B), yürütmesi yerelde yok; bulutta yalnız önceki kabulün (A) sürümü → ret, A sessizce verilmez
+    b = _cp01(root, accept=False, run_id="cp01-20261209T000000Z-bbbbbb")
+    shutil.rmtree(b["run"])
+    _accept(root, b["entry_id"], b["decision_ref"])
+    for fn, it in ((P.accepted_product, item), (P.accepted_raster, "lst_scene/PROD_A.tif")):
+        with pytest.raises(P.PackageError) as e:
+            fn(root, CITY, "CP01", it, **kw)
+        assert e.value.code == "derived_release_acceptance_mismatch"
+
+
+def test_caller_and_planned_stale_restrictions_hold_on_local_path(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "analysis"
+    _cp00(root)
+    monkeypatch.setitem(P.STALE_PRODUCT_FILES, "CP00.grids", ("grid_registry.json",))
+    item = "grid_registry.json"
+    assert P.accepted_product(root, CITY, "CP00", item)["authorized_input"]
+    with pytest.raises(P.PackageError) as e:  # çağıranın kısıtı yerel yolda
+        P.accepted_product(root, CITY, "CP00", item, stale_products=["CP00.grids"])
+    assert e.value.code == "derived_input_not_authorized_by_gate"
+    with pytest.raises(P.PackageError) as e:
+        P.accepted_raster(root, CITY, "CP00", item, stale_products=["CP00.grids"])
+    assert e.value.code == "derived_input_not_authorized_by_gate"
+    p = P.plan(root, CITY, "CP00", stale_products=["CP00.grids"])
+    assert any(g["id"] == "STALE-CP00.grids" for g in p["gates"])
+    path = P.write_plan(root, p)
+    with pytest.raises(P.PackageError) as e:  # planlamadaki kısıt, çağıran vermese de yerel yolda kaybolmaz
+        P.accepted_product(root, CITY, "CP00", item)
+    assert e.value.code == "derived_input_not_authorized_by_gate"
+    assert P.accepted_product(root, CITY, "CP00", item, purpose="archive")["gates_unapplied"] == ["STALE-CP00.grids"]
+    body = json.loads(path.read_text(encoding="utf-8"))
+    body["gates"] = [g for g in body["gates"] if g["id"] != "STALE-CP00.grids"]  # imzasız kısıt silme
+    path.write_text(json.dumps(body), encoding="utf-8")
+    with pytest.raises(P.PackageError) as e:
+        P.accepted_product(root, CITY, "CP00", item)
+    assert e.value.code == "package_plan_integrity_failure"
 
 
 def test_unsafe_item_paths_are_refused(tmp_path: Path) -> None:

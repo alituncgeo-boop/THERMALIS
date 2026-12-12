@@ -150,6 +150,112 @@
   "data": {
     "empty_body": "Henüz kayıtlı veri seti yok. Hazırlanan aktarım paketini gelen klasöre (Ayarlar) bırakın veya Veri ekle'yi kullanın. Kayıtlı her veri seti burada kaynağı, sürümü ve kalite durumuyla listelenir.",
     "catalog_title": "Veri seti kataloğu",
+    "catalog": {
+      "tabs": {
+        "label": "Veri türü",
+        "source": "Kaynak Veri",
+        "derived": "Türetilmiş Veri"
+      }
+    },
+    "derived": {
+      "intro": "Kabul edilmiş analiz çıktılarının DATA türetilmiş sürümleri. Yalnız okuma: yayın ve durum değişikliği arayüzde yapılmaz; yalnız “yetkili güncel” sürüm analiz girdisi olabilir.",
+      "empty_title": "Henüz türetilmiş sürüm yok",
+      "empty_body": "Kabul edilmiş analiz çıktıları sahip onayıyla yayımlandığında burada listelenir. Şu an eşitlenmiş türetilmiş sürüm bulunmuyor.",
+      "problems": "{{count}} türetilmiş yansı doğrulanamadı; bu sürümler kullanılmaz.",
+      "detail_title": "{{id}} {{version}} ayrıntıları",
+      "detail_tabs": "Türetilmiş sürüm ayrıntıları",
+      "yes": "Evet",
+      "no": "Hayır",
+      "not_applicable": "Uygulanmaz",
+      "no_limitations": "Kayıtlı sınırlama yok.",
+      "no_gates": "Bu sürümde kapı yok.",
+      "components_title": "Bileşenler",
+      "limitations_title": "Sınırlamalar",
+      "size_line": "{{bytes}} · {{objects}} nesne · {{references}} başvuru",
+      "display_range": "{{min}}–{{max}} °C (yalnız gösterim; karar {{decision}})",
+      "tab": {
+        "overview": "Genel",
+        "lineage": "Köken",
+        "gates": "Kapılar",
+        "acceptance": "Kabul"
+      },
+      "col": {
+        "collection": "Koleksiyon",
+        "checkpoint": "Checkpoint",
+        "version": "Sürüm",
+        "status": "Durum",
+        "access": "Erişim",
+        "gates": "Kapılar",
+        "accepted": "Kabul tarihi",
+        "component": "Bileşen",
+        "class": "Sınıf",
+        "files": "Dosya",
+        "gate": "Kapı",
+        "enforcement": "Uygulama",
+        "applies_to": "Kapsam"
+      },
+      "field": {
+        "release_id": "Yayın kimliği",
+        "analysis": "Analiz",
+        "access": "Erişim sınıfı",
+        "authorized_input": "Analiz girdisi olabilir",
+        "committed_at": "Yayın zamanı",
+        "size": "Boyut",
+        "display": "Gösterim aralığı",
+        "run_id": "Çalıştırma",
+        "run_manifest": "Çalıştırma manifesti (SHA-256)",
+        "presentation_manifest": "Sunum manifesti (SHA-256)",
+        "presentation_ids": "Sunum kimlikleri",
+        "code_commit": "Kod sürümü",
+        "implementation": "Uygulama",
+        "inputs": "Girdiler",
+        "decision_records": "Sahip karar kayıtları (SHA-256)",
+        "acceptance_state": "Kabul durumu",
+        "ordinal": "Kabul sırası",
+        "entry_id": "Kayıt girdisi",
+        "decided_at": "Karar tarihi",
+        "acceptance_status": "Kabul kaydı durumu",
+        "decision_ref": "Karar başvurusu",
+        "status_basis": "Durum dayanağı"
+      },
+      "status": {
+        "authorized_current": "Yetkili güncel",
+        "stale": "Bayat",
+        "superseded": "Yerini aldı",
+        "historical": "Tarihsel",
+        "revoked": "Geri çekildi",
+        "unverified": "Doğrulanamadı"
+      },
+      "status_hint": {
+        "authorized_current": "Kabul edilmiş güncel sürüm; kapılarıyla birlikte analiz girdisi olabilir.",
+        "stale": "Bağımlı bir girdi değişti; yeniden doğrulanana kadar analiz girdisi olamaz.",
+        "superseded": "Daha yeni kabul edilmiş sürüm var; yalnız arşiv amaçlı okunur.",
+        "historical": "Kabul durumu güncel değil; yalnız arşiv amaçlı okunur.",
+        "revoked": "Geri çekilmiş sürüm; okunmaz.",
+        "unverified": "Durum defteri doğrulanamadı; sürüm kullanılmaz."
+      },
+      "enforcement": {
+        "exclude_cells": "Hücre dışlama",
+        "not_authorized_input": "Analiz girdisi değil"
+      },
+      "enforcement_hint": {
+        "exclude_cells": "Listelenen hücreler analiz okumasında maskelenir.",
+        "not_authorized_input": "Bu ürün analiz girdisi olarak kullanılamaz; yalnız arşiv amaçlı okunur."
+      },
+      "component_class": {
+        "scientific": "Bilimsel ürün",
+        "archive_figures": "Arşiv figürü",
+        "other": "Diğer"
+      },
+      "acceptance_state": {
+        "accepted": "Kabul edildi",
+        "accepted_with_limitations": "Sınırlamalarla kabul edildi"
+      },
+      "problem": {
+        "derived_mirror_tampered": "Yansı bütünlüğü bozuk",
+        "derived_release_not_synced": "Eşitlenmemiş"
+      }
+    },
     "search_placeholder": "Veri seti, kurum, açıklama ara…",
     "category_filter": "Kategori",
     "all_categories": "Tüm kategoriler",

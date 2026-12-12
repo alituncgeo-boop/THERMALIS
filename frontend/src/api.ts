@@ -479,6 +479,28 @@ export class ApiError extends Error {
   }
 }
 
+/* ---------- türetilmiş bilimsel veri (DATA P1 okuma uçları; yalnız okuma) ---------- */
+export type DerivedStatus = "authorized_current" | "stale" | "superseded" | "historical" | "revoked" | "unverified";
+export interface DerivedGate { id: string; enforcement: string; applies_to: string[]; rule?: string | null }
+export interface DerivedAcceptance {
+  state?: string | null; entry_id?: string | null; ordinal?: string | null; decision_ref?: string | null;
+  decided_at?: string | null; status?: string | null;
+}
+export interface DerivedRelease {
+  dataset_id: string; version: string; kind: "derived"; release_id: string; access_class: string; committed_at: string;
+  status: DerivedStatus | string; authorized_input: boolean; analysis_id: string; checkpoint: string; city_id: string;
+  acceptance: DerivedAcceptance; components: Record<string, number>; objects: number; references: number; bytes: number;
+  gates: DerivedGate[]; display?: { approved_range_degC?: number[]; decision?: string; display_only?: boolean } | null;
+  limitations: string[];
+}
+/** Doğrulanamayan yansı gizlenmez: yalnız konum + sorun kodu ile listelenir. */
+export interface DerivedProblem { location: string; problem: string }
+export interface DerivedReleaseDetail extends DerivedRelease {
+  identities: Record<string, unknown>;
+  lineage: Record<string, unknown>;
+  status_basis?: Record<string, unknown> | null;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
@@ -519,6 +541,9 @@ export const api = {
     request<{ assigned: string[]; removed: string[]; unchanged: string[]; cloud: string }>(
       `/data/v1/analyses/${encodeURIComponent(id)}/associations`, { method: "POST", body: JSON.stringify(body) }),
   catalogCollections: () => request<CatalogCollections>("/data/v1/catalog/collections"),
+  derivedReleases: () => request<{ releases: (DerivedRelease | DerivedProblem)[] }>("/data/v1/derived"),
+  derivedRelease: (id: string, version: string) =>
+    request<DerivedReleaseDetail>(`/data/v1/derived/release?${new URLSearchParams({ id, version })}`),
   catalogCollection: (id: string) => request<CollectionDetail>(`/data/v1/catalog/collection?${new URLSearchParams({ id })}`),
   catalogVariables: (p: { q: string; id?: string; limit?: number; offset?: number; status?: string; category?: string }) =>
     request<VariablePage>(`/data/v1/catalog/variables?${new URLSearchParams({

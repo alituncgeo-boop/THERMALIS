@@ -150,6 +150,112 @@
   "data": {
     "empty_body": "No registered datasets yet. Drop a prepared transfer package into the incoming folder (Settings) or use Add dataset. Every registered dataset is listed here with its source, version and quality status.",
     "catalog_title": "Dataset catalog",
+    "catalog": {
+      "tabs": {
+        "label": "Data type",
+        "source": "Source Data",
+        "derived": "Derived Data"
+      }
+    },
+    "derived": {
+      "intro": "DATA derived releases of accepted analysis outputs. Read-only: publication and status changes are not made in the interface; only the “authorized current” release can be an analysis input.",
+      "empty_title": "No derived releases yet",
+      "empty_body": "Accepted analysis outputs are listed here once they are published with owner approval. No derived release is synced at the moment.",
+      "problems": "{{count}} derived mirror(s) could not be verified; these releases are not used.",
+      "detail_title": "{{id}} {{version}} details",
+      "detail_tabs": "Derived release details",
+      "yes": "Yes",
+      "no": "No",
+      "not_applicable": "Not applicable",
+      "no_limitations": "No recorded limitations.",
+      "no_gates": "This release has no gates.",
+      "components_title": "Components",
+      "limitations_title": "Limitations",
+      "size_line": "{{bytes}} · {{objects}} objects · {{references}} references",
+      "display_range": "{{min}}–{{max}} °C (display only; decision {{decision}})",
+      "tab": {
+        "overview": "Overview",
+        "lineage": "Lineage",
+        "gates": "Gates",
+        "acceptance": "Acceptance"
+      },
+      "col": {
+        "collection": "Collection",
+        "checkpoint": "Checkpoint",
+        "version": "Version",
+        "status": "Status",
+        "access": "Access",
+        "gates": "Gates",
+        "accepted": "Accepted on",
+        "component": "Component",
+        "class": "Class",
+        "files": "Files",
+        "gate": "Gate",
+        "enforcement": "Enforcement",
+        "applies_to": "Applies to"
+      },
+      "field": {
+        "release_id": "Release ID",
+        "analysis": "Analysis",
+        "access": "Access class",
+        "authorized_input": "Usable as analysis input",
+        "committed_at": "Published at",
+        "size": "Size",
+        "display": "Display range",
+        "run_id": "Run",
+        "run_manifest": "Run manifest (SHA-256)",
+        "presentation_manifest": "Presentation manifest (SHA-256)",
+        "presentation_ids": "Presentation IDs",
+        "code_commit": "Code commit",
+        "implementation": "Implementation",
+        "inputs": "Inputs",
+        "decision_records": "Owner decision records (SHA-256)",
+        "acceptance_state": "Acceptance state",
+        "ordinal": "Acceptance ordinal",
+        "entry_id": "Registry entry",
+        "decided_at": "Decided on",
+        "acceptance_status": "Acceptance record status",
+        "decision_ref": "Decision reference",
+        "status_basis": "Status basis"
+      },
+      "status": {
+        "authorized_current": "Authorized current",
+        "stale": "Stale",
+        "superseded": "Superseded",
+        "historical": "Historical",
+        "revoked": "Revoked",
+        "unverified": "Unverified"
+      },
+      "status_hint": {
+        "authorized_current": "Accepted current release; usable as an analysis input together with its gates.",
+        "stale": "A dependency changed; not usable as an analysis input until revalidated.",
+        "superseded": "A newer accepted release exists; readable for archive purposes only.",
+        "historical": "Acceptance is no longer current; readable for archive purposes only.",
+        "revoked": "Revoked release; not readable.",
+        "unverified": "The status ledger could not be verified; the release is not used."
+      },
+      "enforcement": {
+        "exclude_cells": "Cell exclusion",
+        "not_authorized_input": "Not an analysis input"
+      },
+      "enforcement_hint": {
+        "exclude_cells": "The listed cells are masked when read for analysis.",
+        "not_authorized_input": "This product cannot be used as an analysis input; readable for archive purposes only."
+      },
+      "component_class": {
+        "scientific": "Scientific product",
+        "archive_figures": "Archive figure",
+        "other": "Other"
+      },
+      "acceptance_state": {
+        "accepted": "Accepted",
+        "accepted_with_limitations": "Accepted with limitations"
+      },
+      "problem": {
+        "derived_mirror_tampered": "Mirror integrity broken",
+        "derived_release_not_synced": "Not synced"
+      }
+    },
     "search_placeholder": "Search datasets, institutions, descriptions…",
     "category_filter": "Category",
     "all_categories": "All categories",

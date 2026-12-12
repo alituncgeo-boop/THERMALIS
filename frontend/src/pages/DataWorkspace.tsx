@@ -1,5 +1,5 @@
 ﻿import {
-  Activity, BookOpen, ChevronDown, ChevronRight, Database, Download, Filter, HardDrive, LayoutGrid, Layers, List, Plus, Search,
+  Activity, BookOpen, ChevronDown, ChevronRight, Database, Download, Filter, FlaskConical, HardDrive, LayoutGrid, Layers, List, Plus, Search,
   ShieldCheck, Upload, X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -21,10 +21,13 @@ import type { TFunction } from "i18next";
 import { AnalysisInventoryPanel, AnalysisTags, analysisTitle, useAnalyses } from "./AnalysisTags";
 import { AccessBadge, IntakeStrip, isDirectPublication, PackageDialog, QualityPill, StorageStrip, useDataFormat } from "./DataCatalog";
 import { pageOf } from "./dataModel";
+import { DerivedCatalog } from "./DerivedCatalog";
 
 const VIEWS = ["overview", "catalog", "metadata", "quality", "storage"] as const;
 type View = (typeof VIEWS)[number];
 const VIEW_ICONS: Record<View, typeof Database> = { overview: Activity, catalog: Layers, metadata: BookOpen, quality: ShieldCheck, storage: HardDrive };
+const CATALOG_KINDS = ["source", "derived"] as const;
+type CatalogKind = (typeof CATALOG_KINDS)[number];
 const POLL_MS = 5000;
 const COMPONENT_PAGE = 12;
 
@@ -381,7 +384,24 @@ function CollectionCard({ m, expanded, onToggle, compact, fieldHits }: {
   );
 }
 
-function CatalogView({ catalog, initialTheme, initialAnalysis }: { catalog: CatalogCollections; initialTheme: string; initialAnalysis: string }) {
+/** Kaynak Veri / Türetilmiş Veri: kaynak koleksiyonlar ile kabul edilmiş analiz çıktılarının türetilmiş sürümleri ayrı listelenir. */
+function CatalogView(props: { catalog: CatalogCollections; initialTheme: string; initialAnalysis: string; kind: CatalogKind; onKind: (k: CatalogKind) => void }) {
+  const { t } = useDataFormat();
+  return (
+    <>
+      <div className="segmented catalog-kind" role="group" aria-label={t("data.catalog.tabs.label")}>
+        {CATALOG_KINDS.map((k) => (
+          <button key={k} type="button" className={props.kind === k ? "active" : ""} aria-pressed={props.kind === k} onClick={() => props.onKind(k)}>
+            {k === "source" ? <Database size={14} aria-hidden /> : <FlaskConical size={14} aria-hidden />} {t(`data.catalog.tabs.${k}`)}
+          </button>
+        ))}
+      </div>
+      {props.kind === "derived" ? <DerivedCatalog /> : <SourceCatalogView {...props} />}
+    </>
+  );
+}
+
+function SourceCatalogView({ catalog, initialTheme, initialAnalysis }: { catalog: CatalogCollections; initialTheme: string; initialAnalysis: string }) {
   const f = useDataFormat();
   const { t } = f;
   const [filters, setFilters] = useState<CatalogFilters>({ ...EMPTY_FILTERS, theme: initialTheme, analysis: initialAnalysis });
@@ -827,6 +847,8 @@ export function DataPage() {
   const view = (VIEWS as readonly string[]).includes(params.get("view") ?? "") ? (params.get("view") as View) : "overview";
   const theme = params.get("theme") ?? "";
   const analysisParam = params.get("analysis") ?? "";
+  const kind: CatalogKind = params.get("kind") === "derived" ? "derived" : "source";
+  const derivedView = view === "catalog" && kind === "derived";
   const { overview, catalog: rawCatalog, error, reload } = useCatalog();
   // Etiketler paylaşılan analiz envanterinden: yönetimde yapılan değişiklik kataloğu yeniden yüklemeden yansır.
   const inventory = useAnalyses();
@@ -869,11 +891,14 @@ export function DataPage() {
       <div role="tabpanel" id={`panel-${view}`} aria-labelledby={`tab-${view}`}>
         {error && <p className="form-error">{t(error)}</p>}
         {!error && (!overview || !catalog) && <div className="panel skeleton-panel" aria-busy="true"><span className="cell-muted">{t("data.meta.loading")}</span></div>}
-        {overview && catalog && catalog.collections.length === 0 && view !== "storage" && (
+        {overview && catalog && catalog.collections.length === 0 && view !== "storage" && !derivedView && (
           <div className="panel"><EmptyState icon={Layers} accent="var(--c-data)" title={t("pages.data.empty_title")} body={t("data.empty_body")} /></div>
         )}
         {overview && catalog && catalog.collections.length > 0 && view === "overview" && <OverviewView overview={overview} catalog={catalog} intake={intake} storage={storage} go={go} />}
-        {catalog && catalog.collections.length > 0 && view === "catalog" && <CatalogView catalog={catalog} initialTheme={theme} initialAnalysis={analysisParam} />}
+        {catalog && (catalog.collections.length > 0 || derivedView) && view === "catalog" && (
+          <CatalogView catalog={catalog} initialTheme={theme} initialAnalysis={analysisParam} kind={kind}
+            onKind={(k) => setParams({ view: "catalog", ...(k === "derived" ? { kind: k } : {}), ...(theme ? { theme } : {}), ...(analysisParam ? { analysis: analysisParam } : {}) })} />
+        )}
         {catalog && catalog.collections.length > 0 && view === "metadata" && <MetadataView catalog={catalog} />}
         {catalog && catalog.collections.length > 0 && view === "quality" && <QualityView catalog={catalog} />}
         {catalog && view === "storage" && <StorageView catalog={catalog} onChanged={reload} />}

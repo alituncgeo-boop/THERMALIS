@@ -212,8 +212,8 @@ def _valid_status_entry(eid: str, body: Any) -> bool:
 def _valid_authorization_entry(eid: str, body: Any) -> bool:
     from . import grants
 
-    if not isinstance(body, dict) or body.get("id") != eid:
-        return False
+    if not isinstance(body, dict) or body.get("id") != eid or not grants.is_well_formed(body):
+        return False  # içerik kimliği tutsa bile yapısal olarak biçimsiz kayıt yetki vermez
     if body.get("schema") == grants.GRANT_SCHEMA:
         return eid == "grant-" + ledger.content_id(body)
     if body.get("schema") == grants.REVOKE_SCHEMA:
@@ -316,8 +316,11 @@ class Authority:
                 if body.get("schema") == grants.REVOKE_SCHEMA:
                     rows.setdefault(eid, body)
             self._auth = [{**b, "_ledger_id": eid} for eid, b in rows.items()]
+        # Türetilmiş sürümlerin doğrulanmış bir paket bildirim özeti yoktur: bildirim özetine bağlı kapsam bağlantısı
+        # kurulamaz → o kapsam kapsamaz (kapalı-başarısız). Bağsız dataset/version kapsamı çalışmaya devam eder.
         return grants.find(self.data_root, dataset_id=dataset_id, version=version, operation=operation,
-                           provider=provider, bucket=bucket, entries=self._auth)
+                           provider=provider, bucket=bucket, entries=self._auth, manifest_sha256=None,
+                           require_manifest_binding=True)
 
 
 def holds_on(data_root: Path, target_prefix: str) -> list[dict[str, Any]]:

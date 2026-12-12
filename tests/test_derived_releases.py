@@ -327,6 +327,64 @@ def test_reference_requires_target_authorization_and_grant_revocation_is_fresh(s
     assert e.value.code == "derived_authorization_unverifiable"
 
 
+def _push_grant_body(store, root: Path, body: dict) -> dict:
+    body = {k: v for k, v in body.items() if k != "id"}
+    body["id"] = "grant-" + ledger.content_id(body)
+    grants.save(root, body)
+    ledger.push_pending(store, root)
+    return body
+
+
+def test_manifest_bound_grant_never_authorizes_derived_decisions(store, tmp_path: Path) -> None:
+    root, cache = tmp_path / "root", _cache(tmp_path)
+    bound = lambda sha: grants.build_grant(granted_by="owner", attestation="synthetic", attestation_date="2026-12-09",
+                                           operations=["cloud_storage", "scientific_analysis_internal"],
+                                           destinations=[{"provider": PROV, "bucket": BUCKET}],
+                                           datasets=[{"dataset_id": DS, "version": "1.0.0", "manifest_sha256": sha}])
+    _push_grant_body(store, root, bound("a" * 64))
+    # türetilmiş sürümde doğrulanmış bildirim özeti yok → bağlı kapsam bağlanamaz → yayın kapalı-başarısız
+    with pytest.raises(PublicationNotAuthorized):
+        _publish(store, root, tmp_path, access_class="RESTRICTED")
+    auth = D.Authority(store, root)
+    assert auth.grant(dataset_id=DS, version="1.0.0", operation="cloud_storage", provider=PROV, bucket=BUCKET) is None
+    # kaynak davranışı değişmedi: özet verilmeyen kaynak araması bağlı kapsamı eşleştirmeye devam eder
+    assert grants.find(root, dataset_id=DS, version="1.0.0", operation="cloud_storage", provider=PROV, bucket=BUCKET) is not None
+    # türetilmiş katı mod: eksik veya uyuşmayan özet eşleşmez, eşleşen özet eşleşir
+    entries = ledger.entries(root, "authorizations")
+    strict = lambda sha: grants.find(root, dataset_id=DS, version="1.0.0", operation="cloud_storage", provider=PROV,
+                                     bucket=BUCKET, manifest_sha256=sha, entries=entries, require_manifest_binding=True)
+    assert strict(None) is None and strict("b" * 64) is None and strict("a" * 64) is not None
+    # bağsız dataset/version yetkisi çalışmaya devam eder (yayın + okuma)
+    _grant(store, root, DS, ["cloud_storage", "scientific_analysis_internal"])
+    _publish(store, root, tmp_path, access_class="RESTRICTED")
+    assert D.materialize(root, store, cache, DS, "1.0.0", "archive_figures/m1/en.png", purpose="archive")["path"]
+
+
+def test_well_formed_content_id_valid_but_malformed_grant_confers_no_authority(store, tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    good = grants.build_grant(granted_by="owner", attestation="synthetic", attestation_date="2026-12-09",
+                              operations=["cloud_storage"], destinations=[{"provider": PROV, "bucket": BUCKET}],
+                              datasets=[{"dataset_id": DS, "version": "1.0.0"}])
+    assert grants.is_well_formed(good)
+    malformed = [{**good, "operations": "cloud_storage"},                       # liste değil (alt dizgi eşleşmesi)
+                 {**good, "destinations": [{"provider": PROV}]},                 # kova yok
+                 {**good, "datasets": [{"dataset_id": DS, "version": "1.0.0", "manifest_sha256": 7}]},
+                 {**good, "evidence_type": "rumour"},
+                 {**good, "granted_by": ""}]
+    for i, bad in enumerate(malformed):
+        r = tmp_path / f"r{i}"
+        s = LocalBackend(tmp_path / f"b{i}") if isinstance(store, LocalBackend) else make_s3_backend(tmp_path / f"s{i}")[0]
+        body = _push_grant_body(s, r, bad)
+        assert not grants.is_well_formed(body) and body["id"] == "grant-" + ledger.content_id({k: v for k, v in body.items() if k != "id"})
+        with pytest.raises(D.DerivedError) as e:  # içerik kimliği geçerli ama biçimsiz → yetki akışı doğrulanamaz
+            D.Authority(s, r).grant(dataset_id=DS, version="1.0.0", operation="cloud_storage", provider=PROV, bucket=BUCKET)
+        assert e.value.code == "derived_authorization_unverifiable"
+        with pytest.raises((D.DerivedError, PublicationNotAuthorized)):
+            _publish(s, r, tmp_path, access_class="RESTRICTED")
+    assert not grants.is_well_formed({"schema": grants.REVOKE_SCHEMA, "id": "revoke-x", "grant_id": 5,
+                                      "revoked_by": "owner", "reason": "x", "revoked_at": "2026-12-09T00:00:00Z"})
+
+
 def test_status_decisions_use_verified_shared_entries(store, tmp_path: Path) -> None:
     a_root, b_root, cache = tmp_path / "a", tmp_path / "b", _cache(tmp_path)
     a = _publish(store, a_root, tmp_path)

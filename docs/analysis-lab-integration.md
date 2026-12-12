@@ -117,8 +117,10 @@ Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
   başka kaynağa geçilmez (`local_product_integrity_failure`). Yerelde güncel kabul varsa: yürütme klasörü yoksa türetilmiş
   sürüm yalnız bu kabule (`entry_id` + yürütme manifest SHA) bağlıysa kullanılır (`derived_release_acceptance_mismatch`);
   klasör var ama manifest yok/farklıysa geri dönüş yok (`local_manifest_integrity_failure`). Çağıranın `stale_products`
-  kısıtları her iki yolda, bu girdi için yazılmış plan(lar)ın `not_authorized_input` kapıları yerel yolda da uygulanır
-  (bütünlüğü bozuk plan → `package_plan_integrity_failure`).
+  kısıtları, bilinen güncel kabul girdisinin kalıcı `stale_flags[].reasons[].product` bayrakları ve bu girdi için yazılmış
+  plan(lar)ın `not_authorized_input` kapıları planlamada ve her iki yolda (yerel yürütme yokken bağlı türetilmiş yol dahil)
+  uygulanır; bütünlüğü bozuk plan → `package_plan_integrity_failure`, ürüne/dosyaya eşlenemeyen bayrak → ret
+  (`stale_flag_unmapped` / `release_not_eligible`). `archive` amacı kapıları uygulamadan listeler.
 - *Kabul kaydı:* `publications[]` yalnız-ekleme (`record_publication`), kimlik özetine girmez; `publication_status` değişmez.
 - *CP01-D7:* İstanbul CP01 sabit karşılaştırma aralığı 15–55 °C ayrı karar olarak kodlandı; CP01-D4 dokunulmadan tarihsel
   kural kanıtı olarak kalır (sunum kimliği değişmez). Teknik doğrulamada `normalization_confirmed` =

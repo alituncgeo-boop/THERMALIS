@@ -348,6 +348,95 @@ def test_caller_and_planned_stale_restrictions_hold_on_local_path(tmp_path: Path
     assert e.value.code == "package_plan_integrity_failure"
 
 
+def _published_then_run_removed(root: Path, data_root: Path, store, tmp_path: Path) -> tuple[dict, dict, dict]:
+    """Kısıtsız plan yayımlanır (eşleşen sürüm), sonra yerel yürütme klasörü silinir (bağlı geri dönüş yolu)."""
+    import shutil
+
+    s = _cp01(root)
+    p = P.plan(root, CITY, "CP01")
+    files, records = P.release_inputs(root, p)
+    D.publish(store, data_root, dataset_id=p["dataset_id"], version=p["version"], access_class=p["access_class"],
+              files=files, records=records, operation_id="p2-op", provider=PROV, bucket=BUCKET, allow_publication=True)
+    shutil.rmtree(s["run"])
+    kw = dict(data_root=data_root, store=store, cache=ObjectCache(tmp_path / "cache", 50 * 1024 * 1024))
+    return s, p, kw
+
+
+def _both_resolvers_refuse(root: Path, item: str, kw: dict, code: str) -> None:
+    for fn in (P.accepted_product, P.accepted_raster):
+        with pytest.raises(P.PackageError) as e:
+            fn(root, CITY, "CP01", item, **kw)
+        assert e.value.code == code, fn.__name__
+
+
+def test_bound_fallback_enforces_saved_plan_restrictions(store, tmp_path: Path, monkeypatch) -> None:
+    root, data_root = tmp_path / "analysis", tmp_path / "data"
+    monkeypatch.setitem(P.STALE_PRODUCT_FILES, "CP01.coverage", ("coverage/summary.json",))
+    item = "coverage/summary.json"
+    # plan bu girdi için kısıtla yazılır (yürütme yerelde iken), yayımlanmış eşleşen sürüm kısıtsızdır
+    s = _cp01(root)
+    p0 = P.plan(root, CITY, "CP01")
+    files, records = P.release_inputs(root, p0)
+    D.publish(store, data_root, dataset_id=p0["dataset_id"], version=p0["version"], access_class=p0["access_class"],
+              files=files, records=records, operation_id="p2-op", provider=PROV, bucket=BUCKET, allow_publication=True)
+    path = P.write_plan(root, P.plan(root, CITY, "CP01", stale_products=["CP01.coverage"]))
+    import shutil
+    shutil.rmtree(s["run"])
+    kw = dict(data_root=data_root, store=store, cache=ObjectCache(tmp_path / "cache", 50 * 1024 * 1024))
+    # yerel yürütme yok + eşleşen türetilmiş sürüm: kaydedilmiş plan kısıtı çağıran vermese de geçerli
+    _both_resolvers_refuse(root, item, kw, "derived_input_not_authorized_by_gate")
+    arch = P.accepted_product(root, CITY, "CP01", item, purpose="archive", **kw)
+    assert arch["source"] == "derived" and arch["purpose"] == "archive"
+    # kısıtsız üye etkilenmez
+    assert P.accepted_product(root, CITY, "CP01", "evidence/results.json", **kw)["source"] == "derived"
+    # imzasız kısıt silme → bütünlük hatası (geri dönüş yolunda da)
+    body = json.loads(path.read_text(encoding="utf-8"))
+    body["gates"] = [g for g in body["gates"] if g["id"] != "STALE-CP01.coverage"]
+    path.write_text(json.dumps(body), encoding="utf-8")
+    _both_resolvers_refuse(root, item, kw, "package_plan_integrity_failure")
+
+
+def test_persisted_stale_flags_restrict_planning_and_both_paths(store, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setitem(P.STALE_PRODUCT_FILES, "CP01.coverage", ("coverage/summary.json",))
+    item = "coverage/summary.json"
+    flag = [{"product": "CP01.coverage", "code": "upstream_stale", "detail": {"product": "CP00.grids"}}]
+    # yerel yol + planlama
+    root = tmp_path / "local"
+    s = _cp01(root)
+    AcceptedRegistry(root, "HEAT", CITY).flag_stale(s["entry_id"], flag)
+    p = P.plan(root, CITY, "CP01")
+    assert any(g["id"] == "STALE-CP01.coverage" and g["enforcement"] == "not_authorized_input" for g in p["gates"])
+    _both_resolvers_refuse(root, item, {}, "derived_input_not_authorized_by_gate")
+    assert P.accepted_product(root, CITY, "CP01", item, purpose="archive")["gates_unapplied"] == ["STALE-CP01.coverage"]
+    # bağlı türetilmiş yol: sürüm bayraktan önce yayımlandı, yerel yürütme yok
+    root2, data_root = tmp_path / "analysis", tmp_path / "data"
+    s2, _, kw = _published_then_run_removed(root2, data_root, store, tmp_path)
+    assert P.accepted_product(root2, CITY, "CP01", item, **kw)["source"] == "derived"
+    AcceptedRegistry(root2, "HEAT", CITY).flag_stale(s2["entry_id"], flag)
+    _both_resolvers_refuse(root2, item, kw, "derived_input_not_authorized_by_gate")
+    assert P.accepted_product(root2, CITY, "CP01", item, purpose="archive", **kw)["source"] == "derived"
+
+
+@pytest.mark.parametrize("product, code", [("CP01.unmapped", "release_not_eligible"),
+                                           ("CP00.grids", "stale_flag_unmapped"), (None, "stale_flag_unmapped")])
+def test_unmappable_persisted_stale_flag_fails_closed(store, tmp_path: Path, product, code) -> None:
+    flag = [{"product": product, "code": "upstream_stale", "detail": None}]
+    root = tmp_path / "local"
+    s = _cp01(root)
+    AcceptedRegistry(root, "HEAT", CITY).flag_stale(s["entry_id"], flag)
+    with pytest.raises(P.PackageError) as e:
+        P.plan(root, CITY, "CP01")
+    assert e.value.code == code
+    _both_resolvers_refuse(root, "coverage/summary.json", {}, code)
+    root2, data_root = tmp_path / "analysis", tmp_path / "data"
+    s2, _, kw = _published_then_run_removed(root2, data_root, store, tmp_path)
+    AcceptedRegistry(root2, "HEAT", CITY).flag_stale(s2["entry_id"], flag)
+    _both_resolvers_refuse(root2, "coverage/summary.json", kw, code)
+    with pytest.raises(P.PackageError) as e:  # arşiv amacı da kısıt kümesi kurulamadığı için reddedilir
+        P.accepted_product(root2, CITY, "CP01", "coverage/summary.json", purpose="archive", **kw)
+    assert e.value.code == code
+
+
 def test_unsafe_item_paths_are_refused(tmp_path: Path) -> None:
     root = tmp_path / "analysis"
     _cp01(root)

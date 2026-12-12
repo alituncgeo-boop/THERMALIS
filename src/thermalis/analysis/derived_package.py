@@ -16,7 +16,8 @@
   (manifest SHA = kayıt girdisi, üye SHA = manifest) varsa yerel, yoksa DATA türetilmiş sürümü (``authorized_current``,
   SHA doğrulamalı). Yerelde güncel kabul varsa türetilmiş sürüm o kabul girdisine (``entry_id`` + yürütme manifest SHA)
   bağlı olmalıdır; yerel yürütme klasörü var ama manifest yok/bozuksa geri dönüş yapılmaz. Her iki yolda aynı kapılar
-  uygulanır (çağıranın ``stale_products`` kısıtları ve bu girdi için yazılmış plan kapıları dahil):
+  uygulanır (çağıranın ``stale_products`` kısıtları, girdinin kalıcı ``stale_flags`` bayrakları ve bu girdi için
+  yazılmış plan kapıları dahil; yerel yürütme yokken bağlı türetilmiş yolda da; eşlenemeyen bayrak → ret):
   ``not_authorized_input`` analiz girdisi olarak reddedilir, ``exclude_cells`` yalnız :func:`accepted_raster` ile
   (hücreler maskelenerek) verilir.
 * Sürüm sırası: ``<N>.0.0``, N = değişmez kabul olayı sırası (kayıt sırası değil).
@@ -239,6 +240,32 @@ def _planned_input_gates(analysis_root: Path, analysis_id: str, city_id: str, ch
     return out
 
 
+def _persisted_stale_products(entry: dict[str, Any]) -> set[str]:
+    """Kayıt girdisinde kalıcı işaretlenmiş bayat ürünler (``stale_flags[].reasons[].product``). Bayatlık kabulü
+    değiştirmez ama girdi yetkisini kaldırır; çağıran bildirmese de uygulanır. Ürüne eşlenemeyen bayrak (ürünsüz
+    gerekçe, başka checkpoint'in ürünü) → kapalı-başarısız (kural uydurulmaz)."""
+    cp, out = entry["checkpoint"], set()
+    for flag in entry.get("stale_flags") or []:
+        reasons = flag.get("reasons") if isinstance(flag, dict) else None
+        if not isinstance(reasons, list) or not reasons:
+            raise PackageError("stale_flag_unmapped", {"entry_id": entry.get("entry_id"), "flag": "no_reasons"})
+        for r in reasons:
+            prod = r.get("product") if isinstance(r, dict) else None
+            if not isinstance(prod, str) or not prod.startswith(cp + "."):
+                raise PackageError("stale_flag_unmapped", {"entry_id": entry.get("entry_id"), "product": prod})
+            out.add(prod)
+    return out
+
+
+def _entry_input_gates(analysis_root: Path, analysis_id: str, city_id: str, entry: dict[str, Any],
+                       manifest_paths: set[str] | None) -> list[dict[str, Any]]:
+    """Bilinen güncel kabul girdisinin girdi kısıtları (``not_authorized_input``): kalıcı bayatlık bayrakları +
+    bu girdi için yazılmış plan kapıları. Yerel ve bağlı türetilmiş yolda aynı küme; bütünlük hatası → ret."""
+    gates = _stale_gates(entry["checkpoint"], _persisted_stale_products(entry), manifest_paths)
+    return _merge_gates(gates, _planned_input_gates(analysis_root, analysis_id, city_id, entry["checkpoint"],
+                                                    entry["entry_id"]))
+
+
 def _merge_gates(gates: list[dict[str, Any]], extra: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ids = {g["id"] for g in gates}
     return gates + [g for g in extra if g["id"] not in ids and not ids.add(g["id"])]
@@ -275,7 +302,7 @@ def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str
                   "sha256": e["manifest_sha256"], "size": (run / "manifest.json").stat().st_size})
     manifest_paths = {f["path"] for f in man["files"]}
     gates, gate_records, acc_raw = gates_for_entry(analysis_root, e, manifest_paths=manifest_paths,
-                                                   stale_products=stale_products)
+                                                   stale_products=set(stale_products) | _persisted_stale_products(e))
     acc = json.loads(acc_raw.decode("utf-8"))
     records: dict[str, bytes] = {"acceptance.json": acc_raw, **gate_records}
 
@@ -443,7 +470,10 @@ def _local(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str,
     run = _under(analysis_root, e["run_dir"])
     mp = run / "manifest.json"
     if not run.exists():
-        return {"local": None, "bind": bind}  # yerel yürütme yok → yalnız bu kabule bağlı DATA türetilmiş sürümü
+        # yerel yürütme yok → yalnız bu kabule bağlı DATA türetilmiş sürümü; girdinin kalıcı bayatlık bayrakları ve
+        # yazılmış plan kısıtları bu yolda da uygulanır (bütünlük hatası → ret)
+        return {"local": None, "bind": bind,
+                "restrictions": _entry_input_gates(analysis_root, analysis_id, city_id, e, None)}
     if not mp.is_file() or sha256_file(mp) != e["manifest_sha256"]:
         raise PackageError("local_manifest_integrity_failure", e["entry_id"])  # sessizce başka kaynağa geçilmez
     man = json.loads(mp.read_text(encoding="utf-8"))
@@ -453,9 +483,9 @@ def _local(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str,
     p = _under(run, rel)
     if not p.is_file() or sha256_file(p) != f["sha256"]:
         raise PackageError("local_product_integrity_failure", rel)  # sessizce başka kaynağa geçilmez
-    gates, gate_records, _ = gates_for_entry(analysis_root, e, manifest_paths={x["path"] for x in man["files"]},
-                                             stale_products=stale_products)
-    gates = _merge_gates(gates, _planned_input_gates(analysis_root, analysis_id, city_id, checkpoint, e["entry_id"]))
+    mpaths = {x["path"] for x in man["files"]}
+    gates, gate_records, _ = gates_for_entry(analysis_root, e, manifest_paths=mpaths, stale_products=stale_products)
+    gates = _merge_gates(gates, _entry_input_gates(analysis_root, analysis_id, city_id, e, mpaths))
     return {"local": {"entry": e, "path": p, "sha256": f["sha256"], "gates": gates, "gate_records": gate_records},
             "bind": bind}
 
@@ -486,13 +516,16 @@ def _derived_version(data_root: Path, dataset_id: str, bind: dict[str, Any] | No
     return version
 
 
-def _check_caller_stale(checkpoint: str, rel: str, stale_products: tuple[str, ...] | list[str] | set[str],
-                        purpose: str) -> None:
-    """Türetilmiş sürüm yolunda da çağıranın bayatlık kısıtları uygulanır (sürüm kapılarına ek olarak)."""
+def _check_fallback_restrictions(checkpoint: str, rel: str, stale_products: tuple[str, ...] | list[str] | set[str],
+                                 restrictions: list[dict[str, Any]], purpose: str) -> None:
+    """Türetilmiş sürüm yolunda da çağıranın bayatlık kısıtları ve bilinen güncel kabul girdisinin kısıtları (kalıcı
+    bayatlık bayrakları + yazılmış plan kapıları) uygulanır (sürüm kapılarına ek olarak)."""
     if purpose != "analysis_input":
         return
-    for g in _applicable(_stale_gates(checkpoint, stale_products, None), rel):
-        raise PackageError("derived_input_not_authorized_by_gate", g["id"])
+    gates = _merge_gates(_stale_gates(checkpoint, stale_products, None), list(restrictions))
+    for g in _applicable(gates, rel):
+        if g.get("enforcement") == "not_authorized_input":
+            raise PackageError("derived_input_not_authorized_by_gate", g["id"])
 
 
 def accepted_product(analysis_root: Path, city_id: str, checkpoint: str, item: str, *, analysis_id: str = "HEAT",
@@ -519,7 +552,7 @@ def accepted_product(analysis_root: Path, city_id: str, checkpoint: str, item: s
     if data_root is None or store is None or cache is None:
         raise PackageError("accepted_product_unavailable", "no verified local run and no DATA store configured")
     from ..cloud import derived as D
-    _check_caller_stale(checkpoint, rel, stale_products, purpose)
+    _check_fallback_restrictions(checkpoint, rel, stale_products, res.get("restrictions") or [], purpose)
     version = _derived_version(Path(data_root), dataset_id, res["bind"])
     try:
         out = D.materialize(Path(data_root), store, cache, dataset_id, version, f"scientific/{rel}", purpose=purpose)
@@ -542,7 +575,7 @@ def accepted_raster(analysis_root: Path, city_id: str, checkpoint: str, item: st
         if data_root is None or store is None or cache is None:
             raise PackageError("accepted_product_unavailable", "no verified local run and no DATA store configured")
         from ..cloud import derived as D
-        _check_caller_stale(checkpoint, rel, stale_products, "analysis_input")
+        _check_fallback_restrictions(checkpoint, rel, stale_products, res.get("restrictions") or [], "analysis_input")
         dataset_id = derived_dataset_id(analysis_id, checkpoint, city_id)
         version = _derived_version(Path(data_root), dataset_id, res["bind"])
         try:

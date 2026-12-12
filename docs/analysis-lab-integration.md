@@ -95,8 +95,29 @@ Kabul kapıları (`thermalis.analysis.heat.acceptance-gate/1`, `acceptance.py`):
 tutar; tavanı aşan statüyü ve engelli ailenin sahip onayını reddeder, kararın sınırlamalarını kayda ekler. Onay durumları:
 `PENDING_OWNER_REVIEW | OWNER_ACCEPTED_WITH_CONDITIONS | OWNER_APPROVED | OWNER_REJECTED`.
 
-**Türetilmiş ürün sözleşmesi (DATA, P1 altyapısı):** [data-architecture.md](data-architecture.md) §8a — `THERMALIS_DERIVED` koleksiyonları, `derived/` kökü, v2 işaret ve başvurular, durum/saklama defteri, kapalı-başarısız kapılı okuyucular. ANALYSIS paketleme ve tüketim çözücüsü (P2) ile canlı yayın ayrı sahip yetkisi ister.
+**Türetilmiş ürün sözleşmesi (DATA, P1 altyapısı):** [data-architecture.md](data-architecture.md) §8a — `THERMALIS_DERIVED` koleksiyonları, `derived/` kökü, v2 işaret ve başvurular, durum/saklama defteri, kapalı-başarısız kapılı okuyucular. Canlı yayın ayrı sahip yetkisi ister.
 Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
+
+**ANALYSIS paketleme ve tüketim (P2, `src/thermalis/analysis/derived_package.py`):**
+- *Paket planı* (`plan`, salt okuma): yalnız sahip kabulü almış **güncel** kayıt girdisinden. Yürütme manifesti kayıt
+  girdisindeki SHA ile, her dosya manifestle (SHA + boyut), kabul kaydı `decision_ref` SHA'sıyla, kapı hücre listesi ve
+  hücre karar dosyaları (CP01-D5) kendi SHA'larıyla doğrulanır; uymayan her şey `release_not_eligible` vb. ile reddedilir.
+  Kimlik `THERMALIS_DERIVED/<ANALİZ>_<CP>/<ŞEHİR>`; sürüm `<N>.0.0` (DATA semver sözleşmesi), `N` = checkpoint'te kabul
+  almış girdiler arasındaki sıra (kayıtta `acceptance.ordinal = a<N>`). Bileşenler: `scientific/` (yürütme + manifest),
+  `archive_figures/<pres_id>/` (kabul kaydında SHA'sı bağlı sunum paketi; başvurulu varlık içeren paket reddedilir),
+  `records/` (kabul kaydı baytları, kapılar, karar kayıtları, kayıt girdisinin değişmez kimlik alanları, soy).
+  `write_plan` yalnız-oluşturdur (aynı içerik idempotent, farklı içerik `package_plan_conflict`). Bu modül yayın yapmaz.
+- *Kapılar:* kabul kaydının `downstream_gate`'i (CP01-G1, 713 hücre) → `exclude_cells`, kapsam `scientific/lst_scene/*.tif`;
+  `CP00.crs_registry` (sahip kararıyla bayat arşiv) ve çağıranın verdiği bayat ürünler → `not_authorized_input`; dosya
+  eşlemesi bilinmeyen bayat ürün paketi uygun dışı yapar.
+- *Tek çözücü* `accepted_product` / `accepted_raster`: yerel kabul edilmiş yürütme (manifest SHA = kayıt, üye SHA = manifest)
+  varsa yerel, yoksa DATA türetilmiş sürümü (`authorized_current`, SHA doğrulamalı). İki yolda aynı kapılar: bayat ürün
+  analiz girdisi olamaz; G1 kapılı LST yalnız `accepted_raster` ile hücreler maskelenerek verilir. Yerel üye bozuksa sessizce
+  başka kaynağa geçilmez (`local_product_integrity_failure`).
+- *Kabul kaydı:* `publications[]` yalnız-ekleme (`record_publication`), kimlik özetine girmez; `publication_status` değişmez.
+- *CP01-D7:* İstanbul CP01 sabit karşılaştırma aralığı 15–55 °C ayrı karar olarak kodlandı; CP01-D4 dokunulmadan tarihsel
+  kural kanıtı olarak kalır (sunum kimliği değişmez). Teknik doğrulamada `normalization_confirmed` =
+  `APPROVED_RANGE_CONFIRMED` **veya** (`REQUIRES_OWNER_APPROVAL` ∧ D7 `ACCEPTED` ∧ onaylı aralık = D7 aralığı).
 
 ### DATA'ya iletilen CP00 bulguları (DATA sorumluluğu; ANALYSIS LAB değiştirmez)
 Tam liste ve öncelik (sahip kararı OD-8 ile onaylı): [analysis-lab/HEAT-CP00-DATA-HANDOFF.md](analysis-lab/HEAT-CP00-DATA-HANDOFF.md) (HD21 zaman

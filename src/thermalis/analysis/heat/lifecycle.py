@@ -218,11 +218,30 @@ def plan(analysis_root: Path, city_id: str, execution_mode: str, *, source: Any 
     return p
 
 
-def technical_validation(summary: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
+def normalization_confirmed(normalization: dict[str, Any] | None, decisions: dict[str, Any] | None) -> bool:
+    """CP01-D7: kural aralığı onaylı aralığa eşitse (``APPROVED_RANGE_CONFIRMED``) veya kayıt ``REQUIRES_OWNER_APPROVAL``
+    olup kabul edilmiş CP01-D7 sabit aralığı kaydın onaylı aralığına birebir eşitse doğrulanmıştır. Başka her durum
+    (D7 yok/kabul edilmemiş, aralık farklı, bilinmeyen durum) doğrulanmamıştır."""
+    n = normalization or {}
+    if n.get("status") == "APPROVED_RANGE_CONFIRMED":
+        return True
+    if n.get("status") != "REQUIRES_OWNER_APPROVAL":
+        return False
+    d7 = ((decisions or {}).get("decisions") or {}).get("CP01-D7") or {}
+    try:
+        fixed = [float(x) for x in d7.get("range_degC") or []]
+        approved = [float(x) for x in n.get("approved_range_degC") or []]
+    except (TypeError, ValueError):
+        return False
+    return d7.get("status") == "ACCEPTED" and len(fixed) == 2 and fixed == approved
+
+
+def technical_validation(summary: dict[str, Any], record: dict[str, Any],
+                         decisions: dict[str, Any] | None = None) -> dict[str, Any]:
     checks = {"run_technical_pass": summary.get("implementation_acceptance") == "TECHNICAL_PASS",
               "production_mode": summary.get("production_mode") == "production",
               "maps_valid": bool(record.get("maps_valid")),
-              "normalization_confirmed": (record.get("normalization") or {}).get("status") == "APPROVED_RANGE_CONFIRMED"}
+              "normalization_confirmed": normalization_confirmed(record.get("normalization"), decisions)}
     return {"passed": all(checks.values()), "checks": checks,
             "presentation_id": record.get("presentation_id"),
             "review_required": [r["test_id"] for r in summary.get("review_required") or []]}
@@ -250,7 +269,7 @@ def register_candidate(analysis_root: Path, city_id: str, run: Path, record: dic
                      production_mode=summary.get("production_mode"),
                      origin={"kind": "run", "presentation_id": record.get("presentation_id"),
                              "execution_mode": summary.get("execution_mode")}, by=by, channel=channel)
-    tv = technical_validation(summary, record)
+    tv = technical_validation(summary, record, C1.load_cp01_decisions(city_id))
     if e["state"] == "candidate":
         e = reg.technically_validate(e["entry_id"], passed=tv["passed"], evidence=tv, by="system")
     return {"entry": e, "technical_validation": tv}

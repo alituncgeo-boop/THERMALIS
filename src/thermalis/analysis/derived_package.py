@@ -1,0 +1,497 @@
+"""ANALYSIS → DATA türetilmiş sürüm entegrasyonu (P2): kabul kaydından değişmez paket planı ve tek çözücü.
+
+* :func:`plan` — sahip kabulü almış GÜNCEL kayıt girdisinden (``accepted_results.json``) salt okuma ile türetilmiş sürüm
+  planı kurar: yürütme manifesti kayıt girdisindeki SHA-256 ile eşit olmalı, her dosya manifestteki SHA/boyutla
+  doğrulanır; kabul kaydı (``decision_ref`` SHA'sı), kapı hücre listeleri, sahip karar kayıtları ve hücre dosyaları SHA
+  ile bağlanır. Eşleşmeyen veya eksik her şey → :class:`PackageError` (``release_not_eligible``…); tahmin yok.
+* Kapılar (DATA sözleşmesi ``thermalis.derived-gates/1``):
+  - kabul kaydındaki ``downstream_gate`` (ör. CP01-G1, 713 hücre) → ``exclude_cells`` (yalnız :data:`GATE_SCOPES`
+    içinde tanımlı katmanlara; tanımsız kapsam → ret);
+  - bayat ürünler (sahip kararıyla her zaman bayat: ``CP00.crs_registry``; ayrıca çağıranın verdiği güncel bayatlık
+    bulguları) → ``not_authorized_input``. Dosya eşlemesi bilinmeyen bayat ürün → paket uygun değil.
+* :func:`write_plan` — planı yalnız-oluştur yazar (aynı içerik → idempotent, farklı içerik → çakışma).
+* :func:`release_inputs` — plandan DATA ``derived.publish`` girdileri (dosyalar + kayıt baytları; yeniden doğrulamalı).
+  Bu modül YAYIN YAPMAZ; canlı yayın ayrı sahip yetkisi ister.
+* :func:`accepted_product` / :func:`accepted_raster` — analiz tüketimi için tek çözücü: yerel kabul edilmiş yürütme
+  (manifest SHA = kayıt girdisi, üye SHA = manifest) varsa yerel, yoksa DATA türetilmiş sürümü (``authorized_current``,
+  SHA doğrulamalı). Her iki yolda aynı kapılar uygulanır: ``not_authorized_input`` analiz girdisi olarak reddedilir,
+  ``exclude_cells`` yalnız :func:`accepted_raster` ile (hücreler maskelenerek) verilir.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+from collections import Counter
+from importlib import resources as _res
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from . import fsutil
+from .accepted import ACCEPTED_STATES, IDENTITY_FIELDS, AcceptedRegistry
+from .heat.contracts import canonical_json, fingerprint, sha256_file
+
+PLAN_SCHEMA = "thermalis.analysis.derived-package-plan/1"
+PURPOSES = ("analysis_input", "archive")
+CITY_RE = re.compile(r"^[a-z0-9_]+$")
+ACCESS_RANK = {"SYNTHETIC": 0, "PUBLIC": 0, "RESTRICTED": 1}
+
+# Kabul kaydı kapılarının uygulandığı katmanlar (paket içi yol kalıpları). CP01-G1: "Q0-valid LST" gözlemleri.
+GATE_SCOPES: dict[str, tuple[str, ...]] = {"CP01": ("scientific/lst_scene/*.tif",)}
+# Sahip kararı (türetilmiş veri mimari kararı 3, 2026-12-09): bayat arşiv olarak pakette kalır, girdi olarak reddedilir.
+ALWAYS_STALE: dict[str, tuple[str, ...]] = {"CP00": ("CP00.crs_registry",)}
+# Bayat ürün → yürütme dosyaları (yalnız açıkça bilinen eşlemeler; bilinmeyen eşleme → paket uygun değil).
+STALE_PRODUCT_FILES: dict[str, tuple[str, ...]] = {"CP00.crs_registry": ("evidence/crs_registry.json",)}
+# Paketlenen sahip karar kayıtları (git'teki içerik; SHA soy kaydına girer).
+DECISION_RECORDS: dict[str, tuple[str, ...]] = {"CP00": ("{city}.json",), "CP01": ("{city}.json", "{city}_cp01.json")}
+# Checkpoint başına bağlı hücre geçersizleştirme kararları (karar kaydındaki ``products[].cells_file``).
+CELL_DECISIONS: dict[str, tuple[str, ...]] = {"CP01": ("CP01-D5",)}
+
+
+class PackageError(RuntimeError):
+    def __init__(self, code: str, detail: Any = None):
+        super().__init__(f"{code}: {detail}" if detail is not None else code)
+        self.code, self.detail = code, detail
+
+
+# ---- yardımcılar -----------------------------------------------------------------------------------------------
+def derived_dataset_id(analysis_id: str, checkpoint: str, city_id: str) -> str:
+    if not CITY_RE.fullmatch(city_id or "") or not re.fullmatch(r"[A-Z0-9]+", analysis_id or "") \
+            or not re.fullmatch(r"CP[0-9]{2}", checkpoint or ""):
+        raise PackageError("invalid_package_identity", {"analysis_id": analysis_id, "checkpoint": checkpoint, "city_id": city_id})
+    return f"THERMALIS_DERIVED/{analysis_id}_{checkpoint}/{city_id.upper()}"
+
+
+def _safe_rel(rel: str) -> str:
+    if not isinstance(rel, str) or not rel or "\\" in rel or ":" in rel:
+        raise PackageError("unsafe_path", rel)
+    if rel.startswith("/") or any(part in ("", ".", "..") for part in rel.split("/")):
+        raise PackageError("unsafe_path", rel)
+    return rel
+
+
+def _under(root: Path, rel: str) -> Path:
+    return Path(root).joinpath(*_safe_rel(rel).split("/"))
+
+
+def _read_bound(analysis_root: Path, path: str, sha256: str, what: str) -> bytes:
+    p = _under(analysis_root, path)
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        raise PackageError("bound_file_missing", {"what": what, "path": path}) from None
+    if fingerprint_bytes(raw) != sha256:
+        raise PackageError("bound_file_sha_mismatch", {"what": what, "path": path})
+    return raw
+
+
+def fingerprint_bytes(raw: bytes) -> str:
+    import hashlib
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _decision_ref(entry: dict[str, Any]) -> tuple[str, str]:
+    ref = ((entry.get("owner_decision") or {}).get("decision_ref") or "")
+    m = re.fullmatch(r"(.+)#sha256=([0-9a-f]{64})", ref)
+    if not m:
+        raise PackageError("release_not_eligible", "acceptance_decision_ref_unbound")
+    return m.group(1), m.group(2)
+
+
+def _decision_resource(name: str) -> bytes:
+    return (_res.files("thermalis.analysis.heat") / "resources" / "owner_decisions" / name).read_bytes()
+
+
+def _json_bytes(value: Any) -> bytes:
+    return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode("utf-8")
+
+
+def _current_entry(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str) -> dict[str, Any]:
+    e = AcceptedRegistry(analysis_root, analysis_id, city_id).current(checkpoint)
+    if e is None:
+        raise PackageError("release_not_eligible", "no_current_acceptance")
+    if e["state"] not in ACCEPTED_STATES:
+        raise PackageError("release_not_eligible", f"state:{e['state']}")
+    return e
+
+
+def _verified_manifest(run: Path, expected_sha: str) -> dict[str, Any]:
+    p = run / "manifest.json"
+    if not p.is_file() or sha256_file(p) != expected_sha:
+        raise PackageError("release_not_eligible", "run_manifest_mismatch")
+    man = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(man.get("files"), list):
+        raise PackageError("release_not_eligible", "run_manifest_unreadable")
+    return man
+
+
+def _acceptance_ordinal(analysis_root: Path, analysis_id: str, city_id: str, entry: dict[str, Any]) -> int:
+    """N: girdinin, checkpoint'te sahip kabulü almış girdiler arasındaki sırası (kayıt sırası; kararlı). Etiket ``a<N>``;
+    DATA sürüm sözleşmesi semver istediğinden sürüm ``<N>.0.0``."""
+    accepted = [x["entry_id"] for x in AcceptedRegistry(analysis_root, analysis_id, city_id).entries(entry["checkpoint"])
+                if x["state"] in ACCEPTED_STATES + ("superseded",)]
+    return accepted.index(entry["entry_id"]) + 1
+
+
+# ---- kapılar ----------------------------------------------------------------------------------------------------
+def _cell_gate(analysis_root: Path, checkpoint: str, dg: dict[str, Any]) -> tuple[dict[str, Any], str, bytes]:
+    gid, cf = dg.get("id"), dg.get("cells_file") or {}
+    if not gid or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(gid)) or len(cf.get("sha256") or "") != 64:
+        raise PackageError("gate_record_invalid", gid)
+    scope = GATE_SCOPES.get(checkpoint)
+    if not scope:
+        raise PackageError("gate_scope_unknown", {"gate": gid, "checkpoint": checkpoint})
+    raw = _read_bound(analysis_root, cf["path"], cf["sha256"], f"gate:{gid}")
+    reader = csv.DictReader(io.StringIO(raw.decode("utf-8")))
+    if not reader.fieldnames or not {"product_id", "row", "col"} <= set(reader.fieldnames):
+        raise PackageError("gate_cells_unreadable", gid)
+    rows = list(reader)
+    per = Counter(r["product_id"] for r in rows)
+    if dg.get("cells_total") is not None and len(rows) != int(dg["cells_total"]):
+        raise PackageError("gate_cells_count_mismatch", {"gate": gid, "rows": len(rows), "recorded": dg["cells_total"]})
+    if dg.get("per_product") is not None and dict(per) != {k: int(v) for k, v in dg["per_product"].items()}:
+        raise PackageError("gate_cells_count_mismatch", {"gate": gid, "per_product": dict(per)})
+    name = f"gates/{gid}.csv"
+    gate = {"id": gid, "enforcement": "exclude_cells", "applies_to": list(scope), "key": "stem",
+            "cells": {"path": f"records/{name}", "sha256": cf["sha256"]}, "rule": dg.get("rule"),
+            "cells_total": len(rows), "grid_id": dg.get("grid_id")}
+    return gate, name, raw
+
+
+def gates_for_entry(analysis_root: Path, entry: dict[str, Any], *, manifest_paths: set[str],
+                    stale_products: tuple[str, ...] | list[str] | set[str] = ()) -> tuple[list[dict[str, Any]], dict[str, bytes], bytes]:
+    """Kayıt girdisinin kapıları + kapı kayıt baytları + kabul kaydı baytları (hepsi SHA bağlı)."""
+    cp = entry["checkpoint"]
+    acc_path, acc_sha = _decision_ref(entry)
+    acc_raw = _read_bound(analysis_root, acc_path, acc_sha, "acceptance_record")
+    acc = json.loads(acc_raw.decode("utf-8"))
+    dgs = acc.get("downstream_gate") or []
+    dgs = [dgs] if isinstance(dgs, dict) else list(dgs)
+    gates, records = [], {}
+    for dg in dgs:
+        g, name, raw = _cell_gate(analysis_root, cp, dg)
+        gates.append(g)
+        records[name] = raw
+    stale = sorted(set(ALWAYS_STALE.get(cp, ())) | {p for p in stale_products if p.startswith(cp + ".")})
+    for prod in stale:
+        files = STALE_PRODUCT_FILES.get(prod)
+        if not files:
+            raise PackageError("release_not_eligible", f"stale_product_unmapped:{prod}")
+        missing = [f for f in files if f not in manifest_paths]
+        if missing:
+            raise PackageError("release_not_eligible", f"stale_product_files_missing:{prod}")
+        gates.append({"id": f"STALE-{prod}", "enforcement": "not_authorized_input",
+                      "applies_to": [f"scientific/{f}" for f in files],
+                      "rule": f"{prod} is stale; archived for provenance only and never a current analysis input"})
+    return gates, records, acc_raw
+
+
+# ---- plan --------------------------------------------------------------------------------------------------------
+def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str = "HEAT", verify_files: bool = True,
+         stale_products: tuple[str, ...] | list[str] | set[str] = ()) -> dict[str, Any]:
+    """Salt okuma paket planı. ``_records`` (bayt) anahtarı plan kimliğine ve yazılan plana girmez."""
+    from ..cloud import derived as D
+
+    analysis_root = Path(analysis_root)
+    dataset_id = derived_dataset_id(analysis_id, checkpoint, city_id)
+    e = _current_entry(analysis_root, analysis_id, city_id, checkpoint)
+    run = _under(analysis_root, e["run_dir"])
+    man = _verified_manifest(run, e["manifest_sha256"])
+    files: list[dict[str, Any]] = []
+
+    def add(component: str, base: Path, base_rel: str, entries: list[dict[str, Any]]) -> None:
+        for f in entries:
+            rel = _safe_rel(f["path"])
+            p = _under(base, rel)
+            size = f.get("bytes", f.get("size"))
+            if not p.is_file() or (size is not None and p.stat().st_size != int(size)):
+                raise PackageError("release_not_eligible", f"file_missing_or_size:{base_rel}/{rel}")
+            if verify_files and sha256_file(p) != f["sha256"]:
+                raise PackageError("release_not_eligible", f"file_sha_mismatch:{base_rel}/{rel}")
+            files.append({"relpath": f"{component}/{rel}", "source": f"{base_rel}/{rel}", "sha256": f["sha256"],
+                          "size": p.stat().st_size})
+
+    run_rel = _safe_rel(e["run_dir"])
+    add("scientific", run, run_rel, man["files"])
+    files.append({"relpath": "scientific/manifest.json", "source": f"{run_rel}/manifest.json",
+                  "sha256": e["manifest_sha256"], "size": (run / "manifest.json").stat().st_size})
+    manifest_paths = {f["path"] for f in man["files"]}
+    gates, gate_records, acc_raw = gates_for_entry(analysis_root, e, manifest_paths=manifest_paths,
+                                                   stale_products=stale_products)
+    acc = json.loads(acc_raw.decode("utf-8"))
+    records: dict[str, bytes] = {"acceptance.json": acc_raw, **gate_records}
+
+    # sunum (gözlem arşivi figürleri) — yalnız kayıt girdisinin bağlı olduğu, SHA'sı kabul kaydında olan paket
+    pres_ids: list[str] = []
+    pres_id = (e.get("origin") or {}).get("presentation_id")
+    pres_sha = None
+    if pres_id:
+        rec_pres = acc.get("presentation") or {}
+        if rec_pres.get("presentation_id") != pres_id or len(rec_pres.get("manifest_sha256") or "") != 64:
+            raise PackageError("release_not_eligible", "presentation_not_bound_by_acceptance")
+        if not re.fullmatch(r"pres-[0-9a-f]{16}", pres_id):
+            raise PackageError("unsafe_path", pres_id)
+        pres_rel = f"{analysis_id}/{city_id}/{checkpoint}/presentations/{e['run_id']}/{pres_id}"
+        pres = _under(analysis_root, pres_rel)
+        pman = _verified_manifest(pres, rec_pres["manifest_sha256"])
+        if pman.get("referenced_files"):
+            raise PackageError("release_not_eligible", "presentation_references_unsupported")
+        add(f"archive_figures/{pres_id}", pres, pres_rel, pman["files"])
+        files.append({"relpath": f"archive_figures/{pres_id}/manifest.json", "source": f"{pres_rel}/manifest.json",
+                      "sha256": rec_pres["manifest_sha256"], "size": (pres / "manifest.json").stat().st_size})
+        pres_ids, pres_sha = [pres_id], rec_pres["manifest_sha256"]
+
+    # sahip karar kayıtları + bağlı hücre karar dosyaları
+    decision_shas: dict[str, str] = {}
+    decisions_cp: dict[str, Any] = {}
+    for tmpl in DECISION_RECORDS.get(checkpoint, ()):
+        name = tmpl.format(city=city_id)
+        try:
+            raw = _decision_resource(name)
+        except OSError:
+            raise PackageError("release_not_eligible", f"owner_decision_record_missing:{name}") from None
+        records[f"owner_decisions/{name}"] = raw
+        decision_shas[name] = fingerprint_bytes(raw)
+        if name.endswith("_cp01.json"):
+            decisions_cp = json.loads(raw.decode("utf-8"))
+    for did in CELL_DECISIONS.get(checkpoint, ()):
+        d = (decisions_cp.get("decisions") or {}).get(did)
+        if not d or d.get("status") != "ACCEPTED":
+            raise PackageError("release_not_eligible", f"cell_decision_missing:{did}")
+        for prod in d.get("products") or []:
+            cf = prod.get("cells_file") or {}
+            raw = _read_bound(analysis_root, cf.get("path", ""), cf.get("sha256", ""), f"{did}:{prod.get('product_id')}")
+            records[f"decisions/{did}/{PurePosixPath(cf['path']).name}"] = raw
+
+    # erişim sınıfı: en kısıtlayıcı (manifest ``derived_access`` + sonuç kayıtları); bilinmeyen → ret
+    classes = [(man.get("derived_access") or {}).get("classification")]
+    results_path = run / "evidence" / "results.json"
+    result_ids: list[str] = []
+    if "evidence/results.json" in manifest_paths:
+        for r in json.loads(results_path.read_text(encoding="utf-8")).get("records") or []:
+            classes.append((r.get("derived_access") or {}).get("classification"))
+            if r.get("result_id"):
+                result_ids.append(r["result_id"])
+    classes = [c for c in classes if c is not None]
+    if not classes or any(c not in ACCESS_RANK for c in classes):
+        raise PackageError("release_not_eligible", f"access_class_unknown:{sorted(set(map(str, classes)))}")
+    access_class = max(classes, key=lambda c: ACCESS_RANK[c])
+
+    ordinal = _acceptance_ordinal(analysis_root, analysis_id, city_id, e)
+    version = f"{ordinal}.0.0"
+    d7 = (decisions_cp.get("decisions") or {}).get("CP01-D7") if checkpoint == "CP01" else None
+    display = ({"approved_range_degC": [float(x) for x in d7["range_degC"]], "decision": "CP01-D7", "display_only": True}
+               if d7 and d7.get("status") == "ACCEPTED" else None)
+    od = e.get("owner_decision") or {}
+    derived = {"schema": D.DERIVED_SCHEMA, "dataset_id": dataset_id, "version": version, "kind": "scientific_derived",
+               "analysis_id": analysis_id, "checkpoint": checkpoint, "city_id": city_id,
+               "acceptance": {"state": e["state"], "entry_id": e["entry_id"], "ordinal": f"a{ordinal}",
+                              "decision_ref": od.get("decision_ref"),
+                              "decided_at": od.get("decided_at"), "status": acc.get("status")},
+               "identities": {"scientific_result_ids": sorted(result_ids),
+                              "computation_fingerprints": sorted(e.get("computation_fingerprints") or []),
+                              "presentation_ids": pres_ids, "run_id": e["run_id"],
+                              "run_manifest_sha256": e["manifest_sha256"], "presentation_manifest_sha256": pres_sha},
+               "display": display, "limitations": list(od.get("limitations") or e.get("limitations") or [])}
+    records.update({
+        "derived.json": _json_bytes(derived),
+        "version.json": _json_bytes({"dataset_id": dataset_id, "version": version, "entry_id": e["entry_id"]}),
+        "lineage.json": _json_bytes({"inputs": e.get("inputs") or [], "implementation": e.get("implementation"),
+                                     "implementation_version": e.get("implementation_version"),
+                                     "method_sha256": e.get("method_sha256"),
+                                     "code_commit": (acc.get("accepted_run") or {}).get("code_commit"),
+                                     "basis": e.get("basis"), "owner_decision_records_sha256": decision_shas}),
+        "quality.json": _json_bytes({"state": e["state"], "limitations": derived["limitations"],
+                                     "gates": [g["id"] for g in gates]}),
+        "integrity.json": _json_bytes({"run_manifest_sha256": e["manifest_sha256"],
+                                       "presentation_manifest_sha256": pres_sha, "files": len(files),
+                                       "bytes": sum(f["size"] for f in files)}),
+        # yalnız değişmez kimlik alanları + kabul kararı (olay/yayın listeleri planı değiştirmesin)
+        "registry_entry.json": _json_bytes({**{k: e.get(k) for k in IDENTITY_FIELDS}, "state": e["state"],
+                                            "owner_decision": e.get("owner_decision"),
+                                            "identity_sha256": e.get("identity_sha256")}),
+        "gates.json": _json_bytes({"schema": D.GATES_SCHEMA, "gates": gates}),
+    })
+    D.validate_records(dataset_id, version, records, [f["relpath"] for f in files])
+
+    inv: dict[str, dict[str, int]] = {}
+    for f in files:
+        comp = f["relpath"].split("/", 1)[0]
+        s = inv.setdefault(comp, {"files": 0, "bytes": 0})
+        s["files"] += 1
+        s["bytes"] += f["size"]
+    inv["records"] = {"files": len(records), "bytes": sum(len(b) for b in records.values())}
+    out = {"schema": PLAN_SCHEMA, "dataset_id": dataset_id, "version": version, "access_class": access_class,
+           "analysis_id": analysis_id, "city_id": city_id, "checkpoint": checkpoint, "entry_id": e["entry_id"],
+           "run_id": e["run_id"], "verified_file_sha256": bool(verify_files),
+           "files": sorted(files, key=lambda f: f["relpath"]),
+           "records": {k: {"sha256": fingerprint_bytes(v), "size": len(v)} for k, v in sorted(records.items())},
+           "gates": gates, "inventory": inv,
+           "total": {"files": len(files) + len(records), "bytes": sum(s["bytes"] for s in inv.values())},
+           "publication": "NOT_AUTHORIZED"}
+    out["plan_sha256"] = fingerprint(out)
+    out["_records"] = records
+    return out
+
+
+def public_plan(p: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in p.items() if not k.startswith("_")}
+
+
+def write_plan(analysis_root: Path, p: dict[str, Any]) -> Path:
+    """Planı yalnız-oluştur yazar: ``<analiz>/<şehir>/registry/package_plans/<checkpoint>-<sürüm>.json``."""
+    body = public_plan(p)
+    if fingerprint({k: v for k, v in body.items() if k != "plan_sha256"}) != body.get("plan_sha256"):
+        raise PackageError("package_plan_integrity_failure")
+    folder = Path(analysis_root) / p["analysis_id"] / p["city_id"] / "registry" / "package_plans"
+    path = folder / f"{p['checkpoint']}-{p['version']}.json"
+    folder.mkdir(parents=True, exist_ok=True)
+    with fsutil.locked(folder / ".package_plans.lock", "package-plan", timeout_s=30.0):
+        old = fsutil.read_json(path)
+        if old is not None:
+            if old.get("plan_sha256") != body["plan_sha256"]:
+                raise PackageError("package_plan_conflict", path.name)
+            return path
+        fsutil.atomic_write_json(path, body, sort_keys=True)
+    return path
+
+
+def release_inputs(analysis_root: Path, p: dict[str, Any]) -> tuple[list[Any], dict[str, bytes]]:
+    """Plandan ``derived.publish`` girdileri. Kayıt baytları planla yeniden doğrulanır; dosyalar yayında tam
+    SHA ile doğrulanır (``publish_release``)."""
+    from ..objectstore.publication import ReleaseFile
+
+    records = p.get("_records") or {}
+    if set(records) != set(p["records"]) or any(fingerprint_bytes(records[k]) != v["sha256"] for k, v in p["records"].items()):
+        raise PackageError("package_records_mismatch")
+    files = [ReleaseFile(f["relpath"], _under(analysis_root, f["source"]), f["sha256"], f["size"]) for f in p["files"]]
+    return files, dict(records)
+
+
+# ---- tüketim: tek çözücü -----------------------------------------------------------------------------------------
+def _local(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str, rel: str) -> dict[str, Any] | None:
+    reg = AcceptedRegistry(analysis_root, analysis_id, city_id)
+    if not reg.path.is_file():
+        return None
+    e = reg.current(checkpoint)
+    if e is None or e["state"] not in ACCEPTED_STATES:
+        return None
+    run = _under(analysis_root, e["run_dir"])
+    mp = run / "manifest.json"
+    if not mp.is_file() or sha256_file(mp) != e["manifest_sha256"]:
+        return None  # yerel yürütme yok veya kabul edilenle aynı değil → DATA türetilmiş sürümü
+    man = json.loads(mp.read_text(encoding="utf-8"))
+    f = next((x for x in man["files"] if x["path"] == rel), None)
+    if f is None:
+        raise PackageError("accepted_product_member_not_found", rel)
+    p = _under(run, rel)
+    if not p.is_file() or sha256_file(p) != f["sha256"]:
+        raise PackageError("local_product_integrity_failure", rel)  # sessizce başka kaynağa geçilmez
+    gates, gate_records, _ = gates_for_entry(analysis_root, e, manifest_paths={x["path"] for x in man["files"]})
+    return {"entry": e, "path": p, "sha256": f["sha256"], "gates": gates, "gate_records": gate_records}
+
+
+def _applicable(gates: list[dict[str, Any]], rel: str) -> list[dict[str, Any]]:
+    from ..cloud import derived as D
+    return D.gates_for(gates, f"scientific/{rel}")
+
+
+def _derived_version(data_root: Path, dataset_id: str) -> str:
+    from ..cloud import derived as D
+    cur = [r for r in D.list_releases(data_root) if r.get("dataset_id") == dataset_id and r.get("status") == "authorized_current"]
+    if not cur:
+        raise PackageError("accepted_product_unavailable", f"no authorized_current derived release of {dataset_id}")
+    if len(cur) > 1:
+        raise PackageError("accepted_product_ambiguous", sorted(r["version"] for r in cur))
+    return cur[0]["version"]
+
+
+def accepted_product(analysis_root: Path, city_id: str, checkpoint: str, item: str, *, analysis_id: str = "HEAT",
+                     purpose: str = "analysis_input", data_root: Path | None = None, store: Any = None,
+                     cache: Any = None) -> dict[str, Any]:
+    """Kabul edilmiş bir ürün üyesinin (yürütmeye göre yol, ör. ``lst_scene/<ürün>.tif``) doğrulanmış yolu."""
+    if purpose not in PURPOSES:
+        raise PackageError("invalid_read_purpose", purpose)
+    rel = _safe_rel(item)
+    loc = _local(Path(analysis_root), analysis_id, city_id, checkpoint, rel)
+    dataset_id = derived_dataset_id(analysis_id, checkpoint, city_id)
+    if loc is not None:
+        app = _applicable(loc["gates"], rel)
+        if purpose == "analysis_input":
+            for g in app:
+                if g["enforcement"] == "not_authorized_input":
+                    raise PackageError("derived_input_not_authorized_by_gate", g["id"])
+                raise PackageError("derived_gate_requires_gated_reader", g["id"])
+        return {"source": "local", "path": str(loc["path"]), "sha256": loc["sha256"], "entry_id": loc["entry"]["entry_id"],
+                "dataset_id": dataset_id, "purpose": purpose, "authorized_input": purpose == "analysis_input",
+                "gates_unapplied": [g["id"] for g in app] if purpose == "archive" else []}
+    if data_root is None or store is None or cache is None:
+        raise PackageError("accepted_product_unavailable", "no verified local run and no DATA store configured")
+    from ..cloud import derived as D
+    version = _derived_version(Path(data_root), dataset_id)
+    try:
+        out = D.materialize(Path(data_root), store, cache, dataset_id, version, f"scientific/{rel}", purpose=purpose)
+    except D.DerivedError as exc:
+        raise PackageError(exc.code, exc.detail) from None
+    return {"source": "derived", "dataset_id": dataset_id, "version": version, **out}
+
+
+def accepted_raster(analysis_root: Path, city_id: str, checkpoint: str, item: str, *, analysis_id: str = "HEAT",
+                    data_root: Path | None = None, store: Any = None, cache: Any = None):
+    """Analiz girdisi raster: ``exclude_cells`` kapıları uygulanmış maskeli dizi (yerel veya türetilmiş sürüm)."""
+    import numpy as np
+    from osgeo import gdal
+
+    rel = _safe_rel(item)
+    loc = _local(Path(analysis_root), analysis_id, city_id, checkpoint, rel)
+    if loc is None:
+        if data_root is None or store is None or cache is None:
+            raise PackageError("accepted_product_unavailable", "no verified local run and no DATA store configured")
+        from ..cloud import derived as D
+        dataset_id = derived_dataset_id(analysis_id, checkpoint, city_id)
+        version = _derived_version(Path(data_root), dataset_id)
+        try:
+            arr, meta = D.read_raster(Path(data_root), store, cache, dataset_id, version, f"scientific/{rel}")
+        except D.DerivedError as exc:
+            raise PackageError(exc.code, exc.detail) from None
+        return arr, {"source": "derived", "dataset_id": dataset_id, "version": version, **meta}
+    app = _applicable(loc["gates"], rel)
+    for g in app:
+        if g["enforcement"] == "not_authorized_input":
+            raise PackageError("derived_input_not_authorized_by_gate", g["id"])
+    gdal.UseExceptions()
+    ds = gdal.Open(str(loc["path"]))
+    try:
+        if app and ds.RasterCount != 1:
+            raise PackageError("derived_gate_unsupported_raster_layout", f"bands={ds.RasterCount}")
+        b = ds.GetRasterBand(1)
+        arr = b.ReadAsArray()
+        nodata = b.GetNoDataValue()
+        mask = np.zeros(arr.shape, dtype=bool)
+        if not b.GetMaskFlags() & gdal.GMF_ALL_VALID:
+            mask |= b.GetMaskBand().ReadAsArray() == 0
+    finally:
+        ds = None
+    if nodata is not None:
+        mask |= arr == nodata
+    if np.issubdtype(arr.dtype, np.floating):
+        mask |= np.isnan(arr)
+    stem = rel.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    applied = []
+    for g in app:
+        raw = loc["gate_records"][g["cells"]["path"][len("records/"):]]
+        cells = [(int(r["row"]), int(r["col"])) for r in csv.DictReader(io.StringIO(raw.decode("utf-8")))
+                 if r["product_id"] == stem]
+        if any(not (0 <= y < arr.shape[0] and 0 <= x < arr.shape[1]) for y, x in cells):
+            raise PackageError("derived_gate_cells_out_of_bounds", g["id"])
+        for y, x in cells:
+            mask[y, x] = True
+        applied.append({"id": g["id"], "cells": len(cells)})
+    return np.ma.MaskedArray(arr, mask=mask), {"source": "local", "entry_id": loc["entry"]["entry_id"],
+                                              "gates_applied": applied, "relpath": rel}
+
+
+__all__ = ["PackageError", "derived_dataset_id", "plan", "public_plan", "write_plan", "release_inputs",
+           "accepted_product", "accepted_raster", "gates_for_entry", "canonical_json"]

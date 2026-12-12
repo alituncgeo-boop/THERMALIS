@@ -5,11 +5,13 @@
  "checkpoint": "CP01",
  "decided_at": "2026-12-08",
  "decided_by": "owner",
- "record_version": 2,
+ "record_version": 3,
  "revisions": [
   {"version": 1, "decided_at": "2026-12-07", "git_commit": "700e5d4df5333ef868c59a2a81290d86354c07ea", "note": "CP01-D1..D4 as used by production run cp01-20261208T062931Z-2210aa"},
   {"version": 2, "decided_at": "2026-12-08", "basis": "THERMALIS owner decisions after the targeted sub-zero / 2023-06-16 investigation (2026-12-08)",
-   "changes": ["CP01-D2: second exact product excluded (LC09_L2SP_180031_20230616_20230618_02_T1, excluded_products[1]); 2013-06-28 exclusion retained", "CP01-D5: new cell-level owner invalidation for two retained products", "CP01-D6: v7 cartographic design and its documented non-blocking warnings accepted"]}
+   "changes": ["CP01-D2: second exact product excluded (LC09_L2SP_180031_20230616_20230618_02_T1, excluded_products[1]); 2013-06-28 exclusion retained", "CP01-D5: new cell-level owner invalidation for two retained products", "CP01-D6: v7 cartographic design and its documented non-blocking warnings accepted"]},
+  {"version": 3, "decided_at": "2026-12-09", "basis": "owner CP01 acceptance record HEAT/istanbul/CP01/closure/cp01-acceptance-2026-12-09.json (sha256 dd25aae3171f0aba012edd7aca6fd259a809c33cc04e8ef23c2d2ba473257e2c, normalization_decision) and the owner-approved derived-data architecture decision 4 (2026-12-09)",
+   "changes": ["CP01-D7: fixed Istanbul CP01 comparison display range 15-55 degC encoded as its own decision; CP01-D4 left byte-identical as historical rule evidence (it is bound into the presentation identity)"]}
  ],
  "basis": {
   "directive": "THERMALIS ANALYSIS - Permanent Scientific Execution Architecture & CP01 Production Readiness (2026-12-07), section 9-11",
@@ -132,6 +134,19 @@
    "decision": "the v7 cartographic design is accepted together with its documented non-blocking warnings (labels_unplaced: optional water names BOGAZ/HALIC; reduction_to_297mm_min_font 5.94)",
    "scope_note": "design acceptance only; not scientific acceptance of a CP01 result and not publication authorization",
    "limitations": []
+  },
+  "CP01-D7": {
+   "status": "ACCEPTED",
+   "subject": "fixed Istanbul CP01 comparison display range",
+   "decided_at": "2026-12-09",
+   "decision": "15-55 degC is the fixed comparison display range for all Istanbul CP01 LST maps, retained even when the CP01-D4 rule yields a narrower range on the current scene set; display only (GeoTIFF values never altered)",
+   "range_degC": [15, 55],
+   "relation_to_CP01-D4": "CP01-D4 stays unchanged as the historical rule and evidence; a normalization record whose status is REQUIRES_OWNER_APPROVAL is confirmed only if its approved range equals this range",
+   "evidence": [
+    {"path": "HEAT/istanbul/CP01/closure/cp01-acceptance-2026-12-09.json", "sha256": "dd25aae3171f0aba012edd7aca6fd259a809c33cc04e8ef23c2d2ba473257e2c"}
+   ],
+   "change_policy": "a different fixed range requires a new owner decision; production never changes it by itself",
+   "limitations": ["15-55 degC is not the narrowest histogram-derived range for the accepted 79-scene set (rule: 20-55 degC)"]
   }
  }
 }

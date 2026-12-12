@@ -8,7 +8,8 @@ Yer: ``<analysis_root>/<ANALİZ>/<şehir>/registry/accepted_results.json`` (şem
   (süreçler arası özel kilit + isteğe bağlı ``expected_version`` karşılaştırması).
 * Girdiler yalnız eklenir; kimlik alanları (çalıştırma, manifest SHA, yöntem sürümü, girdiler, sınırlılıklar, bağımlılık
   temeli) oluşturulduktan sonra değişmez ve ``identity_sha256`` ile her yüklemede doğrulanır. Değişebilen tek alanlar
-  ``state``, ``owner_decision``, ``events`` (yalnız ekleme) ve ``stale_flags`` (yalnız ekleme).
+  ``state``, ``owner_decision``, ``events`` (yalnız ekleme), ``stale_flags`` (yalnız ekleme) ve ``publications``
+  (yalnız ekleme; türetilmiş DATA sürümleri, ``record_publication``).
 * Onaylanmamış bir yürütme güncel kabulü ASLA kendiliğinden değiştirmez: ``current`` yalnız sahip kabulüyle değişir.
 * Kabul, yayından ayrıdır: ``publication_status`` her zaman ayrı alandır ve bu modül onu değiştirmez.
 """
@@ -215,6 +216,32 @@ class AcceptedRegistry:
                                              for r in reasons)).encode()).hexdigest()
             if not any(f["key"] == key for f in e["stale_flags"]):
                 e["stale_flags"].append({"at": fsutil.now_utc(), "by": by, "key": key, "reasons": reasons})
+            return e
+        return self._mutate(fn)
+
+    def record_publication(self, entry_id: str, *, dataset_id: str, version: str, release_id: str, provider: str,
+                           bucket: str, published_at: str, by: str, channel: str | None = None) -> dict[str, Any]:
+        """Doğrulanmış (commit'li) bir türetilmiş sürümü girdiye bağlar: ``publications[]`` yalnız-eklemedir ve
+        kimlik özetine girmez. Yalnız kabul edilmiş güncel/kabul edilmiş girdiye; aynı sürüm iki kez eklenmez
+        (aynı ``release_id`` → idempotent, farklı → çakışma). ``publication_status`` alanı bu modülde değişmez."""
+        if len(release_id or "") != 64 or not dataset_id or not version or not by:
+            raise RegistryError("publication_identity_required")
+
+        def fn(reg: dict[str, Any]) -> dict[str, Any]:
+            e = self._find(reg, entry_id)
+            if e["state"] not in ACCEPTED_STATES:
+                raise RegistryError("publication_requires_accepted_entry", e["state"])
+            pubs = e.setdefault("publications", [])
+            old = next((p for p in pubs if (p["dataset_id"], p["version"]) == (dataset_id, version)), None)
+            if old is not None:
+                if old["release_id"] != release_id:
+                    raise RegistryError("publication_conflict", {"dataset_id": dataset_id, "version": version})
+                return e
+            pubs.append({"dataset_id": dataset_id, "version": version, "release_id": release_id,
+                         "destination": {"provider": provider, "bucket": bucket}, "published_at": published_at,
+                         "recorded_by": by, "recorded_at": fsutil.now_utc()})
+            self._event(e, reg, e["state"], by, channel, "derived release recorded",
+                        publication={"dataset_id": dataset_id, "version": version, "release_id": release_id})
             return e
         return self._mutate(fn)
 

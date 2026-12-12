@@ -11,6 +11,8 @@
     bulguları) → ``not_authorized_input``. Dosya eşlemesi bilinmeyen bayat ürün → paket uygun değil.
 * :func:`write_plan` — planı yalnız-oluştur yazar (aynı içerik → idempotent, farklı içerik → çakışma).
 * :func:`release_inputs` — plandan DATA ``derived.publish`` girdileri (dosyalar + kayıt baytları; yeniden doğrulamalı).
+  Plan bütünlüğü, planın güncel kabul girdisine ait olması ve o girdinin bilinen kısıtlarını (kalıcı bayraklar +
+  kaydedilmiş plan kapıları) birebir içermesi zorunludur. :func:`plan` kaydedilmiş plan kısıtlarını korur.
   Bu modül YAYIN YAPMAZ; canlı yayın ayrı sahip yetkisi ister.
 * :func:`accepted_product` / :func:`accepted_raster` — analiz tüketimi için tek çözücü: yerel kabul edilmiş yürütme
   (manifest SHA = kayıt girdisi, üye SHA = manifest) varsa yerel, yoksa DATA türetilmiş sürümü (``authorized_current``,
@@ -271,6 +273,31 @@ def _merge_gates(gates: list[dict[str, Any]], extra: list[dict[str, Any]]) -> li
     return gates + [g for g in extra if g["id"] not in ids and not ids.add(g["id"])]
 
 
+def _saved_plan_gates(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str, entry_id: str,
+                      manifest_paths: set[str]) -> list[dict[str, Any]]:
+    """Planlamada korunacak kaydedilmiş plan kısıtları: hedefleri yürütme manifestinde bulunmalıdır; aynı kimlikli
+    ama farklı içerikli kısıtlar sonradan çakışma denetiminde reddedilir (:func:`_require_restrictions`)."""
+    out = _planned_input_gates(analysis_root, analysis_id, city_id, checkpoint, entry_id)
+    for g in out:
+        targets = g.get("applies_to") or []
+        if not targets or any(not t.startswith("scientific/") or t[len("scientific/"):] not in manifest_paths
+                              for t in targets):
+            raise PackageError("release_not_eligible", f"saved_restriction_files_missing:{g.get('id')}")
+    return out
+
+
+def _require_restrictions(gates: list[dict[str, Any]], required: list[dict[str, Any]]) -> None:
+    """Bilinen kısıtların her biri kapı listesinde birebir bulunmalı: eksik → ``package_plan_restrictions_missing``,
+    aynı kimlik farklı içerik → ``package_plan_restriction_conflict`` (kapalı-başarısız)."""
+    by_id = {g.get("id"): g for g in gates}
+    conflict = sorted(g["id"] for g in required if g["id"] in by_id and by_id[g["id"]] != g)
+    if conflict:
+        raise PackageError("package_plan_restriction_conflict", conflict)
+    missing = sorted(g["id"] for g in required if g["id"] not in by_id)
+    if missing:
+        raise PackageError("package_plan_restrictions_missing", missing)
+
+
 # ---- plan --------------------------------------------------------------------------------------------------------
 def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str = "HEAT", verify_files: bool = True,
          stale_products: tuple[str, ...] | list[str] | set[str] = ()) -> dict[str, Any]:
@@ -303,6 +330,10 @@ def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str
     manifest_paths = {f["path"] for f in man["files"]}
     gates, gate_records, acc_raw = gates_for_entry(analysis_root, e, manifest_paths=manifest_paths,
                                                    stale_products=set(stale_products) | _persisted_stale_products(e))
+    # bu girdi için kaydedilmiş planların kısıtları yeni planda korunur (çağıran vermese de; bozuk plan → ret)
+    saved = _saved_plan_gates(analysis_root, analysis_id, city_id, checkpoint, e["entry_id"], manifest_paths)
+    gates = _merge_gates(gates, saved)
+    _require_restrictions(gates, saved)  # aynı kimlik farklı içerik → çakışma
     acc = json.loads(acc_raw.decode("utf-8"))
     records: dict[str, bytes] = {"acceptance.json": acc_raw, **gate_records}
 
@@ -443,12 +474,27 @@ def write_plan(analysis_root: Path, p: dict[str, Any]) -> Path:
 
 def release_inputs(analysis_root: Path, p: dict[str, Any]) -> tuple[list[Any], dict[str, bytes]]:
     """Plandan ``derived.publish`` girdileri. Kayıt baytları planla yeniden doğrulanır; dosyalar yayında tam
-    SHA ile doğrulanır (``publish_release``)."""
+    SHA ile doğrulanır (``publish_release``). Önce plan bütünlüğü doğrulanır; plan hâlâ güncel kabul girdisine ait
+    olmalı ve o girdinin bilinen kısıtlarını (kalıcı bayatlık bayrakları + kaydedilmiş plan kapıları) birebir
+    içermelidir — eski/kısıtsız bellek içi plan yayın girdisi üretemez."""
     from ..objectstore.publication import ReleaseFile
 
+    body = public_plan(p)
+    if fingerprint({k: v for k, v in body.items() if k != "plan_sha256"}) != body.get("plan_sha256"):
+        raise PackageError("package_plan_integrity_failure")
     records = p.get("_records") or {}
     if set(records) != set(p["records"]) or any(fingerprint_bytes(records[k]) != v["sha256"] for k, v in p["records"].items()):
         raise PackageError("package_records_mismatch")
+    try:
+        rec_gates = json.loads(records["gates.json"].decode("utf-8")).get("gates")
+    except (KeyError, ValueError, AttributeError):
+        raise PackageError("package_records_mismatch", "gates.json") from None
+    if rec_gates != p["gates"]:
+        raise PackageError("package_records_mismatch", "gates.json")
+    e = _current_entry(Path(analysis_root), p["analysis_id"], p["city_id"], p["checkpoint"])
+    if e["entry_id"] != p["entry_id"]:
+        raise PackageError("package_plan_not_current", {"plan_entry_id": p["entry_id"], "current_entry_id": e["entry_id"]})
+    _require_restrictions(p["gates"], _entry_input_gates(Path(analysis_root), p["analysis_id"], p["city_id"], e, None))
     files = [ReleaseFile(f["relpath"], _under(analysis_root, f["source"]), f["sha256"], f["size"]) for f in p["files"]]
     return files, dict(records)
 
@@ -517,15 +563,15 @@ def _derived_version(data_root: Path, dataset_id: str, bind: dict[str, Any] | No
 
 
 def _check_fallback_restrictions(checkpoint: str, rel: str, stale_products: tuple[str, ...] | list[str] | set[str],
-                                 restrictions: list[dict[str, Any]], purpose: str) -> None:
+                                 restrictions: list[dict[str, Any]], purpose: str) -> list[str]:
     """Türetilmiş sürüm yolunda da çağıranın bayatlık kısıtları ve bilinen güncel kabul girdisinin kısıtları (kalıcı
-    bayatlık bayrakları + yazılmış plan kapıları) uygulanır (sürüm kapılarına ek olarak)."""
-    if purpose != "analysis_input":
-        return
+    bayatlık bayrakları + yazılmış plan kapıları) uygulanır (sürüm kapılarına ek olarak). ``archive`` amacında
+    uygulanmaz ama üyeye uyan yerel kısıtların kimlikleri döner (meta veride açıkça bildirilir)."""
     gates = _merge_gates(_stale_gates(checkpoint, stale_products, None), list(restrictions))
-    for g in _applicable(gates, rel):
-        if g.get("enforcement") == "not_authorized_input":
-            raise PackageError("derived_input_not_authorized_by_gate", g["id"])
+    app = [g["id"] for g in _applicable(gates, rel) if g.get("enforcement") == "not_authorized_input"]
+    if purpose == "analysis_input" and app:
+        raise PackageError("derived_input_not_authorized_by_gate", app[0])
+    return app
 
 
 def accepted_product(analysis_root: Path, city_id: str, checkpoint: str, item: str, *, analysis_id: str = "HEAT",
@@ -552,13 +598,17 @@ def accepted_product(analysis_root: Path, city_id: str, checkpoint: str, item: s
     if data_root is None or store is None or cache is None:
         raise PackageError("accepted_product_unavailable", "no verified local run and no DATA store configured")
     from ..cloud import derived as D
-    _check_fallback_restrictions(checkpoint, rel, stale_products, res.get("restrictions") or [], purpose)
+    local_only = _check_fallback_restrictions(checkpoint, rel, stale_products, res.get("restrictions") or [], purpose)
     version = _derived_version(Path(data_root), dataset_id, res["bind"])
     try:
         out = D.materialize(Path(data_root), store, cache, dataset_id, version, f"scientific/{rel}", purpose=purpose)
     except D.DerivedError as exc:
         raise PackageError(exc.code, exc.detail) from None
-    return {"source": "derived", "dataset_id": dataset_id, "version": version, **out}
+    # arşiv okumasında sürüm kapılarına ek olarak uygulanmayan yerel kısıtlar da açıkça listelenir
+    out["gates_unapplied"] = list(out.get("gates_unapplied") or []) + [g for g in local_only
+                                                                         if g not in (out.get("gates_unapplied") or [])]
+    return {"source": "derived", "dataset_id": dataset_id, "version": version, **out,
+            "local_restrictions_unapplied": local_only}
 
 
 def accepted_raster(analysis_root: Path, city_id: str, checkpoint: str, item: str, *, analysis_id: str = "HEAT",

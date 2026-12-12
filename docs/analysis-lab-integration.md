@@ -120,7 +120,13 @@ Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
   kısıtları, bilinen güncel kabul girdisinin kalıcı `stale_flags[].reasons[].product` bayrakları ve bu girdi için yazılmış
   plan(lar)ın `not_authorized_input` kapıları planlamada ve her iki yolda (yerel yürütme yokken bağlı türetilmiş yol dahil)
   uygulanır; bütünlüğü bozuk plan → `package_plan_integrity_failure`, ürüne/dosyaya eşlenemeyen bayrak → ret
-  (`stale_flag_unmapped` / `release_not_eligible`). `archive` amacı kapıları uygulamadan listeler.
+  (`stale_flag_unmapped` / `release_not_eligible`). `archive` amacı kapıları uygulamadan listeler (türetilmiş yolda
+  sürüm kapılarına ek olarak uyan yerel kısıtlar `gates_unapplied` ve `local_restrictions_unapplied` içinde).
+- *Yayın girdileri* (`release_inputs`): `plan` aynı girdi için kaydedilmiş planların kısıtlarını yeni planda korur
+  (aynı kimlik farklı içerik → `package_plan_restriction_conflict`). `release_inputs` önce plan bütünlüğünü
+  (`package_plan_integrity_failure`), planın hâlâ güncel kabul girdisine ait olduğunu (`package_plan_not_current`) ve
+  girdinin bilinen kısıtlarını (kalıcı bayraklar + kaydedilmiş plan kapıları) birebir içerdiğini
+  (`package_plan_restrictions_missing`) doğrular; bozuk kayıtlı plan da reddedilir.
 - *Kabul kaydı:* `publications[]` yalnız-ekleme (`record_publication`), kimlik özetine girmez; `publication_status` değişmez.
 - *CP01-D7:* İstanbul CP01 sabit karşılaştırma aralığı 15–55 °C ayrı karar olarak kodlandı; CP01-D4 dokunulmadan tarihsel
   kural kanıtı olarak kalır (sunum kimliği değişmez). Teknik doğrulamada `normalization_confirmed` =

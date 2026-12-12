@@ -387,6 +387,8 @@ def test_bound_fallback_enforces_saved_plan_restrictions(store, tmp_path: Path, 
     _both_resolvers_refuse(root, item, kw, "derived_input_not_authorized_by_gate")
     arch = P.accepted_product(root, CITY, "CP01", item, purpose="archive", **kw)
     assert arch["source"] == "derived" and arch["purpose"] == "archive"
+    # arşiv meta verisi uygulanmayan yerel kısıtı açıkça bildirir (yokmuş gibi göstermez)
+    assert arch["local_restrictions_unapplied"] == ["STALE-CP01.coverage"] and "STALE-CP01.coverage" in arch["gates_unapplied"]
     # kısıtsız üye etkilenmez
     assert P.accepted_product(root, CITY, "CP01", "evidence/results.json", **kw)["source"] == "derived"
     # imzasız kısıt silme → bütünlük hatası (geri dönüş yolunda da)
@@ -414,7 +416,76 @@ def test_persisted_stale_flags_restrict_planning_and_both_paths(store, tmp_path:
     assert P.accepted_product(root2, CITY, "CP01", item, **kw)["source"] == "derived"
     AcceptedRegistry(root2, "HEAT", CITY).flag_stale(s2["entry_id"], flag)
     _both_resolvers_refuse(root2, item, kw, "derived_input_not_authorized_by_gate")
-    assert P.accepted_product(root2, CITY, "CP01", item, purpose="archive", **kw)["source"] == "derived"
+    arch = P.accepted_product(root2, CITY, "CP01", item, purpose="archive", **kw)
+    assert arch["source"] == "derived" and arch["local_restrictions_unapplied"] == ["STALE-CP01.coverage"]
+
+
+def test_saved_plan_restrictions_survive_replanning_and_gate_release_inputs(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "analysis"
+    monkeypatch.setitem(P.STALE_PRODUCT_FILES, "CP01.coverage", ("coverage/summary.json",))
+    monkeypatch.setitem(P.STALE_PRODUCT_FILES, "CP01.results", ("evidence/results.json",))
+    s = _cp01(root)
+    old = P.plan(root, CITY, "CP01")  # kısıtsız bellek içi plan
+    path = P.write_plan(root, P.plan(root, CITY, "CP01", stale_products=["CP01.coverage"]))
+    # sonraki plan çağıran kısıtı olmadan da kaydedilmiş kısıtı korur; yayın girdileri üretilebilir
+    new = P.plan(root, CITY, "CP01")
+    assert any(g["id"] == "STALE-CP01.coverage" for g in new["gates"])
+    assert any(g["id"] == "STALE-CP01.coverage" for g in json.loads(new["_records"]["gates.json"])["gates"])
+    assert P.write_plan(root, new) == path  # aynı içerik → idempotent
+    P.release_inputs(root, new)
+    # eski kısıtsız plan, kaydedilmiş kısıtı atlayan yayın girdisi üretemez
+    with pytest.raises(P.PackageError) as e:
+        P.release_inputs(root, old)
+    assert e.value.code == "package_plan_restrictions_missing"
+    # bellek içi plan sonrası kalıcı bayatlık bayrağı kaydedilirse aynı plan reddedilir; yeni plan bayrağı içerir
+    AcceptedRegistry(root, "HEAT", CITY).flag_stale(s["entry_id"], [{"product": "CP01.results", "code": "upstream_stale",
+                                                                     "detail": None}])
+    with pytest.raises(P.PackageError) as e:
+        P.release_inputs(root, new)
+    assert e.value.code == "package_plan_restrictions_missing"
+    cur = P.plan(root, CITY, "CP01")
+    assert {"STALE-CP01.coverage", "STALE-CP01.results"} <= {g["id"] for g in cur["gates"]}
+    P.release_inputs(root, cur)
+    # plan kimliği bozulursa / kısıt yeniden imzalanarak plandan silinirse → ret
+    with pytest.raises(P.PackageError) as e:
+        P.release_inputs(root, {**cur, "gates": [g for g in cur["gates"] if g["id"] != "STALE-CP01.results"]})
+    assert e.value.code == "package_plan_integrity_failure"
+    forged = {**cur, "gates": [g for g in cur["gates"] if g["id"] != "STALE-CP01.results"]}
+    forged["plan_sha256"] = fingerprint({k: v for k, v in P.public_plan(forged).items() if k != "plan_sha256"})
+    with pytest.raises(P.PackageError) as e:
+        P.release_inputs(root, forged)
+    assert e.value.code == "package_records_mismatch"
+    # kaydedilmiş plan bozulursa planlama ve yayın girdileri reddedilir
+    good = path.read_bytes()
+    body = json.loads(good)
+    body["gates"] = [g for g in body["gates"] if g["id"] != "STALE-CP01.coverage"]
+    path.write_text(json.dumps(body), encoding="utf-8")
+    for call in (lambda: P.plan(root, CITY, "CP01"), lambda: P.release_inputs(root, cur)):
+        with pytest.raises(P.PackageError) as e:
+            call()
+        assert e.value.code == "package_plan_integrity_failure"
+    path.write_bytes(good)
+    # aynı kimlikli ama farklı içerikli (geçerli imzalı) kaydedilmiş kısıt → çakışma
+    clash = {**json.loads(good), "version": "9.0.0",
+             "gates": [{"id": "STALE-CP01.coverage", "enforcement": "not_authorized_input",
+                        "applies_to": ["scientific/evidence/results.json"], "rule": "x"}]}
+    clash.pop("plan_sha256")
+    clash["plan_sha256"] = fingerprint(clash)
+    (path.parent / "CP01-9.0.0.json").write_text(json.dumps(clash), encoding="utf-8")
+    with pytest.raises(P.PackageError) as e:
+        P.plan(root, CITY, "CP01")
+    assert e.value.code == "package_plan_restriction_conflict"
+
+
+def test_release_inputs_refuse_plan_of_non_current_entry(tmp_path: Path) -> None:
+    root = tmp_path / "analysis"
+    _cp01(root)
+    pa = P.plan(root, CITY, "CP01")
+    b = _cp01(root, accept=False, run_id="cp01-20261209T000000Z-bbbbbb")
+    _accept(root, b["entry_id"], b["decision_ref"])  # A'nın yerini B alır
+    with pytest.raises(P.PackageError) as e:
+        P.release_inputs(root, pa)
+    assert e.value.code == "package_plan_not_current"
 
 
 @pytest.mark.parametrize("product, code", [("CP01.unmapped", "release_not_eligible"),

@@ -266,6 +266,31 @@ def test_read_api_exposes_no_storage_keys(tmp_path: Path, monkeypatch) -> None:
     assert "derived/" not in d.text and "referenced_prefixes" not in d.text
     assert client.get("/api/data/v1/derived/release", params={"id": DS, "version": "9.9.9"}).status_code == 404
     assert client.get("/api/data/v1/derived/release", params={"id": "../x", "version": "1.0.0"}).status_code == 404
+    # doğrulanamayan yansı: depolama yolu olmadan, ayırt edilebilir güvenli kimlikle listelenir
+    p = D.mirror_folder(root, DS, "1.0.0") / "records" / "gates" / "G1.csv"
+    os.chmod(p, 0o666)
+    p.write_bytes(CELLS + b"SCENE_A,1,1,0\n")
+    resp = client.get("/api/data/v1/derived")
+    assert resp.json()["releases"] == [{"problem": "derived_mirror_tampered", "release_ref": f"{DS}@1.0.0"}]
+    assert "derived/" not in resp.text
+
+
+@pytest.mark.parametrize("commit", [
+    None, "x", [], {}, {"dataset_id": DS}, {"dataset_id": DS, "version": 1},
+    {"dataset_id": "derived/SYN_CP01/TESTKENT/1.0.0", "version": "1.0.0"},
+    {"dataset_id": "THERMALIS_DERIVED/../TESTKENT", "version": "1.0.0"},
+    {"dataset_id": SRC, "version": "1.0.0"},
+    {"dataset_id": DS, "version": "../../etc"},
+    {"dataset_id": DS, "version": "1.0.0/payload"},
+    {"dataset_id": DS, "version": ""},
+])
+def test_problem_ref_rejects_malformed_marker(commit) -> None:
+    # doğrulanamayan işaretten keyfi metin (depolama yolu dahil) API'ye sızmaz
+    assert D._problem_ref(commit) is None
+
+
+def test_problem_ref_accepts_canonical_identity() -> None:
+    assert D._problem_ref({"dataset_id": DS, "version": "1.0.0"}) == f"{DS}@1.0.0"
 
 DS2 = "THERMALIS_DERIVED/SYN_CP02/TESTKENT"
 

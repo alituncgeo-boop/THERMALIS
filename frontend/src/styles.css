@@ -691,3 +691,13 @@ th.num .sort-button { justify-content: flex-end; width: 100%; }
 .heat-gallery figure { margin: 0; }
 .heat-gallery img { width: 100%; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
 .heat-grid progress { display: block; width: 100%; margin-top: 4px; }
+
+/* ---------- türetilmiş veri sekmesi (P3) ---------- */
+.catalog-kind { margin-bottom: 14px; }
+.derived-table .link-button { margin-left: 0; text-align: left; font-size: 0.84rem; }
+.derived-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ws-tabs.compact { margin: 12px 0 4px; }
+.ws-tabs.compact button { padding: 6px 12px; font-size: 0.84rem; }
+.derived-detail .small-title { margin: 18px 0 0; font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+.derived-raw { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }.derived-table th, .derived-table td { white-space: nowrap; }
+.derived-detail-head .group-title .cell-muted { text-transform: none; letter-spacing: 0; }

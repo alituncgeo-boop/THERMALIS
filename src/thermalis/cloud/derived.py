@@ -634,13 +634,34 @@ def list_releases(data_root: Path) -> list[dict[str, Any]]:
     for loc_path in sorted(root.rglob(LOCATION_NAME)) if root.is_dir() else []:
         if any(part.startswith(".tmp-") for part in loc_path.parts):
             continue
+        commit: Any = None
         try:
-            loc = read_json(loc_path)
+            read_json(loc_path)
             commit = json.loads((loc_path.parent / COMMIT_NAME).read_text(encoding="utf-8"))
             out.append(describe(data_root, commit["dataset_id"], commit["version"]))
-        except (OSError, ValueError, KeyError, DerivedError) as exc:
-            out.append({"location": str(loc_path.parent.relative_to(root)), "problem": getattr(exc, "code", type(exc).__name__)})
+        except (OSError, ValueError, KeyError, TypeError, DerivedError) as exc:
+            out.append({"location": str(loc_path.parent.relative_to(root)), "problem": getattr(exc, "code", type(exc).__name__),
+                        "release_ref": _problem_ref(commit)})
     return out
+
+
+def _problem_ref(commit: Any) -> str | None:
+    """Doğrulanamayan yansı için yalnız gösterim amaçlı kimlik (``<dataset_id>@<version>``); depolama yolu içermez.
+
+    Doğrulanmamış işaretten okunur; kimlik ve sürüm mevcut kanonik türetilmiş sürüm sözleşmesine (``THERMALIS_DERIVED``
+    kimliği, sürüm biçimi, geçerli depolama anahtarı) uymuyorsa ya da okunamıyorsa ``None`` (arayüz "tanımlanamadı"
+    gösterir); doğrulanmamış serbest metin API'ye aktarılmaz."""
+    if not isinstance(commit, dict):
+        return None
+    ds, ver = commit.get("dataset_id"), commit.get("version")
+    if not (isinstance(ds, str) and isinstance(ver, str)):
+        return None
+    try:
+        _segments(ds)
+        release_prefix(ds, ver)
+    except (DerivedError, PublicationError, ValueError):
+        return None
+    return f"{ds}@{ver}"
 
 
 def describe(data_root: Path, dataset_id: str, version: str, *, detail: bool = False) -> dict[str, Any]:

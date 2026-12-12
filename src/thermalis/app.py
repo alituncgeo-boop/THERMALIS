@@ -512,6 +512,26 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
         except collections.NotFound as exc:
             raise _error(404, "collection_not_found") from exc
 
+    # ---- Türetilmiş bilimsel veri (yalnız okuma; yansıdan, kapalı-başarısız doğrulamayla; yol/anahtar/önek yok) ------
+    def _public_derived(d: dict) -> dict:
+        return {k: v for k, v in d.items() if k not in ("referenced_prefixes", "location")}
+
+    @app.get("/api/data/v1/derived")
+    def v1_derived() -> dict:
+        from .cloud import derived
+
+        return {"releases": [_public_derived(d) for d in derived.list_releases(_root())]}
+
+    @app.get("/api/data/v1/derived/release")
+    def v1_derived_release(id: str, version: str) -> dict:
+        from .cloud import derived
+
+        try:
+            return _public_derived(derived.describe(_root(), id, version, detail=True))
+        except derived.DerivedError as exc:
+            not_found = ("derived_release_not_synced", "invalid_derived_dataset_id", "invalid_derived_version")
+            raise _error(404 if exc.code in not_found else 409, exc.code) from exc
+
     # ---- Analiz etiketleri (ANALYSIS LAB keşif sözleşmesi; okuma açık, değişiklik yetkili yerel kanal ister) ----------
     @app.get("/api/data/v1/analyses")
     def v1_analyses() -> dict:

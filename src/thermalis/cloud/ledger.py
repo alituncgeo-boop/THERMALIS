@@ -8,6 +8,8 @@ Değişmez sürüm içeriğine dokunmadan kalıcı olması gereken bilimsel ve i
     state/ledger/reverifications/<özet>.json          yeniden doğrulama geçmişi
     state/ledger/analysis_tags/<kimlik>.json          analiz tanımları ve koleksiyon ilişkileri (ekle/değiştir/kaldır olayları)
     state/ledger/authority/<kimlik>.json              sürüm başına yetkili kaynak kararları (r2 | local; geri alma dahil)
+    state/ledger/derived_status/<kimlik>.json         türetilmiş sürüm durumu (authorized_current | superseded | stale | …)
+    state/ledger/retention_holds/<kimlik>.json        başvurulan commit'li öneklerin saklama tutmaları
 
 Kurallar:
 - Her girdi yalnız-oluştur (``If-None-Match: *``) yazılır; aynı kimlikle farklı içerik çakışmadır, üzerine yazılmaz.
@@ -29,7 +31,8 @@ from ..objectstore.errors import AlreadyExists, StorageError
 from ..storage import write_json_atomic
 
 PREFIX = "state/ledger/"
-STREAMS = ("metadata_revisions", "authorizations", "semantic_verifications", "reverifications", "authority", "analysis_tags")
+STREAMS = ("metadata_revisions", "authorizations", "semantic_verifications", "reverifications", "authority", "analysis_tags",
+           "derived_status", "retention_holds")
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
 

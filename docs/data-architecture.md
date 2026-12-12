@@ -34,7 +34,7 @@ state/ledger/<akış>/<kimlik>.json                        bulut defteri (yalnı
 
 ### Bulut defteri akışları (`src/thermalis/cloud/ledger.py: STREAMS`)
 
-`metadata_revisions`, `authorizations`, `semantic_verifications`, `reverifications`, `authority`, `analysis_tags`.
+`metadata_revisions`, `authorizations`, `semantic_verifications`, `reverifications`, `authority`, `analysis_tags`, `derived_status`, `retention_holds` (§8a).
 
 ### Yerel katalog yeniden kurulumu
 
@@ -121,6 +121,26 @@ başına zincir başı; içerik özeti tutmayan girdi uygulanmaz. Fonksiyonlar: 
 `collections_by_analysis`, `history`, `push`. Tanımlı analiz: **HEAT** ("Kentsel Isı Analizi" / "Urban Heat Analysis",
 üst modül `ANALYSIS_LAB`) — 10/10 koleksiyon. Sözleşme: [analysis-lab-integration.md](analysis-lab-integration.md).
 
+## 8a. Türetilmiş bilimsel veri sürümleri (P1: altyapı uygulandı; canlı yayın yok)
+
+`src/thermalis/cloud/derived.py` + `objectstore/publication.py`. Kabul edilmiş analiz çıktıları için kalıcı, değişmez
+sürüm sözleşmesi; tüm analizler, checkpoint'ler ve şehirler için ortak.
+
+| Konu | Sözleşme |
+| --- | --- |
+| Kimlik ve kök | koleksiyon `THERMALIS_DERIVED/<ANALİZ_CHECKPOINT>/<YER>` (ör. `THERMALIS_DERIVED/HEAT_CP01/ISTANBUL`), semver sürüm; kök kimlikten türetilir: `derived/<SEG>/<SEG>/<sürüm>/`. Kaynak sürümler (`releases/`, işaret v1) **değişmedi**. |
+| Kimlikler | koleksiyon (`dataset_id`), bilimsel sonuç (`derived.json → identities`), sunum (`identities.presentation_ids`), sürüm (`release_id` = `_COMMIT.json` kanonik SHA-256). |
+| İşaret v2 | `thermalis.release-commit/2`: `objects` (fiziksel), `references` (başka commit'li sürümün aynı SHA-256+boyutlu fiziksel nesnesi; hedef erişim sınıfı başvurandan kısıtlı olamaz; hedef baştan sona okunarak doğrulanır), `retention.referenced_prefixes`. Eski okuyucular yalnız `objects`'i görür. |
+| Zorunlu kayıtlar | `version`, `quality`, `integrity`, `derived` (`thermalis.derived-release/1`, `kind: scientific_derived`, kabul: durum + kayıt girdisi + `decision_ref`), `lineage`, `gates` (`thermalis.derived-gates/1`); RESTRICTED için `THERMALIS_AUTHORIZATION.json` kapsayan etkin operatör yetkisinden (`cloud_storage`) türetilir. |
+| Bileşen sınıfları | `payload/scientific/…`, `payload/archive_figures/…`, `payload/records/…`; yetkili yayın figürleri ayrı tür (burada reddedilir). |
+| Geçişler | commit → defter (`retention_holds`, `derived_status`) → `catalog/derived/…` girdisi → yansı (`data/_cloud/derived/…`). Defter girdileri commit'li kayıtlardan deterministik türetilir; aynı `operation_id` ile yeniden yayın veya `reconcile()` eksik adımı tamamlar. Durum kaydı olmayan sürüm `unverified`. |
+| Durum | `derived_status` (yalnız ekleme): `authorized_current` yalnız commit'li kabulden; `superseded` (yeni kabul edilmiş sürüm), `stale`/`revoked` (`mark_status`, karar kimliğiyle), `historical`. Öncelik: revoked > stale > historical > superseded > authorized_current; `superseded` yalnız daha önce commit'li kabulle `authorized_current` olmuş sürüm için geçerlidir (kabul edilmemiş eski sürüm `historical` kalır). **Yetkili görünüm (`Authority`):** her okuma ve yayın kararı, paylaşılan defterde **listelenen** `derived_status` ve `authorizations` girdilerinden verilir (kayıtlı SHA-256, şema ve içerik kimliği doğrulanır; bozuk/eksik yerel kopya onarılır); yalnız yerelde duran izin verici satır (kabul veya yetki) yetkili değildir; yerel bekleyen **kısıtlayıcı** kararlar (durum, yetki geri alma) uygulanır. Defter listelenemez/okunamaz veya biçimsiz girdi varsa `derived_status_unverifiable` / `derived_authorization_unverifiable` ile reddedilir. RESTRICTED yayın (`cloud_storage`), kendi kısıtlı üyesi ve kısıtlı başvuru hedefi (`scientific_analysis_internal`) yetkileri aynı görünümle denetlenir. Yetki kaydı içerik kimliğinin yanında yapısal olarak da doğrulanır (`grants.is_well_formed`: işlem/hedef/veri seti listeleri, kanıt türü, özet biçimi); biçimsiz kayıt yetki vermez. Türetilmiş sürümlerin doğrulanmış paket bildirim özeti olmadığından `manifest_sha256`'ya bağlı yetki kapsamı türetilmiş kararlarda kapsamaz (kapalı-başarısız); bağsız dataset/version kapsamı geçerlidir. Kaynak okuyucuların yetki davranışı değişmedi. `revoked` sürümün kendi üyeleri de (arşiv dahil) verilmez. |
+| Saklama | Depo arayüzünde silme yolu yoktur; başvurulan önekler işarette ve `retention_holds` defterinde kayıtlıdır; `referencing_releases()` / `holds_on()` herhangi bir süre sonu/silme kuralından önce zorunlu denetimdir. R2 yaşam döngüsü kuralları `releases/` ve `derived/` öneklerini kapsamamalıdır; **bu, her canlı türetilmiş yayından önce zorunlu doğrulama kapısıdır** (yetkili depolama oturumuyla; doğrulanmadan canlı yayın yapılmaz). |
+| Okuyucular | `materialize()` (ham üye) ve `read_raster()` (kapılı maskeli dizi), yerel `LocalBackend` ve R2 için aynı yol; kapalı-başarısız: yansı/işaret/kayıt SHA'sı, `authorized_current` (analiz girdisi), `scientific_analysis_internal` yetkisi (RESTRICTED), başvuru hedefinin commit'li kalması, kapıların okunup uygulanabilmesi. `exclude_cells` kapılı üye ham olarak analiz girdisi verilmez; `not_authorized_input` hiç verilmez; `archive` amacı açık `authorized_input: false` / `gates_unapplied` ile. Başvuru hedefin yetkisini ve kapılarını aşamaz: kısıtlı hedef **hedef sürüm** için `scientific_analysis_internal` yetkisi ister (yayında ve arşiv dahil her okumada); türetilmiş hedefte kapılı nesneye başvuru reddedilir; türetilmiş hedefin **tüketim anındaki** durumu uygulanır (analiz girdisi: hedef `authorized_current` veya `superseded`; `stale`/`historical`/`unverified` ret; `revoked` arşiv dahil her amaçta ret; arşiv sonucu `reference_target_status` bildirir; bayat/iptal hedefe yeni başvuru yayımlanamaz); başvuru yalnız fiziksel nesneye çözülür (zincir yok); kaynak erişimcileri (`access.py`) yalnız `data/datasets/` dizinini çözer, türetilmiş yansıya ulaşmaz. Desteklenmeyen biçimdeki kapılı üye analiz girdisi olarak verilmez; `exclude_cells` yalnız tek bantlı raster ve bant 1 için uygulanır, çok bantlı kapılı raster reddedilir. |
+| API | `GET /api/data/v1/derived`, `GET /api/data/v1/derived/release?id=&version=` (yalnız okuma; yol/anahtar/önek yok). |
+
+Uygulanmadı (ayrı yetki): ANALYSIS paket planlayıcı ve `accepted_product` çözücüsü (P2), arayüz sekmeleri (P3), canlı
+CP00/CP01 yayını.
 ## 9. Kod haritası
 
 | Yol | İçerik |
@@ -134,7 +154,7 @@ başına zincir başı; içerik özeti tutmayan girdi uygulanmaz. Fonksiyonlar: 
 | `src/thermalis/data/{temporal,semantics,revisions}.py` | Zaman girdileri, anlamsal doğrulama zinciri, metadata düzeltmeleri |
 | `src/thermalis/data/formats/` | `raster.py`, `tabular.py`, `tar_index.py`, `zip_index.py`, `landsat.py`, `preflight.py` |
 | `src/thermalis/data/presentation/catalog_presentation.json` | TR/EN sunum başlıkları, temalar, sınırlamalar |
-| `src/thermalis/cloud/` | `catalog_sync`, `ledger`, `access`, `authority`, `grants`, `authorization`, `direct` (doğrudan yayın), `intake`, `migrate` |
+| `src/thermalis/cloud/` | `catalog_sync`, `ledger`, `derived` (türetilmiş sürümler), `access`, `authority`, `grants`, `authorization`, `direct` (doğrudan yayın), `intake`, `migrate` |
 | `src/thermalis/objectstore/` | `ObjectStore` arayüzü, `s3.py` (R2), `local.py`, `publication.py`, `cache.py`, `credentials.py` |
 | `frontend/src/pages/` | `DataWorkspace.tsx`, `CollectionDetail.tsx`, `AnalysisTags.tsx`, `catalogModel.ts`, `modules.tsx` |
 | `tests/` | `test_catalog_collections`, `test_analysis_tags`, `test_data_hardening`, `test_raster_collections`, `test_source_bundles`, `test_objectstore_*`, … (`s3fake.py` sahte R2) |
@@ -146,7 +166,7 @@ başına zincir başı; içerik özeti tutmayan girdi uygulanmaz. Fonksiyonlar: 
 - Paket hazırlık beyanları `NOT_READY`/`NOT_DECLARED`; THERMALIS bunları yükseltmez.
 - HD08 düşey doğruluğu bağımsız doğrulanmadı; birçok vektör koleksiyonunda zaman kapsamı bilinmiyor.
 - Ortak mekânsal uyumlaştırma (ortak ızgara/CRS) **yok** ve ayrı proje olarak yapılmayacak.
-- Uygulanmadı: Metric Catalog (`contracts/`), türetilmiş ürün yayını, RISK ENGINE, 3D CITY ENGINE, INTELLIGENCE.
+- Uygulanmadı: Metric Catalog (`contracts/`), türetilmiş ürünlerin canlı yayını (altyapı §8a), RISK ENGINE, 3D CITY ENGINE, INTELLIGENCE.
   Analiz yürütme kaydı yalnız yerel olarak HEAT CP00 ile uygulandı ([analysis-lab-integration.md](analysis-lab-integration.md) §4).
 
 ## 11. Test ve CI taban çizgisi (00520ab)

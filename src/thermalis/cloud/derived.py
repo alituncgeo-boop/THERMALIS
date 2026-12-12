@@ -634,13 +634,26 @@ def list_releases(data_root: Path) -> list[dict[str, Any]]:
     for loc_path in sorted(root.rglob(LOCATION_NAME)) if root.is_dir() else []:
         if any(part.startswith(".tmp-") for part in loc_path.parts):
             continue
+        commit: Any = None
         try:
-            loc = read_json(loc_path)
+            read_json(loc_path)
             commit = json.loads((loc_path.parent / COMMIT_NAME).read_text(encoding="utf-8"))
             out.append(describe(data_root, commit["dataset_id"], commit["version"]))
-        except (OSError, ValueError, KeyError, DerivedError) as exc:
-            out.append({"location": str(loc_path.parent.relative_to(root)), "problem": getattr(exc, "code", type(exc).__name__)})
+        except (OSError, ValueError, KeyError, TypeError, DerivedError) as exc:
+            out.append({"location": str(loc_path.parent.relative_to(root)), "problem": getattr(exc, "code", type(exc).__name__),
+                        "release_ref": _problem_ref(commit)})
     return out
+
+
+def _problem_ref(commit: Any) -> str | None:
+    """Doğrulanamayan yansı için yalnız gösterim amaçlı kimlik (``<dataset_id>@<version>``); depolama yolu içermez.
+
+    Doğrulanmamış işaretten okunur; okunamıyorsa ``None`` (arayüz "tanımlanamadı" gösterir)."""
+    if isinstance(commit, dict):
+        ds, ver = commit.get("dataset_id"), commit.get("version")
+        if isinstance(ds, str) and isinstance(ver, str) and ds and ver:
+            return f"{ds}@{ver}"
+    return None
 
 
 def describe(data_root: Path, dataset_id: str, version: str, *, detail: bool = False) -> dict[str, Any]:

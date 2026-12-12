@@ -648,12 +648,20 @@ def list_releases(data_root: Path) -> list[dict[str, Any]]:
 def _problem_ref(commit: Any) -> str | None:
     """Doğrulanamayan yansı için yalnız gösterim amaçlı kimlik (``<dataset_id>@<version>``); depolama yolu içermez.
 
-    Doğrulanmamış işaretten okunur; okunamıyorsa ``None`` (arayüz "tanımlanamadı" gösterir)."""
-    if isinstance(commit, dict):
-        ds, ver = commit.get("dataset_id"), commit.get("version")
-        if isinstance(ds, str) and isinstance(ver, str) and ds and ver:
-            return f"{ds}@{ver}"
-    return None
+    Doğrulanmamış işaretten okunur; kimlik ve sürüm mevcut kanonik türetilmiş sürüm sözleşmesine (``THERMALIS_DERIVED``
+    kimliği, sürüm biçimi, geçerli depolama anahtarı) uymuyorsa ya da okunamıyorsa ``None`` (arayüz "tanımlanamadı"
+    gösterir); doğrulanmamış serbest metin API'ye aktarılmaz."""
+    if not isinstance(commit, dict):
+        return None
+    ds, ver = commit.get("dataset_id"), commit.get("version")
+    if not (isinstance(ds, str) and isinstance(ver, str)):
+        return None
+    try:
+        _segments(ds)
+        release_prefix(ds, ver)
+    except (DerivedError, PublicationError, ValueError):
+        return None
+    return f"{ds}@{ver}"
 
 
 def describe(data_root: Path, dataset_id: str, version: str, *, detail: bool = False) -> dict[str, Any]:

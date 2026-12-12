@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorKey, type DerivedProblem, type DerivedRelease, type DerivedReleaseDetail } from "../api";
 import { EmptyState } from "../components/common";
 import { AccessBadge, IdLine, useDataFormat } from "./DataCatalog";
-import { componentClass, gateSummary, isProblem, shortHash, sortReleases, statusKey, statusTone, versionLabel } from "./derivedModel";
+import { componentClass, detailFor, gateSummary, isProblem, shortHash, sortReleases, statusKey, statusTone, versionLabel } from "./derivedModel";
 
 const DETAIL_TABS = ["overview", "lineage", "gates", "acceptance"] as const;
 type DetailTab = (typeof DETAIL_TABS)[number];
@@ -60,7 +60,8 @@ function ReleaseDetail({ release }: { release: DerivedRelease }) {
     setTab(DETAIL_TABS[next]);
     tabRefs.current[next]?.focus();
   }
-  const d = detail ?? release;
+  // önceki seçimin ayrıntısı (durum, kapılar, köken) yeni başlık altında bir an bile gösterilmez
+  const d = detailFor(release, detail);
   const acc = d.acceptance ?? {};
   const panelId = `derived-panel-${tab}`;
   return (
@@ -231,7 +232,7 @@ export function DerivedCatalog() {
           </div>
         )}
       </section>
-      {chosen && <ReleaseDetail release={chosen} />}
+      {chosen && <ReleaseDetail key={`${chosen.dataset_id}@${chosen.version}`} release={chosen} />}
     </div>
   );
 }

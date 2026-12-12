@@ -3,6 +3,11 @@ import type { DerivedProblem, DerivedRelease } from "../api";
 /** Türetilmiş sürüm durumları; sunucu sözleşmesi (thermalis.cloud.derived) ile aynı küme. Bilinmeyen durum "unverified" sayılır. */
 export const DERIVED_STATUSES = ["authorized_current", "stale", "superseded", "historical", "revoked", "unverified"] as const;
 
+/** Ayrıntı yanıtı yalnız seçili sürüme aitse kullanılır; aksi halde (seçim değişti, yanıt eski) liste satırı gösterilir. */
+export function detailFor<T extends DerivedRelease>(release: DerivedRelease, detail: T | null): T | DerivedRelease {
+  return detail && detail.dataset_id === release.dataset_id && detail.version === release.version ? detail : release;
+}
+
 export function isProblem(r: DerivedRelease | DerivedProblem): r is DerivedProblem {
   return typeof (r as DerivedProblem).problem === "string";
 }

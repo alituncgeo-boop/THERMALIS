@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DerivedProblem, DerivedRelease } from "../api";
-import { componentClass, gateSummary, isProblem, shortHash, sortReleases, statusKey, statusTone, versionLabel } from "./derivedModel";
+import { componentClass, detailFor, gateSummary, isProblem, shortHash, sortReleases, statusKey, statusTone, versionLabel } from "./derivedModel";
 
 function rel(dataset_id: string, version: string, extra: Partial<DerivedRelease> = {}): DerivedRelease {
   return {
@@ -9,6 +9,19 @@ function rel(dataset_id: string, version: string, extra: Partial<DerivedRelease>
     acceptance: { ordinal: null }, components: {}, objects: 0, references: 0, bytes: 0, gates: [], limitations: [], ...extra,
   };
 }
+
+describe("detail selection", () => {
+  it("never shows a previous selection's detail under a newly selected release", () => {
+    const a = rel("THERMALIS_DERIVED/HEAT_CP01/TESTKENT", "1.0.0");
+    const b = rel("THERMALIS_DERIVED/HEAT_CP01/TESTKENT", "2.0.0", { status: "stale" });
+    const aDetail = { ...a, status: "revoked", gates: [{ id: "G1", enforcement: "exclude_cells", applies_to: [], rule: null }] } as DerivedRelease;
+    expect(detailFor(b, aDetail)).toBe(b);
+    expect(detailFor(b, aDetail).status).toBe("stale");
+    expect(detailFor(rel("THERMALIS_DERIVED/OTHER/TESTKENT", "1.0.0"), aDetail).status).toBe("authorized_current");
+    expect(detailFor(a, aDetail)).toBe(aDetail);
+    expect(detailFor(a, null)).toBe(a);
+  });
+});
 
 describe("derived status", () => {
   it("maps known statuses and treats anything unknown as unverified (fail-closed)", () => {

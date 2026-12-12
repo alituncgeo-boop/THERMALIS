@@ -162,6 +162,7 @@
       "empty_title": "Henüz türetilmiş sürüm yok",
       "empty_body": "Kabul edilmiş analiz çıktıları sahip onayıyla yayımlandığında burada listelenir. Şu an eşitlenmiş türetilmiş sürüm bulunmuyor.",
       "problems": "{{count}} türetilmiş yansı doğrulanamadı; bu sürümler kullanılmaz.",
+      "problem_unidentified": "Tanımlanamayan sürüm (işaret dosyası okunamadı)",
       "detail_title": "{{id}} {{version}} ayrıntıları",
       "detail_tabs": "Türetilmiş sürüm ayrıntıları",
       "yes": "Evet",
@@ -248,7 +249,7 @@
         "other": "Diğer"
       },
       "acceptance_state": {
-        "accepted": "Kabul edildi",
+        "owner_accepted": "Kabul edildi",
         "accepted_with_limitations": "Sınırlamalarla kabul edildi"
       },
       "problem": {

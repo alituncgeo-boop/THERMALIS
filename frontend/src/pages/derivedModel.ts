@@ -43,7 +43,9 @@ export function sortReleases(list: (DerivedRelease | DerivedProblem)[]): (Derive
     for (let i = 0; i < 3; i++) if (va[i] !== vb[i]) return vb[i] - va[i];
     return 0;
   });
-  bad.sort((a, b) => (a.location < b.location ? -1 : a.location > b.location ? 1 : 0));
+  // kimliği okunabilenler kimliğe göre, tanımlanamayanlar en sonda (sabit sıra)
+  const ref = (p: DerivedProblem) => p.release_ref ?? "￿";
+  bad.sort((a, b) => (ref(a) < ref(b) ? -1 : ref(a) > ref(b) ? 1 : 0));
   return [...ok, ...bad];
 }
 

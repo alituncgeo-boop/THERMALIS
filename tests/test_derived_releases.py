@@ -266,6 +266,13 @@ def test_read_api_exposes_no_storage_keys(tmp_path: Path, monkeypatch) -> None:
     assert "derived/" not in d.text and "referenced_prefixes" not in d.text
     assert client.get("/api/data/v1/derived/release", params={"id": DS, "version": "9.9.9"}).status_code == 404
     assert client.get("/api/data/v1/derived/release", params={"id": "../x", "version": "1.0.0"}).status_code == 404
+    # doğrulanamayan yansı: depolama yolu olmadan, ayırt edilebilir güvenli kimlikle listelenir
+    p = D.mirror_folder(root, DS, "1.0.0") / "records" / "gates" / "G1.csv"
+    os.chmod(p, 0o666)
+    p.write_bytes(CELLS + b"SCENE_A,1,1,0\n")
+    resp = client.get("/api/data/v1/derived")
+    assert resp.json()["releases"] == [{"problem": "derived_mirror_tampered", "release_ref": f"{DS}@1.0.0"}]
+    assert "derived/" not in resp.text
 
 DS2 = "THERMALIS_DERIVED/SYN_CP02/TESTKENT"
 

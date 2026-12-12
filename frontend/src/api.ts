@@ -494,7 +494,8 @@ export interface DerivedRelease {
   limitations: string[];
 }
 /** Doğrulanamayan yansı gizlenmez: yalnız konum + sorun kodu ile listelenir. */
-export interface DerivedProblem { location: string; problem: string }
+/** Doğrulanamayan yansı: API depolama yolunu göstermez; `release_ref` yalnız gösterim kimliğidir (okunamazsa null). */
+export interface DerivedProblem { problem: string; release_ref: string | null }
 export interface DerivedReleaseDetail extends DerivedRelease {
   identities: Record<string, unknown>;
   lineage: Record<string, unknown>;

@@ -26,14 +26,16 @@ describe("derived status", () => {
 
 describe("derived release list", () => {
   it("groups by collection, newest SemVer first (numeric, not lexical), problems last", () => {
-    const problem: DerivedProblem = { location: "THERMALIS_DERIVED/X/Y/1.0.0", problem: "derived_mirror_tampered" };
-    const out = sortReleases([rel("THERMALIS_DERIVED/HEAT_CP01/TESTKENT", "2.0.0"), problem,
+    const problem: DerivedProblem = { release_ref: "THERMALIS_DERIVED/X/Y@1.0.0", problem: "derived_mirror_tampered" };
+    const unknown: DerivedProblem = { release_ref: null, problem: "derived_release_not_synced" };
+    const out = sortReleases([rel("THERMALIS_DERIVED/HEAT_CP01/TESTKENT", "2.0.0"), unknown, problem,
       rel("THERMALIS_DERIVED/HEAT_CP00/TESTKENT", "1.0.0"), rel("THERMALIS_DERIVED/HEAT_CP01/TESTKENT", "10.0.0")]);
     expect(out.map((r) => (isProblem(r) ? r.problem : `${r.dataset_id}@${r.version}`))).toEqual([
       "THERMALIS_DERIVED/HEAT_CP00/TESTKENT@1.0.0",
       "THERMALIS_DERIVED/HEAT_CP01/TESTKENT@10.0.0",
       "THERMALIS_DERIVED/HEAT_CP01/TESTKENT@2.0.0",
       "derived_mirror_tampered",
+      "derived_release_not_synced",
     ]);
   });
 

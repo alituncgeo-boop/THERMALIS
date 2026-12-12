@@ -162,6 +162,7 @@
       "empty_title": "No derived releases yet",
       "empty_body": "Accepted analysis outputs are listed here once they are published with owner approval. No derived release is synced at the moment.",
       "problems": "{{count}} derived mirror(s) could not be verified; these releases are not used.",
+      "problem_unidentified": "Unidentified release (commit marker unreadable)",
       "detail_title": "{{id}} {{version}} details",
       "detail_tabs": "Derived release details",
       "yes": "Yes",
@@ -248,7 +249,7 @@
         "other": "Other"
       },
       "acceptance_state": {
-        "accepted": "Accepted",
+        "owner_accepted": "Accepted",
         "accepted_with_limitations": "Accepted with limitations"
       },
       "problem": {

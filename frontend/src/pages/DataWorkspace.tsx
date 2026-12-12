@@ -396,7 +396,10 @@ function CatalogView(props: { catalog: CatalogCollections; initialTheme: string;
           </button>
         ))}
       </div>
-      {props.kind === "derived" ? <DerivedCatalog /> : <SourceCatalogView {...props} />}
+      {props.kind === "derived" ? <DerivedCatalog />
+        : props.catalog.collections.length === 0
+          ? <div className="panel"><EmptyState icon={Layers} accent="var(--c-data)" title={t("pages.data.empty_title")} body={t("data.empty_body")} /></div>
+          : <SourceCatalogView {...props} />}
     </>
   );
 }
@@ -848,7 +851,6 @@ export function DataPage() {
   const theme = params.get("theme") ?? "";
   const analysisParam = params.get("analysis") ?? "";
   const kind: CatalogKind = params.get("kind") === "derived" ? "derived" : "source";
-  const derivedView = view === "catalog" && kind === "derived";
   const { overview, catalog: rawCatalog, error, reload } = useCatalog();
   // Etiketler paylaşılan analiz envanterinden: yönetimde yapılan değişiklik kataloğu yeniden yüklemeden yansır.
   const inventory = useAnalyses();
@@ -891,11 +893,12 @@ export function DataPage() {
       <div role="tabpanel" id={`panel-${view}`} aria-labelledby={`tab-${view}`}>
         {error && <p className="form-error">{t(error)}</p>}
         {!error && (!overview || !catalog) && <div className="panel skeleton-panel" aria-busy="true"><span className="cell-muted">{t("data.meta.loading")}</span></div>}
-        {overview && catalog && catalog.collections.length === 0 && view !== "storage" && !derivedView && (
+        {overview && catalog && catalog.collections.length === 0 && view !== "storage" && view !== "catalog" && (
           <div className="panel"><EmptyState icon={Layers} accent="var(--c-data)" title={t("pages.data.empty_title")} body={t("data.empty_body")} /></div>
         )}
         {overview && catalog && catalog.collections.length > 0 && view === "overview" && <OverviewView overview={overview} catalog={catalog} intake={intake} storage={storage} go={go} />}
-        {catalog && (catalog.collections.length > 0 || derivedView) && view === "catalog" && (
+        {/* Kaynak/Türetilmiş anahtarı kaynak koleksiyon olmasa da erişilebilir; kaynak boş durumu kendi panelinde gösterilir */}
+        {catalog && view === "catalog" && (
           <CatalogView catalog={catalog} initialTheme={theme} initialAnalysis={analysisParam} kind={kind}
             onKind={(k) => setParams({ view: "catalog", ...(k === "derived" ? { kind: k } : {}), ...(theme ? { theme } : {}), ...(analysisParam ? { analysis: analysisParam } : {}) })} />
         )}

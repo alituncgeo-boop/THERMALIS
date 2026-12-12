@@ -44,9 +44,14 @@ function ReleaseDetail({ release }: { release: DerivedRelease }) {
   const [error, setError] = useState<string | null>(null);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
   useEffect(() => {
+    // önceki seçimin geç gelen yanıtı yeni seçimin ayrıntısının üzerine yazmaz
+    let current = true;
     setDetail(null);
     setError(null);
-    api.derivedRelease(release.dataset_id, release.version).then(setDetail).catch((err) => setError(errorKey(err)));
+    api.derivedRelease(release.dataset_id, release.version)
+      .then((d) => { if (current) setDetail(d); })
+      .catch((err) => { if (current) setError(errorKey(err)); });
+    return () => { current = false; };
   }, [release.dataset_id, release.version]);
   function onKey(e: React.KeyboardEvent, i: number) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
@@ -217,7 +222,11 @@ export function DerivedCatalog() {
         {problems.length > 0 && (
           <div className="form-error small-text">
             {t("data.derived.problems", { count: problems.length })}
-            <ul className="mono">{problems.map((p) => <li key={p.location}>{p.location} · {t(`data.derived.problem.${p.problem}`, { defaultValue: p.problem })}</li>)}</ul>
+            <ul className="mono">{problems.map((p, i) => (
+              <li key={`${p.release_ref ?? ""}#${i}`}>
+                {p.release_ref ?? t("data.derived.problem_unidentified")} · {t(`data.derived.problem.${p.problem}`, { defaultValue: p.problem })}
+              </li>
+            ))}</ul>
           </div>
         )}
       </section>

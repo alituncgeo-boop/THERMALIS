@@ -148,7 +148,7 @@ function ReleaseDetail({ release }: { release: DerivedRelease }) {
             [t("data.derived.field.ordinal"), acc.ordinal ?? f.unknown],
             [t("data.derived.field.entry_id"), acc.entry_id ? <IdLine key="eid" value={acc.entry_id} /> : f.unknown],
             [t("data.derived.field.decided_at"), acc.decided_at ? f.shortDate(acc.decided_at) : f.unknown],
-            [t("data.derived.field.acceptance_status"), acc.status ?? f.unknown],
+            [t("data.derived.field.acceptance_status"), acc.status ? t(`data.derived.acceptance_status.${acc.status}`, { defaultValue: acc.status }) : f.unknown],
             [t("data.derived.field.decision_ref"), acc.decision_ref ? <span className="mono small-text">{acc.decision_ref}</span> : f.unknown],
             [t("data.derived.field.status_basis"), detail ? <Raw key="sb" value={detail.status_basis} /> : t("data.meta.loading")],
           ]} />

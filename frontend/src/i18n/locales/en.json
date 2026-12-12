@@ -252,6 +252,10 @@
         "owner_accepted": "Accepted",
         "accepted_with_limitations": "Accepted with limitations"
       },
+      "acceptance_status": {
+        "OWNER_APPROVED": "Owner approved",
+        "OWNER_ACCEPTED_WITH_CONDITIONS": "Owner accepted with conditions"
+      },
       "problem": {
         "derived_mirror_tampered": "Mirror integrity broken",
         "derived_release_not_synced": "Not synced"

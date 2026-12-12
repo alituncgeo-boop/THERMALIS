@@ -252,6 +252,10 @@
         "owner_accepted": "Kabul edildi",
         "accepted_with_limitations": "Sınırlamalarla kabul edildi"
       },
+      "acceptance_status": {
+        "OWNER_APPROVED": "Sahip onayladı",
+        "OWNER_ACCEPTED_WITH_CONDITIONS": "Sahip koşullu kabul etti"
+      },
       "problem": {
         "derived_mirror_tampered": "Yansı bütünlüğü bozuk",
         "derived_release_not_synced": "Eşitlenmemiş"

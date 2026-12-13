@@ -22,7 +22,7 @@ MapSpec'leri veri kökünde tutulur ve repoya girmez.
 
 | `kind` | Alanlar | Kaynak | Not |
 | --- | --- | --- | --- |
-| `heat_result` | `result_id`, `item` | `<analysis_lab>/…/<run>/manifest.json` | dosya SHA-256 doğrulanır; kabul kapısı ve sınırlılıklar kalıtılır |
+| `heat_result` | `result_id`, `item` (+ isteğe bağlı `layer`) | `<analysis_lab>/…/<run>/manifest.json` | dosya SHA-256 doğrulanır; kabul kapısı ve sınırlılıklar kalıtılır; `layer` yalnız sonuç kaydında bildirilmiş katman listesinden bant seçer (bant açıklaması eşleşmeli; aksi `result_layer_missing` / `result_layer_mismatch`) |
 | `data_source` | `dataset_id`, `version`, `sublayer?` | DATA Read API (`127.0.0.1`) | sürüm sabitlenmelidir; erişim reddi `data_access_denied` |
 | `fixture` | `fixture_id` (`synthetic.<alan>.<ad>`) | `cartography/fixtures.py` | yalnız `output_class = synthetic_fixture` |
 | `context_resource` | `resource_id`, `clip_lonlat` | Coğrafi Bağlam Kaydı (`context_registry.json`, doğrulanmış yerel kopya; ağ yok) | yalnız `context_fallback: true` başvuru katmanında; kaynağın kayıttaki `main_map_fallback_role` alanı katman rolüne eşit olmalı (aksi `context_resource_not_authorized_for_role`) |

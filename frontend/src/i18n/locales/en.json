@@ -237,12 +237,15 @@
       },
       "enforcement": {
         "exclude_cells": "Cell exclusion",
-        "not_authorized_input": "Not an analysis input"
+        "not_authorized_input": "Not an analysis input",
+        "comparison_restricted": "Comparison restricted"
       },
       "enforcement_hint": {
         "exclude_cells": "The listed cells are masked when read for analysis.",
-        "not_authorized_input": "This product cannot be used as an analysis input; readable for archive purposes only."
+        "not_authorized_input": "This product cannot be used as an analysis input; readable for archive purposes only.",
+        "comparison_restricted": "Readable individually; comparison with another product is permitted only if processing-regime consistency passed. Trend and physical-change inference are never permitted."
       },
+      "applies_to_more": "and {{n}} more members",
       "component_class": {
         "scientific": "Scientific product",
         "archive_figures": "Archive figure",

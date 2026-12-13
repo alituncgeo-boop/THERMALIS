@@ -6,6 +6,8 @@ import { AccessBadge, IdLine, useDataFormat } from "./DataCatalog";
 import { componentClass, detailFor, gateSummary, isProblem, shortHash, sortReleases, statusKey, statusTone, versionLabel } from "./derivedModel";
 
 const DETAIL_TABS = ["overview", "lineage", "gates", "acceptance"] as const;
+/** Kapı kapsamı uzun açık üye listesi olabilir (karşılaştırma kapısı); ilk birkaçı gösterilir, tamamı ipucundadır. */
+const APPLIES_TO_SHOWN = 4;
 type DetailTab = (typeof DETAIL_TABS)[number];
 
 export function DerivedStatusChip({ status }: { status: string }) {
@@ -137,7 +139,11 @@ function ReleaseDetail({ release }: { release: DerivedRelease }) {
                     <td title={t(`data.derived.enforcement_hint.${g.enforcement}`, { defaultValue: "" }) || undefined}>
                       {t(`data.derived.enforcement.${g.enforcement}`, { defaultValue: g.enforcement })}
                     </td>
-                    <td className="mono small-cell">{(g.applies_to ?? []).join(", ")}</td>
+                    <td className="mono small-cell" title={(g.applies_to ?? []).length > APPLIES_TO_SHOWN ? (g.applies_to ?? []).join("\n") : undefined}>
+                      {(g.applies_to ?? []).slice(0, APPLIES_TO_SHOWN).join(", ")}
+                      {(g.applies_to ?? []).length > APPLIES_TO_SHOWN &&
+                        <span className="cell-muted"> {t("data.derived.applies_to_more", { n: (g.applies_to ?? []).length - APPLIES_TO_SHOWN })}</span>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

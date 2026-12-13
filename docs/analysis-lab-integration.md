@@ -110,7 +110,20 @@ Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
   `write_plan` yalnız-oluşturdur (aynı içerik idempotent, farklı içerik `package_plan_conflict`). Bu modül yayın yapmaz.
 - *Kapılar:* kabul kaydının `downstream_gate`'i (CP01-G1, 713 hücre) → `exclude_cells`, kapsam `scientific/lst_scene/*.tif`;
   `CP00.crs_registry` (sahip kararıyla bayat arşiv) ve çağıranın verdiği bayat ürünler → `not_authorized_input`; dosya
-  eşlemesi bilinmeyen bayat ürün paketi uygun dışı yapar.
+  eşlemesi bilinmeyen bayat ürün paketi uygun dışı yapar. Kabul kaydının `comparison_gate`'i (CP02-C1) →
+  `comparison_restricted`: açık üye listesi (joker yok) + SHA bağlı `records/gates/<id>.json`
+  (`thermalis.derived-restrictions/1`: üye → `regimes_present`, `trend_permitted=false`,
+  `physical_change_inference_permitted=false`; sürüm V4 durumları). `COMPARISON_GATED` checkpoint'lerinde (CP02) kapı
+  zorunludur; kapı üyesi pakette yoksa paket uygun değildir.
+- *Uzantılar:* `EXTENSIONS` checkpoint'lerinde (CP02 aylık/yıllık ürünleri) kabul kaydı ve girdi kökeni aynı uzantı
+  kimliğini taşımalı; uzantı manifesti kabul kaydındaki SHA'ya ve kabul edilen yürütmenin manifest SHA'sına bağlıdır.
+  Pakette `scientific/temporal/...` altında; kimlik `identities.extension_ids`.
+- *Karşılaştırma kararı* (`authorize_comparison`, tek karar noktası; kural DATA `comparison_decision` ile aynı): tekil
+  okuma serbesttir (`comparison_restricted` sonuçta bildirilir); iki üyenin birlikte kullanımı yalnız bu fonksiyonla.
+  Eğilim / fiziksel değişim / nedensel atıf her zaman reddedilir; rejimler arası karşılaştırma yalnız birleşik rejim
+  kümesindeki tüm çiftler V4 PASS ise; kapsam dışı üye (`derived_comparison_not_covered`), bilinmeyen rejim,
+  değerlendirilmemiş çift veya kurcalanmış kısıt → ret (`derived_comparison_not_authorized` vb.). Yerel yürütme yoksa
+  bağlı türetilmiş sürümde `cloud.derived.authorize_comparison` uygulanır.
 - *Tek çözücü* `accepted_product` / `accepted_raster`: yerel kabul edilmiş yürütme (manifest SHA = kayıt, üye SHA = manifest)
   varsa yerel, yoksa DATA türetilmiş sürümü (`authorized_current`, SHA doğrulamalı). İki yolda aynı kapılar: bayat ürün
   analiz girdisi olamaz; G1 kapılı LST yalnız `accepted_raster` ile hücreler maskelenerek verilir. Yerel üye bozuksa sessizce

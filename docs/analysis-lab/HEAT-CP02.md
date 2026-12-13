@@ -1,7 +1,9 @@
 # HEAT CP02 — Spectral Environment (Landsat dalı)
 
-> Durum: **uygulandı (aday üretim + önceden kayıtlı tutarlılık tanıları)**; bilimsel statü `EXPERIMENTAL`, sahip kabulü
-> yok, yayın yok. Sentinel-2 dalı (`CP02.s2_spectral`) **BLOKE**: DATA'da MTD meta verili S2 L2A koleksiyonu yok.
+> Durum: **Landsat dalı sahip tarafından sınırlılıklarla kabul edildi** (CP02-FINALIZATION-01, 2026-12-13); tamamlama
+> araçları (aylık/yıllık ürünler, SCE spektral indeks paftaları, kabul kaydı, kapalı-başarısız karşılaştırma kapısı) §8.
+> Yürütme sonuç kayıtlarındaki statü değişmez (`EXPERIMENTAL`); kabul, kabul kaydı girdisindedir. Yayın ayrı kapıdır.
+> Sentinel-2 dalı (`CP02.s2_spectral`) **BLOKE**: DATA'da MTD meta verili S2 L2A koleksiyonu yok.
 > Yöntem kararı: sahip onayı CP02-METHOD-01 (ön uçuş incelemesi GitHub issue #28 üzerinden tamamlandı).
 
 ## 1. Kapsam
@@ -77,4 +79,51 @@ pixi run analysis heat cp02 run --city istanbul --scene-limit 3   # duman testi 
 - Bağımsız fiziksel doğrulama referansı yok; çıktılar haritalanmış kestirimlerdir.
 - İşleme/yardımcı veri rejimleri edinim dönemiyle tamamen karışıktır.
 - Kara/su ve analiz alanı CP00'da geçicidir.
-- Checkpoint kayıt defterine (UI işleri) bağlama, SCE haritaları ve kabul kaydı sonraki adımlardır.
+- Checkpoint kayıt defterine (UI işleri) bağlama ayrı bir adımdır.
+
+## 8. Tamamlama (sahip kararı CP02-FINALIZATION-01)
+
+Kabul edilen yürütme değişmez; tamamlama ürünleri ona SHA ile bağlı ayrı, yalnız-oluştur klasörlerdedir.
+
+**Aylık ve yıllık ürünler** (`heat/cp02_temporal.py`,
+`<veri kökü>/analysis_lab/HEAT/<şehir>/CP02/extensions/<run_id>/temporal-<kimlik>/`):
+
+- Kaynak yalnız kabul edilen yürütmenin manifestle doğrulanmış sahne rasterleridir; kaynak arşiv yeniden okunmaz.
+  Toplama `spectral_composite` içindeki AYNI fonksiyonlarla yapılır ve her karoda kabul edilmiş dönem ürünleri bit
+  düzeyinde yeniden üretilir; tek hücre farkı → ret (`accepted_period_products_not_reproduced`).
+- `monthly/<yıl>_<ay>_<INDEX>.tif` (piksel başına ay medyanı) + `monthly/support/..._support.tif`
+  (`n_obs`, `low_support` = tek geçerli gözlem, rejim A/B/C/unknown sayıları).
+- `annual/<yıl>_<INDEX>.tif` (tam sezon medyanı; üç ay şart, aksi NoData) + `annual/support/..._support.tif`
+  (`complete_season`, `partial_season` — yalnız destek kanıtı, kısmi sezon değeri üretilmez — `n_obs`,
+  `n_low_support_months`, rejim sayıları). Düşük destek tanımı kabul edilmiş dönem ürünüyle aynıdır; yeni eşik yok.
+- `temporal_products.json`: köken (yürütme, manifest SHA, yöntem/tasarım SHA'ları, kod commit'i, uygulama özeti), her
+  ürünün `downstream_restrictions` kaydı (tekil ay/yıl ürünü alan geneli kestirim değildir; eğilim ve fiziksel değişim
+  yasak; rejimler arası karşılaştırma yalnız tüm rejim çiftleri V4 PASS ise).
+
+**Sunum** (`presentation/heat_cp02.py`, politika `resources/heat_cp02_presentation.json`): dönem × indeks değer paftaları
+ve dönem × indeks destek paftaları (`n_obs`, `n_complete_seasons`; SCE `heat_result` başvurusunda kayıtta bildirilmiş
+adlı `layer` seçimi). Her indeks için sabit kuramsal aralık [-1, 1], merkez 0, dönemler arası ortak karşılaştırma grubu;
+palet üç indeks için ColorBrewer `brbg` (kahverengi = çıplak/kuru/toprak, açık nötr = 0, mavi-yeşil = bitkili/nemli/su;
+sahip tanımları NDVI kahverengi-nötr-yeşil, NDMI kuru-nötr-nemli, MNDWI toprak-nötr-mavi) — açık nötr merkezli ve SCE
+palet QA'sını geçen tek denetlenmiş ıraksak tablo (cmcrameri broc/vik/bam `diverging_lightness_symmetry` denetiminden
+kalır, roma merkezi yeşildir); indeksler lejant başlığıyla ayrılır;
+sayımlar `batlow` ile sabit kuramsal üst sınıra kadar. Onaylı CP01 atlas kompozisyonu; başlıkta tarih/logo yok; statü
+metni kaynak kayıttan türetilir (SCE yükseltmez). Stil 1.0.0 değişmez.
+
+**Kabul kaydı ve karşılaştırma kapısı** (`heat/cp02_acceptance.py`): sahip kararı bir JSON dosyasından verilir (kodda
+üretilmez). Modül yürütmeyi, uzantıyı ve sunumu SHA ile doğrular; kabul edilmiş kayıtlardan
+`thermalis.derived-restrictions/1` kısıt dosyasını (sahne, dönem, aylık, yıllık indeks rasterleri → rejimler, V4
+durumları) türetir; `closure/cp02-acceptance-<tarih>.json` kaydını yalnız-oluştur yazar ve kabul kaydı girdisini
+aday → teknik doğrulama → `accepted_with_limitations` olarak işler (köken: sunum ve uzantı kimlikleri).
+
+**Tüketici** (kapalı-başarısız): türetilmiş pakette DATA kapısı `comparison_restricted` (CP02-C1). Tekil okuma serbesttir;
+iki üyenin birlikte kullanımı yalnız `derived_package.authorize_comparison` (yerel) / `cloud.derived.authorize_comparison`
+(yayımlanmış sürüm) ile karar verilir: eğilim/fiziksel değişim/nedensel atıf her zaman reddedilir; rejimler arası
+karşılaştırma yalnız tüm çiftler V4 PASS ise; kapsam dışı üye, bilinmeyen rejim veya kurcalanmış kısıt → ret.
+
+```
+pixi run analysis heat cp02 temporal --city istanbul --run <run_id> --run-manifest-sha256 <sha>
+pixi run analysis heat cp02 present --city istanbul --run <run_id>          # DATA API çalışır olmalı
+pixi run analysis heat cp02 record-acceptance --city istanbul --run <run_id> --extension <temporal-…> \
+    --presentation <pres-…> --decision-file <özel karar dosyası>
+```

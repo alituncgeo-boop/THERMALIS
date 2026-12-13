@@ -58,8 +58,13 @@ ACCEPTED_STATES = ("owner_accepted", "accepted_with_limitations")
 STATUSES = ("authorized_current", "superseded", "stale", "historical", "revoked")
 # ``historical`` (hiç kabul edilmemiş) ``superseded``dan önce gelir: yerini alma kabulsüz sürümü yetkilendiremez.
 _PRECEDENCE = {"revoked": 4, "stale": 3, "historical": 2, "superseded": 1, "authorized_current": 0}
-ENFORCEMENTS = ("exclude_cells", "not_authorized_input")
+ENFORCEMENTS = ("exclude_cells", "not_authorized_input", "comparison_restricted")
 PURPOSES = ("analysis_input", "archive")
+RESTRICTIONS_SCHEMA = "thermalis.derived-restrictions/1"
+REGIME_IDS = ("A", "B", "C")
+# Karşılaştırma kapısı altındaki üyeler için hiçbir koşulda izin verilmeyen kullanımlar (sahip kararı CP02-FINALIZATION-01)
+FORBIDDEN_USES = ("trend", "physical_change", "causal_attribution")
+COMPARISON_USES = ("descriptive_comparison",) + FORBIDDEN_USES
 LOCATION_NAME = "DERIVED_LOCATION.json"
 OPEN_ACCESS = ("SYNTHETIC", "PUBLIC")
 
@@ -123,7 +128,64 @@ def parse_gates(raw: bytes, records: dict[str, bytes] | None = None) -> list[dic
                 name = cells["path"][len("records/"):]
                 if name not in records or _sha(records[name]) != cells["sha256"]:
                     raise DerivedError("derived_gate_cells_missing", g["id"])
+        if g["enforcement"] == "comparison_restricted":
+            rs = g.get("restrictions") or {}
+            # yalnız açık üye yolları (joker yok): her kapsanan üyenin kendi kısıt kaydı olmalıdır
+            if not str(rs.get("path", "")).startswith("records/") or len(rs.get("sha256") or "") != 64 \
+                    or any(any(c in p for c in "*?[") for p in g["applies_to"]):
+                raise DerivedError("derived_gate_unsupported", g["id"])
+            if records is not None:
+                name = rs["path"][len("records/"):]
+                if name not in records or _sha(records[name]) != rs["sha256"]:
+                    raise DerivedError("derived_gate_restrictions_missing", g["id"])
+                body = parse_restrictions(records[name], g["id"])
+                if set(body["members"]) != set(g["applies_to"]):
+                    raise DerivedError("derived_gate_restrictions_mismatch", g["id"])
     return data["gates"]
+
+
+def parse_restrictions(raw: bytes, gate_id: str = "") -> dict[str, Any]:
+    """Karşılaştırma kısıt kaydını katı biçimde okur (``thermalis.derived-restrictions/1``). Eksik/bilinmeyen alan →
+    hata. Üye kaydı: ``regimes_present`` (boş olmayan liste), ``trend_permitted`` ve
+    ``physical_change_inference_permitted`` (False olmalı)."""
+    try:
+        body = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise DerivedError("derived_restrictions_unreadable", gate_id) from None
+    if not isinstance(body, dict) or body.get("schema") != RESTRICTIONS_SCHEMA or not isinstance(body.get("members"), dict) \
+            or not body["members"] or not isinstance(body.get("v4_status"), dict):
+        raise DerivedError("derived_restrictions_unreadable", gate_id)
+    for rel, m in body["members"].items():
+        if not isinstance(m, dict) or not isinstance(m.get("regimes_present"), list) or not m["regimes_present"] \
+                or m.get("trend_permitted") is not False or m.get("physical_change_inference_permitted") is not False:
+            raise DerivedError("derived_restrictions_unreadable", f"{gate_id}:{rel}")
+    return body
+
+
+def comparison_decision(v4_status: dict[str, Any], a: dict[str, Any] | None, b: dict[str, Any] | None,
+                        use: str = "descriptive_comparison") -> dict[str, Any]:
+    """İki kısıtlı ürünün birlikte kullanım kararı (saf; kapalı başarısızlık).
+
+    * ``trend`` / ``physical_change`` / ``causal_attribution`` → her zaman yasak.
+    * ``descriptive_comparison`` → yalnız iki ürünün birleşik rejim kümesindeki HER rejim çifti V4 ``PASS`` ise izinli;
+      eksik kayıt, bilinmeyen rejim, değerlendirilmemiş çift → yasak. İzin, tutarlılıkla nitelenmiş betimlemedir;
+      eğilim veya nedensel değişim değildir."""
+    if use not in COMPARISON_USES:
+        return {"permitted": False, "reason": "use_unknown", "use": use}
+    if use in FORBIDDEN_USES:
+        return {"permitted": False, "reason": "use_forbidden", "use": use}
+    for x in (a, b):
+        if not isinstance(x, dict) or not isinstance(x.get("regimes_present"), list) or not x["regimes_present"]:
+            return {"permitted": False, "reason": "restrictions_missing", "use": use}
+    regs = sorted(set(a["regimes_present"]) | set(b["regimes_present"]))
+    if any(r not in REGIME_IDS for r in regs):
+        return {"permitted": False, "reason": "regime_unknown", "regimes": regs, "use": use}
+    pairs = {f"{y}-{x}": (v4_status or {}).get(f"{y}-{x}", "NOT_EVALUATED")
+             for i, x in enumerate(regs) for y in regs[i + 1:]}
+    bad = sorted(p for p, s in pairs.items() if s != "PASS")
+    return {"permitted": not bad, "reason": None if not bad else "regime_pair_not_v4_pass", "regimes": regs,
+            "pair_status": pairs, "failing_pairs": bad, "use": use,
+            "note": "a permitted comparison is consistency-qualified description only; never trend or causal change"}
 
 
 def gates_for(gates: list[dict[str, Any]], relpath: str) -> list[dict[str, Any]]:
@@ -772,7 +834,51 @@ def materialize(data_root: Path, store: ObjectStore | None, cache, dataset_id: s
     return {"path": str(path), "purpose": purpose, "release_id": r["loc"]["release_id"], "status": r["state"]["status"],
             "authorized_input": purpose == "analysis_input",
             "gates_unapplied": [g["id"] for g in r["gates"]] if purpose == "archive" else [],
+            "comparison_restricted": _comparison_gate_ids(r["gates"]),
             "reference_target_status": r["target_status"]}
+
+
+def _comparison_gate_ids(gates: list[dict[str, Any]]) -> list[str]:
+    return [g["id"] for g in gates if g.get("enforcement") == "comparison_restricted"]
+
+
+def member_restrictions(folder: Path, gates: list[dict[str, Any]], relpath: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
+    """Üyenin karşılaştırma kısıt kaydı ve sürümün V4 durumları (kayıt SHA'sı yeniden doğrulanır). Üye bir karşılaştırma
+    kapısı altında değilse ``None``; birden fazla kapı → belirsizlik, hata (kapalı-başarısız)."""
+    app = [g for g in gates_for(gates, relpath) if g.get("enforcement") == "comparison_restricted"]
+    if not app:
+        return None
+    if len(app) > 1:
+        raise DerivedError("derived_comparison_gate_ambiguous", relpath)
+    g = app[0]
+    raw = folder.joinpath(*g["restrictions"]["path"].split("/")).read_bytes()
+    if _sha(raw) != g["restrictions"]["sha256"]:
+        raise DerivedError("derived_gate_restrictions_tampered", g["id"])
+    body = parse_restrictions(raw, g["id"])
+    m = body["members"].get(relpath)
+    if m is None:
+        raise DerivedError("derived_gate_restrictions_mismatch", g["id"])
+    return m, body["v4_status"]
+
+
+def authorize_comparison(data_root: Path, store: ObjectStore | None, dataset_id: str, version: str, relpath_a: str,
+                         relpath_b: str, *, use: str = "descriptive_comparison") -> dict[str, Any]:
+    """Aynı türetilmiş sürümün iki üyesinin birlikte kullanımına (karşılaştırma) karar verir; izin yoksa
+    ``derived_comparison_not_authorized`` hatası (kapalı-başarısız). Her iki üye de analiz girdisi olarak yetkili
+    olmalı (durum, erişim izni, girdi kapıları) VE aynı karşılaştırma kapısı altında kısıt kaydı taşımalıdır; kapsam
+    dışı üye → ``derived_comparison_not_covered``."""
+    ra = _resolve(data_root, store, dataset_id, version, relpath_a, "analysis_input", allow_cell_gates=True)
+    rb = _resolve(data_root, store, dataset_id, version, relpath_b, "analysis_input", allow_cell_gates=True)
+    gates = parse_gates((ra["folder"] / "records" / "gates.json").read_bytes())
+    ma = member_restrictions(ra["folder"], gates, relpath_a)
+    mb = member_restrictions(rb["folder"], gates, relpath_b)
+    if ma is None or mb is None:
+        raise DerivedError("derived_comparison_not_covered", relpath_a if ma is None else relpath_b)
+    dec = comparison_decision(ma[1], ma[0], mb[0], use)
+    if not dec["permitted"]:
+        raise DerivedError("derived_comparison_not_authorized", dec)
+    return {**dec, "dataset_id": dataset_id, "version": version, "release_id": ra["loc"]["release_id"],
+            "members": [relpath_a, relpath_b]}
 
 
 def _gate_cells(folder: Path, gate: dict[str, Any], key: str) -> list[tuple[int, int]]:
@@ -794,13 +900,14 @@ def read_raster(data_root: Path, store: ObjectStore | None, cache, dataset_id: s
 
     r = _resolve(data_root, store, dataset_id, version, relpath, "analysis_input", allow_cell_gates=True)
     path = _fetch(store, cache, r, relpath)
+    cell_gates = [g for g in r["gates"] if g["enforcement"] == "exclude_cells"]
     ds = gdal.Open(str(path))
     if ds is None:
         raise DerivedError("derived_raster_unreadable", relpath)
     try:
         # Hücre kapıları (satır, sütun) yalnız tek bantlı raster için tanımlıdır; çok bantlı/farklı bantlı kapılı girdi
         # doğrulanmamış bir kapı uygulamasına izin vermek yerine reddedilir (kapalı-başarısız).
-        if r["gates"] and (band != 1 or ds.RasterCount != 1):
+        if cell_gates and (band != 1 or ds.RasterCount != 1):
             raise DerivedError("derived_gate_unsupported_raster_layout", f"bands={ds.RasterCount};band={band}")
         if not 1 <= band <= ds.RasterCount:
             raise DerivedError("derived_raster_band_invalid", band)
@@ -818,7 +925,7 @@ def read_raster(data_root: Path, store: ObjectStore | None, cache, dataset_id: s
         mask |= np.isnan(arr)
     applied = []
     stem = relpath.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-    for g in r["gates"]:
+    for g in cell_gates:
         cells = _gate_cells(r["folder"], g, stem)
         if any(not (0 <= y < arr.shape[0] and 0 <= x < arr.shape[1]) for y, x in cells):
             raise DerivedError("derived_gate_cells_out_of_bounds", g["id"])
@@ -826,4 +933,5 @@ def read_raster(data_root: Path, store: ObjectStore | None, cache, dataset_id: s
             mask[y, x] = True
         applied.append({"id": g["id"], "cells": len(cells)})
     return np.ma.MaskedArray(arr, mask=mask), {"release_id": r["loc"]["release_id"], "status": r["state"]["status"],
-                                              "gates_applied": applied, "relpath": relpath}
+                                              "gates_applied": applied, "relpath": relpath,
+                                              "comparison_restricted": _comparison_gate_ids(r["gates"])}

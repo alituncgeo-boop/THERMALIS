@@ -146,11 +146,13 @@ def build_specs(run: Path, *, city_id: str, admin_union_result_id: str, admin_di
         P._compose_final(s, fl, sa_ref, di_ref, ds_refs, ctx_layers, fb, fb_city, lims)
         specs.append(s)
         n_scenes = sum(1 for y in scene_years if y0 <= y <= y1)
-        for layer, vmax in (("n_obs", float(max(n_scenes, 1))), ("n_complete_seasons", float(y1 - y0 + 1))):
+        # kısa pafta kimliği: SCE paket yolları Windows MAX_PATH sınırına (250) yakındır
+        for layer, short, vmax in (("n_obs", "obs", float(max(n_scenes, 1))),
+                                   ("n_complete_seasons", "seasons", float(y1 - y0 + 1))):
             sc = pol["support"][layer]
             ref_item = "period_support"
             s2 = P.base_spec(
-                map_id=f"heat-{P._slug(city_id)}-cp02-{idx.lower()}-{P._slug(per)}-{layer.replace('_', '-')}-v{pol['policy_version']}",
+                map_id=f"heat-{P._slug(city_id)}-cp02-{idx.lower()}-{P._slug(per)}-{short}-v{pol['policy_version']}",
                 result=r, support=r, item=ref_item, kind="raster_continuous", variable_id=f"{idx.lower()}_{layer}",
                 city_id=city_id,
                 semantics=_period_semantics(r, quantity_kind=sc["quantity_kind"], quantity_semantics="ratio_sequential",

@@ -255,6 +255,8 @@ def test_cp02_presentation_specs_validate_and_named_layer_resolves(chain):
     vals = [s for s in specs if s["spatial"]["thematic_layers"][0]["ref"]["item"] == "spectral_period"]
     sups = [s for s in specs if s["spatial"]["thematic_layers"][0]["ref"]["item"] == "period_support"]
     assert len(sups) == 2 * len(vals) and periods
+    # SCE paket yolu Windows MAX_PATH sınırına yakın: gerçek veri kökünde 63 karakterlik kimlik 251 karakter verdi
+    assert max(len(s["identity"]["map_id"].replace("testville", "istanbul")) for s in specs) <= 54
     for s in vals:
         y = s["symbology"]
         assert y["classification_method"] == "diverging" and y["normalization"] == {"vmin": -1.0, "vmax": 1.0}

@@ -581,6 +581,53 @@ def test_end_to_end_candidate_production(env):
     assert {(p["l8"], p["l9"]) for p in v3["pairs"]} == {(SCENES[8][0], SCENES[9][0])}
     recs = json.loads((d / "evidence/results.json").read_text("utf-8"))["records"]
     assert len(recs) == 10 + 2 * 3 and all(r["scientific_status"] == "EXPERIMENTAL" for r in recs)
+    # makinece okunur kısıtlar (kapalı başarısızlık) ve zamansal çıktı sözleşmesi
+    v4s = {k: v["status"] for k, v in v4["contrasts"].items()}
+    for p in s["period_products"]:
+        dr = p["downstream_restrictions"]
+        assert dr["domain_wide_estimate_permitted"] == (p["product_status"] == "FULL") == (not dr["support_limited"])
+        assert dr["physical_change_inference_permitted"] is False and dr["trend_permitted"] is False
+        if p["period"] == "p_all":
+            assert dr["regimes_present"] == ["A", "B", "C"]
+            assert dr["regime_pair_v4_status"] == {"B-A": v4s["B-A"], "C-A": v4s["C-A"], "C-B": v4s["C-B"]}
+            assert dr["cross_regime_comparison_permitted"] == all(x == "PASS" for x in v4s.values())
+        else:
+            assert dr["regimes_present"] == ["C"] and dr["cross_regime_comparison_permitted"] is None
+    assert all("downstream_restrictions" in r for r in recs if r["identity"]["subtask_id"] == "spectral_period")
+    toc = s["temporal_output_contract"]
+    assert toc["partial_season_products"] == "NOT_PRODUCED" and "monthly median per pixel" in toc["intermediate_not_persisted"]
+    assert s["delivery_status"]["final_delivery"] is False
+    assert {c["test_id"]: c["result"] for c in checks}["CP02-RESTRICT"] == "PASS"
+
+
+def test_validation_reflectance_excludes_physically_invalid_values(env):
+    run = _run(env)
+    run.execute()
+    d = run.final
+    # sentetik sahnelerde kırmızı bant (15, 15) kaynak hücresi negatif yansıtım → ızgara (10, 10)
+    v4 = json.loads((d / "validation/V4_regime_consistency.json").read_text("utf-8"))
+    assert v4["reflectance_support"]["physical_reflectance_interval"] == [0.0, 1.0]
+    assert v4["reflectance_support"]["outside_interval_excluded_domain_all_scenes"]["SR_B4"] == 10
+    frz = json.loads((d / "validation/V4_target_freeze.json").read_text("utf-8"))
+    assert frz["reflectance_outside_physical_interval_excluded_domain"]["SR_B4"] == 3
+    rec = next(r for r in run.records if r["product_id"] == SCENES[0][0])
+    counts: dict[str, int] = {}
+    _, q, _ = run._analyse_for_validation(rec, counts)
+    assert np.isnan(q["SR_B4"][10, 10]) and counts["SR_B4"] == 1
+    for b in S.SR_BANDS:
+        v = q[b][np.isfinite(q[b])]
+        assert v.size and (v >= 0.0).all() and (v <= 1.0).all()
+
+
+def test_cp02_rad_failed_predicate_is_recorded_as_fail(env):
+    run = _run(env)
+    run.execute()
+    checks = {c["test_id"]: c for c in cp02.acceptance_checks(run)}
+    assert checks["CP02-RAD"]["result"] == "PASS" and checks["CP02-RAD"]["actual"] is True
+    rec = next(r for r in run.records if r["eligible"])
+    rec["radiometry"] = {**rec["radiometry"], "SR_B5": {**rec["radiometry"]["SR_B5"], "mult": S.SR_SCALE * 2}}
+    checks = {c["test_id"]: c for c in cp02.acceptance_checks(run)}
+    assert checks["CP02-RAD"]["result"] == "FAIL" and checks["CP02-RAD"]["actual"] is False
 
 
 def test_resume_with_changed_scene_selection_is_rejected(env, monkeypatch):

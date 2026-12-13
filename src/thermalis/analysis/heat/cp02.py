@@ -974,15 +974,24 @@ class CP02Run:
         except (KeyError, TypeError, ValueError) as exc:
             raise CP02Error("validation_design_incomplete", str(exc)) from None
 
-    def _analyse_for_validation(self, rec: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, np.ndarray], np.ndarray]:
+    def _analyse_for_validation(self, rec: Mapping[str, Any], phys_excluded: dict[str, int] | None = None
+                                ) -> tuple[dict[str, Any], dict[str, np.ndarray], np.ndarray]:
+        """Tanılama nicelikleri. Yansıtım, ortak QA (kanonik destek) VE yöntem kaydının fiziksel yorumlanabilirlik
+        aralığı (D3) ile maskelenir: aralık dışı değer kırpılmaz, tanılamadan dışlanır (NaN) ve alan içi sayısı
+        ``phys_excluded`` içinde bant başına raporlanır."""
         bands, foot = self.read_scene(rec)
         rad = self._radiometry(rec)
         _, d = analyse_scene(bands, foot, self.domain, radiometry=rad, params=self.params, strip_rows=self.strip_rows)
         canon = d["valid_" + self.params["canonical_policy"]]
+        lo, hi = self.params["interval"]
         refl = {}
         for b in S.SR_BANDS:
             r = np.full(foot.shape, np.nan, dtype=np.float32)
             r[canon] = S.reflectance(bands[b][canon], rad[b]["mult"], rad[b]["add"]).astype(np.float32)
+            outside = canon & ~((r >= lo) & (r <= hi))
+            r[outside] = np.nan
+            if phys_excluded is not None:
+                phys_excluded[b] = phys_excluded.get(b, 0) + int(np.count_nonzero(outside & self.domain))
             refl[b] = r
         water = (d["reasons"] & S.BIT["WATER_FLAG"]) != 0
         return d, {**refl, **d["canonical"]}, water
@@ -1003,11 +1012,12 @@ class CP02Run:
         opp = np.zeros(nd, np.int64); val = np.zeros(nd, np.int64); wat = np.zeros(nd, np.int64)
         years = sorted({r["year"] for r in base})
         yearly = {"NDVI": np.full((len(years), nd), np.nan, np.float32), "SR_B6": np.full((len(years), nd), np.nan, np.float32)}
+        phys_sel: dict[str, int] = {b: 0 for b in S.SR_BANDS}
         for yi, y in enumerate(years):
             buf: dict[str, list[np.ndarray]] = {"NDVI": [], "SR_B6": []}
             for rec in [r for r in base if r["year"] == y]:
                 self._check_cancel()
-                d, q, water = self._analyse_for_validation(rec)
+                d, q, water = self._analyse_for_validation(rec, phys_sel)
                 canon = d["valid_" + self.params["canonical_policy"]][dom]
                 opp += d["opportunity"][dom]; val += canon; wat += canon & water[dom]
                 buf["NDVI"].append(q["NDVI"][dom]); buf["SR_B6"].append(q["SR_B6"][dom])
@@ -1027,6 +1037,8 @@ class CP02Run:
         np.save(vdir / "V4_targets_flat_index.npy", targets)
         freeze = {"frozen_before_contrast": True, "baseline_regime": dn["baseline_regime"], "baseline_scenes": len(base),
                   "baseline_years": years, **{k: v for k, v in sel.items() if k != "flat_index"},
+                  "physical_reflectance_interval": list(self.params["interval"]),
+                  "reflectance_outside_physical_interval_excluded_domain": phys_sel,
                   "file_sha256": sha256_file(vdir / "V4_targets_flat_index.npy")}
         write_json(vdir / "V4_target_freeze.json", freeze)
         self.log(f"[CP02] V4 targets frozen: {freeze['count']} (sha {freeze['sha256'][:12]})")
@@ -1034,10 +1046,11 @@ class CP02Run:
         n_t = int(targets.size)
         Q = {q: np.full((len(elig), n_t), np.nan, np.float32) for q in QUANTITIES}
         obs = []
+        phys_all: dict[str, int] = {b: 0 for b in S.SR_BANDS}
         for i, rec in enumerate(elig):
             self._check_cancel()
             if n_t:
-                _, q, _ = self._analyse_for_validation(rec)
+                _, q, _ = self._analyse_for_validation(rec, phys_all)
                 for k in QUANTITIES:
                     Q[k][i] = q[k].ravel()[targets]
                 del q
@@ -1056,6 +1069,11 @@ class CP02Run:
             v4["contrasts"][f"{later}-{earlier}"] = {"quantities": res, "status": SV.combine(r["status"] for r in res.values())}
         v4["interpretation"] = self.design["levels"]["V4_regime_consistency"]["interpretation_limits"]
         v4["cross_regime_contrasts_permitted"] = {k: v["status"] == SV.PASS for k, v in v4["contrasts"].items()}
+        v4["reflectance_support"] = {"physical_reflectance_interval": list(self.params["interval"]),
+                                     "rule": "reflectance outside the method-record interval is excluded (never clipped) "
+                                             "from target selection and contrasts",
+                                     "outside_interval_excluded_domain_all_scenes": phys_all}
+        self.v4_status = {k: v["status"] for k, v in v4["contrasts"].items()}
         write_json(vdir / "V4_regime_consistency.json", v4)
         # ---- V3: yakın tarihli L8/L9 ----
         pairs = SV.near_date_pairs(elig, dn["pair_days"])
@@ -1086,7 +1104,54 @@ class CP02Run:
             "candidate production result: scientific status EXPERIMENTAL until the owner records acceptance",
             "Sentinel-2 branch (CP02.s2_spectral) BLOCKED and not produced"]
 
+    def _apply_downstream_restrictions(self) -> None:
+        """Ön kayıtlı, sonuca bağlı kullanım kısıtlarını makinece okunur olarak ürün kaydına yazar (kapalı başarısızlık).
+
+        - destek sınırlı (FULL olmayan) ürün alan geneli kestirim olarak temsil edilemez;
+        - birden çok işleme rejimini içeren ya da farklı rejim geçmişli ürünlerle karşılaştırma, ilgili TÜM rejim
+          çiftlerinin V4 durumu PASS değilse yasaktır; bilinmeyen rejim ya da eksik durum = yasak;
+        - fiziksel değişim / eğilim / nedensellik çıkarımı hiçbir durumda izinli değildir (PASS yalnız tutarlılıktır);
+        - dönem içi betimleyici kullanım fiziksel doğrulama değildir (bağımsız referans yok)."""
+        v4 = getattr(self, "v4_status", None) or {}
+        for pp in self.period_products:
+            regs = sorted(k[len("n_obs_regime_"):] for k, v in pp["regime_observations_domain"].items() if v > 0)
+            pairs = [f"{b}-{a}" for i, a in enumerate(regs) for b in regs[i + 1:]]
+            pair_status = {p: v4.get(p, "NOT_EVALUATED") for p in pairs}
+            within_ok = "unknown" not in regs and all(s == SV.PASS for s in pair_status.values())
+            pp["downstream_restrictions"] = {
+                "support_limited": pp["product_status"] != "FULL",
+                "domain_wide_estimate_permitted": pp["product_status"] == "FULL",
+                "regimes_present": regs,
+                "regime_pair_v4_status": pair_status,
+                "cross_regime_comparison_permitted": bool(within_ok) if len(regs) > 1 else None,
+                "comparison_rule": "a comparison with another product is permitted only if every regime pair across "
+                                   "both products has V4 PASS; otherwise FORBIDDEN (fail closed)",
+                "physical_change_inference_permitted": False,
+                "trend_permitted": False,
+                "within_period_descriptive_use": "PERMITTED_ON_PUBLISHED_SUPPORT_ONLY",
+                "physical_validation": "NOT_ESTABLISHED (no independent reference)"}
+
+    def temporal_output_contract(self) -> dict[str, Any]:
+        d79 = (self.record.get("decisions") or {}).get("D7_D9") or {}
+        return {"basis": f"method record {self.record.get('record_id')} D7_D9",
+                "produced": ["per-scene index rasters on canonical support",
+                             "complete-season equal-year period median per period and index",
+                             "per-period support layers"],
+                "intermediate_not_persisted": ["monthly median per pixel", "single-year complete-season value"],
+                "intermediate_basis": "the approved order defines monthly and seasonal medians as aggregation steps; "
+                                      "the approved product list is the period products only",
+                "partial_season_products": "NOT_PRODUCED",
+                "partial_season_basis": d79.get("partial_season") or "not authorized by the method record",
+                "partial_season_support": "counted only (n_partial_seasons support layer); never relabelled complete"}
+
+    def delivery_status(self) -> dict[str, Any]:
+        return {"final_delivery": False,
+                "sce_maps": "NOT_PRODUCED (spectral-index presentation parameters need an owner decision)",
+                "checkpoint_acceptance": "PENDING_OWNER_REVIEW",
+                "derived_integration": "NOT_INTEGRATED", "publication": None}
+
     def stage_records(self) -> None:
+        self._apply_downstream_restrictions()
         da = derived_access({self.pin.dataset_id: self.access_class,
                              f"upstream:{self.g['grid_result_id']}": self.g["grid_result_access"]})
         self.derived = da
@@ -1118,11 +1183,14 @@ class CP02Run:
             extra = [f"product status {pp['product_status']} (published share of domain vs coverage candidate)"]
             if pp["restriction"]:
                 extra.append(pp["restriction"])
+            if pp["downstream_restrictions"]["support_limited"]:
+                extra.append("support-limited: not a domain-wide estimate")
             rr = result_record(spec, run_id=self.run_id, status="EXPERIMENTAL", outputs=pp["outputs"],
                                coverage={k: pp[k] for k in ("domain_cells", "published_domain_cells", "published_share_of_domain",
                                                             "product_status")},
                                limitations=lims + extra, license_note=lic, gate=self.gate)
             rr["derived_access"] = da
+            rr["downstream_restrictions"] = pp["downstream_restrictions"]
             recs.append(rr)
         self.result_records = recs
         write_json(self.work / "evidence" / "results.json", {"schema": "thermalis.analysis.heat.results/1", "records": recs})
@@ -1199,8 +1267,11 @@ class CP02Run:
                    "derived_access": self.derived, "publication_id": None, "inventory": self.inventory_ev["reconciliation"],
                    "regimes": self.inventory_ev["regimes"], "method_record_sha256": self.record_sha,
                    "validation_design_sha256": self.design_sha, "validation": self.validation,
-                   "period_products": [{k: p[k] for k in ("period", "index", "product_status", "published_share_of_domain", "cross_regime")}
+                   "period_products": [{k: p[k] for k in ("period", "index", "product_status", "published_share_of_domain",
+                                                          "cross_regime", "downstream_restrictions")}
                                        for p in self.period_products],
+                   "temporal_output_contract": self.temporal_output_contract(),
+                   "delivery_status": self.delivery_status(),
                    "computation_fingerprints": fps, "method_sha256": self.method_sha, "code": self.code, "environment": self.env,
                    "git": git_provenance(), "cp00": {k: self.g.get(k) for k in ("cp00_run_id", "grid_result_id", "grid_registry_sha256",
                                                                                "cp00_results", "cp00_manifest_sha256")},
@@ -1241,9 +1312,10 @@ def acceptance_checks(run: CP02Run) -> list[dict[str, Any]]:
     add("CP02-INV", "inventory matches expected after owner exclusions", True, recon["matches_expected"],
         recon["matches_expected"] or run.mode == "smoke")
     elig = [r for r in run.records if r["eligible"]]
+    rad_ok = all(abs(r["radiometry"][b]["mult"] - S.SR_SCALE) < 1e-15 and abs(r["radiometry"][b]["add"] - S.SR_OFFSET) < 1e-12
+                 for r in elig for b in S.SR_BANDS)
     add("CP02-RAD", "section-qualified L2 radiometry equals the product contract for every eligible scene", True,
-        all(abs(r["radiometry"][b]["mult"] - S.SR_SCALE) < 1e-15 and abs(r["radiometry"][b]["add"] - S.SR_OFFSET) < 1e-12
-            for r in elig for b in S.SR_BANDS), True)
+        rad_ok, rad_ok)
     unk = [r["product_id"] for r in elig if r["regime"] == S.UNKNOWN]
     add("CP02-REG", "every eligible scene has a processing regime (unknown is reported, never defaulted)", "no unknown",
         unk, True if not unk else REVIEW_REQUIRED)
@@ -1269,4 +1341,14 @@ def acceptance_checks(run: CP02Run) -> list[dict[str, Any]]:
         len(run.exclusions["excluded"]) == len(run.params["excluded_products"]) or run.mode == "smoke")
     add("CP02-V4-FREEZE", "V4 targets frozen and hashed before contrasts", True,
         (run.work / "validation" / "V4_target_freeze.json").is_file(), (run.work / "validation" / "V4_target_freeze.json").is_file())
+    bad = []
+    for p in run.period_products:
+        dr = p.get("downstream_restrictions")
+        if (not dr or dr["domain_wide_estimate_permitted"] != (p["product_status"] == "FULL")
+                or dr["physical_change_inference_permitted"] or dr["trend_permitted"]
+                or (dr["cross_regime_comparison_permitted"]
+                    and ("unknown" in dr["regimes_present"]
+                         or any(s != SV.PASS for s in dr["regime_pair_v4_status"].values())))):
+            bad.append(f"{p['period']}:{p['index']}")
+    add("CP02-RESTRICT", "machine-readable downstream restrictions on every period product (fail closed)", [], bad, not bad)
     return out

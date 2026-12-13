@@ -41,6 +41,16 @@ anahtarları asla kullanılmaz), QA_PIXEL / QA_RADSAT / SR_QA_AEROSOL bit tanım
   `n_obs`, `n_complete_seasons`, `n_low_support_months`, `n_partial_seasons`, rejim A/B/C/unknown gözlem sayıları.
   Destek ölçütünü karşılamayan hücre NoData; ölçüt asla gevşetilmez. Alan kapsaması aday eşiğin altındaysa ürün
   `PARTIAL_CONDITIONAL` etiketlenir (ad değişmez).
+- Her dönem ürünü makinece okunur `downstream_restrictions` taşır (sonuç kaydı, `evidence/period_products.json`,
+  `run_summary.json`): destek sınırlı ürün alan geneli kestirim değildir; rejimler arası karşılaştırma yalnız ilgili tüm
+  rejim çiftleri V4 PASS ise izinli, aksi halde yasak (kapalı başarısızlık); fiziksel değişim/eğilim çıkarımı yasak.
+  Kabul denetimi `CP02-RESTRICT` bunu doğrular.
+- Zamansal çıktı sözleşmesi (`run_summary.json` → `temporal_output_contract`): yalnız sahne indeksleri ve tam sezon dönem
+  ürünleri üretilir; aylık medyan ve tek yıl sezon değeri ara adımdır, kalıcı ürün değildir; kısmi sezon ürünleri bu
+  döngüde üretilmez (yöntem kaydı D7_D9), yalnız `n_partial_seasons` olarak sayılır. `delivery_status`: SCE haritaları
+  üretilmedi, kabul ve türetilmiş entegrasyon bekliyor; nihai teslim iddiası yok.
+- V3/V4 yansıtım tanıları ortak QA'ya ek olarak yöntem kaydının fiziksel yorumlanabilirlik aralığını uygular (hedef
+  seçimi dahil); aralık dışı değer kırpılmaz, dışlanır ve sayısı raporlanır.
 - `coverage/*_count.tif`, `tables/spectral_quality.{parquet,csv}`, `source_inventory.parquet`,
   `validation/` (V3, V4, V6), `evidence/`, `manifest.json`, `run_summary.json`.
 

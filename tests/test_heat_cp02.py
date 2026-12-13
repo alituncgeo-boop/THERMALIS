@@ -632,6 +632,31 @@ def test_resume_allows_interrupted_write_temporary_of_selected_scene(env, monkey
     assert sum(f["path"].startswith("qa_scene/") for f in man["files"]) == 3
 
 
+def test_resume_regenerates_scene_with_truncated_cache(env, monkeypatch):
+    def boom(self):
+        raise cp02.CP02Error("interrupted")
+    with monkeypatch.context() as m:
+        m.setattr(cp02.CP02Run, "stage_composites", boom)
+        first = _run(env, scene_limit=3)
+        with pytest.raises(cp02.CP02Error, match="interrupted"):
+            first.execute()
+    rid = first.run_id
+    sdir = first.work / "state" / "scenes"
+    accs = sorted(sdir.glob("*_acc.npz"))
+    assert len(accs) == 3 and not list(sdir.glob("*.tmp"))  # atomik yazım geçici bırakmaz
+    # kesintiye uğramış yerinde yazım: metrik JSON duruyor, arşiv yarım
+    accs[-1].write_bytes(accs[-1].read_bytes()[:64])
+    smp = sorted(sdir.glob("*_sample.npz"))[0]
+    smp.write_bytes(smp.read_bytes()[:-16])
+    logs: list[str] = []
+    run = _run(env, scene_limit=3, resume_run_id=rid)
+    run.log = logs.append
+    run.execute()
+    assert sum("cache unreadable; regenerating" in s for s in logs) == 2
+    man = json.loads((run.final / "manifest.json").read_text("utf-8"))
+    assert sum(f["path"].startswith("qa_scene/") for f in man["files"]) == 3
+
+
 def test_record_sha_change_stops_run(env):
     body = dict(env["cfg_body"]); body["method_record"] = {**body["method_record"], "sha256": "f" * 64}
     env["cfg"].write_text(json.dumps(body), encoding="utf-8")

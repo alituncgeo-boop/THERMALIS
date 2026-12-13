@@ -23,6 +23,8 @@ import re
 import secrets
 import shutil
 import time
+import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, Mapping
@@ -76,6 +78,27 @@ def _now() -> str:
 
 
 write_json = C1.write_json
+
+
+def _savez_atomic(path: Path, arrays: Mapping[str, np.ndarray]) -> None:
+    """NPZ önbelleğini geçici dosyaya yazar, ``os.replace`` ile yerine koyar (yarım arşiv kalmaz)."""
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        np.savez(f, **arrays)
+    os.replace(tmp, path)
+
+
+def _load_scene_caches(acc_path: Path, sample_path: Path) -> dict[str, np.ndarray] | None:
+    """Sahne önbelleklerini tam okur; okunamayan/eksik arşivde ``None`` döner (sahne yeniden üretilir)."""
+    try:
+        with np.load(acc_path, allow_pickle=False) as z:
+            acc = {k: z[k] for k in ACCUM_KEYS}
+        with np.load(sample_path, allow_pickle=False) as z:
+            for k in z.files:
+                z[k]
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
+        return None
+    return acc
 
 
 # ======================================================================================================================
@@ -761,12 +784,14 @@ class CP02Run:
                                                            and not (self.work / (o["path"] + ".tmp.tif")).exists()
                                                            and sha256_file(self.work / o["path"]) == o["sha256"]
                                                            for o in m.get("outputs") or []):
-                    with np.load(ap, allow_pickle=False) as z:
+                    cached = _load_scene_caches(ap, sp)
+                    if cached is not None:
                         for k in ACCUM_KEYS:
-                            acc[k] += z[k].astype(np.uint16)
-                    self.scene_metrics[pid] = m
-                    self.log(f"[CP02] {i + 1}/{len(elig)} {pid} reused (verified)")
-                    continue
+                            acc[k] += cached[k].astype(np.uint16)
+                        self.scene_metrics[pid] = m
+                        self.log(f"[CP02] {i + 1}/{len(elig)} {pid} reused (verified)")
+                        continue
+                    self.log(f"[CP02] {i + 1}/{len(elig)} {pid} cache unreadable; regenerating")
             t0 = time.perf_counter()
             bands, foot = self.read_scene(rec)
             metrics, d = analyse_scene(bands, foot, self.domain, radiometry=self._radiometry(rec), params=self.params,
@@ -775,8 +800,8 @@ class CP02Run:
             metrics["outputs"] = self._scene_outputs(rec, d)
             for k in ACCUM_KEYS:
                 acc[k] += d[k].astype(np.uint16)
-            np.savez(ap, **{k: d[k].astype(bool) for k in ACCUM_KEYS})
-            np.savez(sp, **d["sample"])
+            _savez_atomic(ap, {k: d[k].astype(bool) for k in ACCUM_KEYS})
+            _savez_atomic(sp, d["sample"])
             metrics.update({"product_id": pid, "observation_id": rec["observation_id"], "scene_key": keys[pid],
                             "regime": rec["regime"], "year": rec["year"], "month": rec["month"],
                             "elapsed_s": round(time.perf_counter() - t0, 3)})

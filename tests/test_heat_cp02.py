@@ -583,6 +583,26 @@ def test_end_to_end_candidate_production(env):
     assert len(recs) == 10 + 2 * 3 and all(r["scientific_status"] == "EXPERIMENTAL" for r in recs)
 
 
+def test_resume_with_changed_scene_selection_is_rejected(env, monkeypatch):
+    def boom(self):
+        raise cp02.CP02Error("interrupted")
+    with monkeypatch.context() as m:
+        m.setattr(cp02.CP02Run, "stage_composites", boom)
+        first = _run(env, scene_limit=3)
+        with pytest.raises(cp02.CP02Error, match="interrupted"):
+            first.execute()
+    rid = first.run_id
+    assert len(list((first.work / "qa_scene").glob("*.tif"))) == 3
+    with pytest.raises(cp02.CP02Error) as ei:
+        _run(env, scene_limit=2, resume_run_id=rid).execute()
+    assert ei.value.code == "resume_scene_selection_changed"
+    assert len(list((first.work / "qa_scene").glob("*.tif"))) == 3  # hiçbir şey silinmez
+    run = _run(env, scene_limit=3, resume_run_id=rid)
+    run.execute()
+    man = json.loads((run.final / "manifest.json").read_text("utf-8"))
+    assert sum(f["path"].startswith("qa_scene/") for f in man["files"]) == 3
+
+
 def test_record_sha_change_stops_run(env):
     body = dict(env["cfg_body"]); body["method_record"] = {**body["method_record"], "sha256": "f" * 64}
     env["cfg"].write_text(json.dumps(body), encoding="utf-8")

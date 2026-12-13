@@ -723,10 +723,22 @@ class CP02Run:
             o["bytes"] = (self.work / o["path"]).stat().st_size
         return outs
 
+    def _check_scene_outputs(self, pids: Iterable[str]) -> None:
+        """Kısmi çalışmada güncel uygun sahne kümesine ait olmayan sahne çıktısı varsa durur (silme yok)."""
+        pids = list(pids)
+        want = {f"spectral_scene/{pid}_{idx}.tif" for pid in pids for idx in S.INDEX_IDS}
+        want |= {f"qa_scene/{pid}_spectral_qa.tif" for pid in pids}
+        stale = sorted(p.relative_to(self.work).as_posix() for sub in ("spectral_scene", "qa_scene")
+                       if (self.work / sub).is_dir() for p in (self.work / sub).rglob("*") if p.is_file()
+                       and p.relative_to(self.work).as_posix() not in want)
+        if stale:
+            raise CP02Error("resume_scene_selection_changed", stale)
+
     def stage_stream(self) -> None:
         sdir = self.work / "state" / "scenes"
         sdir.mkdir(parents=True, exist_ok=True)
         elig = [r for r in self.records if r["eligible"]]
+        self._check_scene_outputs(r["product_id"] for r in elig)
         keys = {r["product_id"]: self.scene_spec(r).computation_fingerprint() for r in elig}
         H, W = self.grid.height, self.grid.width
         acc = {k: np.zeros((H, W), dtype=np.uint16) for k in ACCUM_KEYS}
@@ -1137,6 +1149,7 @@ class CP02Run:
         checks = acceptance_checks(self)
         write_json(self.work / "evidence" / "checks.json", {"checks": checks})
         tech = "TECHNICAL_PASS" if all(c["result"] in ("PASS", "NOT_APPLICABLE", REVIEW_REQUIRED) for c in checks) else "TECHNICAL_FAIL"
+        self._check_scene_outputs(r["product_id"] for r in self.records if r["eligible"])
         files = []
         for p in sorted(self.work.rglob("*")):
             rel = p.relative_to(self.work)

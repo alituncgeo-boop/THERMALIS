@@ -60,19 +60,34 @@ def chain(tmp_path):
     run.execute()
     msha = sha256_file(run.final / "manifest.json")
     ext = T.derive(run.final, msha, T.default_out_root(ar, CITY), tile_rows=6)
-    pres = ar / "HEAT" / CITY / "CP02" / "presentations" / run.final.name / PRES
-    pres.mkdir(parents=True)
+    _write_presentation(ar / "HEAT" / CITY / "CP02" / "presentations" / run.final.name / PRES, run.final.name, msha)
+    out = A.record(ar, CITY, run_id=run.final.name, extension_id=ext["extension_id"], presentation_id=PRES,
+                   expected_run_manifest_sha256=msha, decision=DECISION, limitations=["synthetic limitation"],
+                   recorded_at="2026-12-13")
+    return {"ar": ar, "run": run.final, "ext": ext, "out": out, "tmp": tmp_path, "msha": msha}
+
+
+def _write_presentation(pres, run_id, source_manifest_sha256, presentation_id=PRES):
+    pres.mkdir(parents=True, exist_ok=True)
     (pres / "presentation_record.json").write_text(json.dumps(
-        {"run_id": run.final.name, "maps_valid": True, "complete": True, "compositions": {"principal_compositions": 2},
+        {"presentation_id": presentation_id, "run_id": run_id, "inputs": {"run_manifest_sha256": source_manifest_sha256},
+         "maps_valid": True, "complete": True, "compositions": {"principal_compositions": 2},
          "figure_class": "synthetic"}), encoding="utf-8")
-    (pres / "maps").mkdir()
+    (pres / "maps").mkdir(exist_ok=True)
     (pres / "maps" / "a.png").write_bytes(b"png")
     files = [{"path": p.relative_to(pres).as_posix(), "bytes": p.stat().st_size, "sha256": sha256_file(p)}
-             for p in sorted(pres.rglob("*")) if p.is_file()]
+             for p in sorted(pres.rglob("*")) if p.is_file() and p.name != "manifest.json"]
     (pres / "manifest.json").write_text(json.dumps({"files": files}), encoding="utf-8")
-    out = A.record(ar, CITY, run_id=run.final.name, extension_id=ext["extension_id"], presentation_id=PRES,
-                   decision=DECISION, limitations=["synthetic limitation"], recorded_at="2026-12-13")
-    return {"ar": ar, "run": run.final, "ext": ext, "out": out, "tmp": tmp_path}
+
+
+def _isolated_copy(chain, name):
+    """Kabul edilmiş zincirin kayıtsız kopyası (yürütme + uzantı + sunum; kabul kaydı/kayıt defteri yok)."""
+    root = chain["tmp"] / name
+    for sub in ("runs", "presentations"):
+        shutil.copytree(chain["ar"] / "HEAT" / CITY / "CP02" / sub, root / "HEAT" / CITY / "CP02" / sub)
+    ext_src = T.default_out_root(chain["ar"], CITY)
+    shutil.copytree(ext_src, T.default_out_root(root, CITY))
+    return root
 
 
 def _members(c):
@@ -99,7 +114,8 @@ def test_acceptance_registry_and_restriction_record(chain):
     # yeniden çalıştırma idempotent (aynı içerik) — kayıt sürümü artmaz
     v = reg.load()["registry_version"]
     again = A.record(chain["ar"], CITY, run_id=chain["run"].name, extension_id=chain["ext"]["extension_id"],
-                     presentation_id=PRES, decision=DECISION, limitations=["synthetic limitation"], recorded_at="2026-12-13")
+                     presentation_id=PRES, expected_run_manifest_sha256=chain["msha"], decision=DECISION,
+                     limitations=["synthetic limitation"], recorded_at="2026-12-13")
     assert again["acceptance_record"] == chain["out"]["acceptance_record"]
     assert reg.load()["registry_version"] == v + 1 or reg.load()["registry_version"] == v  # register no-op yazımı
 
@@ -280,8 +296,60 @@ def test_tampered_summary_status_is_rejected_everywhere(chain):
     assert e.value.code == "run_artifact_integrity_failure"
     with pytest.raises(A.AcceptanceError) as e:
         A.record(chain["tmp"] / "tampered", CITY, run_id=copy.name, extension_id=chain["ext"]["extension_id"],
-                 presentation_id=PRES, decision=DECISION, limitations=["x"], recorded_at="2026-12-13")
+                 presentation_id=PRES, expected_run_manifest_sha256=msha, decision=DECISION, limitations=["x"],
+                 recorded_at="2026-12-13")
     assert e.value.code == "run_member_integrity_failure"
+
+
+def test_substituted_consistent_manifest_is_rejected_before_registry(chain):
+    """İç tutarlı ikame: üye değiştirilir ve manifest yeni SHA'larla yeniden yazılır → sahibin incelediği kimlik değil."""
+    root = _isolated_copy(chain, "substituted")
+    run = root / "HEAT" / CITY / "CP02" / "runs" / chain["run"].name
+    sp = run / "run_summary.json"
+    body = json.loads(sp.read_text("utf-8")); body["note"] = "substituted"
+    sp.write_text(json.dumps(body), encoding="utf-8")
+    man = json.loads((run / "manifest.json").read_text("utf-8"))
+    for f in man["files"]:
+        if f["path"] == "run_summary.json":
+            f["sha256"] = sha256_file(sp); f["bytes"] = sp.stat().st_size
+    (run / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    assert sha256_file(run / "manifest.json") != chain["msha"]
+    kw = dict(run_id=run.name, extension_id=chain["ext"]["extension_id"], presentation_id=PRES, decision=DECISION,
+              limitations=["x"], recorded_at="2026-12-13")
+    with pytest.raises(A.AcceptanceError) as e:
+        A.record(root, CITY, expected_run_manifest_sha256=chain["msha"], **kw)
+    assert e.value.code == "run_manifest_not_owner_reviewed"
+    for bad in (None, "", "0" * 63, chain["msha"].upper()):
+        with pytest.raises(A.AcceptanceError) as e:
+            A.record(root, CITY, expected_run_manifest_sha256=bad, **kw)
+        assert e.value.code == "expected_run_manifest_sha256_required"
+    assert AcceptedRegistry(root, "HEAT", CITY).current("CP02") is None
+    assert not (root / "HEAT" / CITY / "CP02" / "closure").exists()
+
+
+def test_presentation_bound_to_other_source_is_rejected_before_registry(chain):
+    root = _isolated_copy(chain, "pres_mismatch")
+    pres = root / "HEAT" / CITY / "CP02" / "presentations" / chain["run"].name / PRES
+    kw = dict(run_id=chain["run"].name, extension_id=chain["ext"]["extension_id"], presentation_id=PRES,
+              expected_run_manifest_sha256=chain["msha"], decision=DECISION, limitations=["x"], recorded_at="2026-12-13")
+    _write_presentation(pres, chain["run"].name, "f" * 64)          # başka bir kaynak manifestine bağlı sunum
+    with pytest.raises(A.AcceptanceError) as e:
+        A.record(root, CITY, **kw)
+    assert e.value.code == "presentation_source_mismatch"
+    _write_presentation(pres, chain["run"].name, chain["msha"], presentation_id="pres-ffffffffffffffff")
+    with pytest.raises(A.AcceptanceError) as e:
+        A.record(root, CITY, **kw)
+    assert e.value.code == "presentation_source_mismatch"
+    # kayıt dosyası sunum manifestinde yoksa doğrulanmış sayılmaz
+    _write_presentation(pres, chain["run"].name, chain["msha"])
+    man = json.loads((pres / "manifest.json").read_text("utf-8"))
+    man["files"] = [f for f in man["files"] if f["path"] != "presentation_record.json"]
+    (pres / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    with pytest.raises(A.AcceptanceError) as e:
+        A.record(root, CITY, **kw)
+    assert e.value.code == "presentation_record_not_in_manifest"
+    assert AcceptedRegistry(root, "HEAT", CITY).current("CP02") is None
+    assert not (root / "HEAT" / CITY / "CP02" / "closure").exists()
 
 
 def test_cp02_presentation_specs_validate_and_named_layer_resolves(chain):

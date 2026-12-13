@@ -72,6 +72,8 @@ def register(sub: argparse._SubParsersAction) -> None:
     a2.add_argument("--run", required=True, metavar="RUN_ID")
     a2.add_argument("--extension", required=True)
     a2.add_argument("--presentation", required=True)
+    a2.add_argument("--run-manifest-sha256", required=True, metavar="SHA256",
+                    help="Sahibin bağımsız olarak incelediği yürütme manifest kimliği (diskten hesaplanmaz)")
     a2.add_argument("--decision-file", required=True,
                     help="Sahip kararı JSON: {decision: {id, decided_by, channel, ...}, limitations: [...], recorded_at}")
     a2.set_defaults(func=_accept_cp02)
@@ -285,7 +287,8 @@ def _accept_cp02(args: argparse.Namespace) -> int:
     d = json.loads(Path(args.decision_file).read_text(encoding="utf-8"))
     try:
         out = A.record(default_analysis_root(), args.city, run_id=args.run, extension_id=args.extension,
-                       presentation_id=args.presentation, decision=d["decision"], limitations=d["limitations"],
+                       presentation_id=args.presentation, expected_run_manifest_sha256=args.run_manifest_sha256,
+                       decision=d["decision"], limitations=d["limitations"],
                        recorded_at=d["recorded_at"])
     except A.AcceptanceError as exc:
         print(json.dumps({"status": "failed", "error": exc.code, "detail": exc.detail}, ensure_ascii=False, default=str))

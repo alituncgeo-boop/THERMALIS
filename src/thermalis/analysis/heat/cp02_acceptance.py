@@ -111,11 +111,20 @@ def _write_create_only(path: Path, body: Any) -> str:
     return sha256_file(path)
 
 
+REQUIRED_RUN_MEMBERS = ("run_summary.json", "evidence/results.json", "evidence/scene_metrics.json",
+                        "validation/V4_regime_consistency.json")
+
+
 def record(analysis_root: Path, city_id: str, *, run_id: str, extension_id: str, presentation_id: str,
-           decision: dict[str, Any], limitations: list[str], recorded_at: str) -> dict[str, Any]:
+           expected_run_manifest_sha256: str, decision: dict[str, Any], limitations: list[str],
+           recorded_at: str) -> dict[str, Any]:
     """Kısıt dosyasını ve kabul kaydını yazar (yalnız-oluştur; aynı içerik → idempotent), girdiyi kaydeder, teknik
     doğrulamayı işler ve sahip kararını (``decision``) bağlar. ``decision``: ``{"id", "decided_by", "channel",
-    "decisions": [...], "fixed_recent_use", ...}`` — çağıranın verdiği sahip kararı; burada üretilmez."""
+    "decisions": [...], "fixed_recent_use", ...}`` — çağıranın verdiği sahip kararı; burada üretilmez.
+
+    ``expected_run_manifest_sha256``: sahibin bağımsız olarak incelediği yürütme manifestinin kimliği (çağırandan;
+    burada diskten HESAPLANMAZ). Diskteki manifest bu kimlikle eşleşmeli, zorunlu manifest üyeleri doğrulanmalı ve
+    sunum kaydının kaynak manifest kimliği aynı olmalıdır; aksi halde kayıt geçişinden ÖNCE ret."""
     import re
 
     from ..presentation import heat_cp02 as PR
@@ -127,12 +136,22 @@ def record(analysis_root: Path, city_id: str, *, run_id: str, extension_id: str,
             or not re.fullmatch(r"pres-[0-9a-f]{16}", presentation_id or ""):
         raise AcceptanceError("invalid_record_identity", {"run_id": run_id, "extension_id": extension_id,
                                                           "presentation_id": presentation_id})
+    if not isinstance(expected_run_manifest_sha256, str) \
+            or not re.fullmatch(r"[0-9a-f]{64}", expected_run_manifest_sha256):
+        raise AcceptanceError("expected_run_manifest_sha256_required")
     ar = Path(analysis_root)
     base = ar / "HEAT" / city_id / "CP02"
     run = base / "runs" / run_id
-    man_sha = sha256_file(run / "manifest.json")
+    mp = run / "manifest.json"
+    if not mp.is_file() or sha256_file(mp) != expected_run_manifest_sha256:
+        # iç tutarlı ama farklı (ikame) manifest → sahibin incelediği kimlik değil
+        raise AcceptanceError("run_manifest_not_owner_reviewed", run_id)
+    man_sha = expected_run_manifest_sha256
+    run_man = _json(mp)
+    for rel in REQUIRED_RUN_MEMBERS:
+        _verified_member(run, run_man, rel)
     # özet yalnız manifestte kayıtlı SHA ile doğrulandıktan sonra güvenilir (sonradan değiştirilmiş durum → ret)
-    summary = _json(_verified_member(run, _json(run / "manifest.json"), "run_summary.json"))
+    summary = _json(_verified_member(run, run_man, "run_summary.json"))
     if summary.get("run_id") != run_id or summary.get("mode") != "production":
         raise AcceptanceError("run_not_production", run_id)
     if summary.get("implementation_acceptance") != "TECHNICAL_PASS":
@@ -141,10 +160,19 @@ def record(analysis_root: Path, city_id: str, *, run_id: str, extension_id: str,
     ext_man_sha = sha256_file(ext_dir / "manifest.json")
     ext = T.verify_extension(ext_dir, ext_man_sha)
     pres_dir = PR.presentations_root(ar, city_id) / run_id / presentation_id
-    PR.verify(pres_dir)
+    try:
+        pres_man = PR.verify(pres_dir)
+    except PR.PresentationError as exc:
+        raise AcceptanceError("presentation_integrity_failure", exc.code) from exc
+    # sunum kaydı ancak sunum manifestinin üyesiyse SHA ile doğrulanmış sayılır
+    if not any(f.get("path") == "presentation_record.json" for f in pres_man.get("files") or []):
+        raise AcceptanceError("presentation_record_not_in_manifest", presentation_id)
     pres_rec = _json(pres_dir / "presentation_record.json")
     if pres_rec.get("run_id") != run_id or not pres_rec.get("maps_valid") or not pres_rec.get("complete"):
         raise AcceptanceError("presentation_not_valid", presentation_id)
+    if pres_rec.get("presentation_id") != presentation_id \
+            or (pres_rec.get("inputs") or {}).get("run_manifest_sha256") != expected_run_manifest_sha256:
+        raise AcceptanceError("presentation_source_mismatch", presentation_id)
     pres_man_sha = sha256_file(pres_dir / "manifest.json")
     if not decision.get("id") or not decision.get("decided_by") or not decision.get("channel"):
         raise AcceptanceError("owner_decision_identity_required")
@@ -160,7 +188,7 @@ def record(analysis_root: Path, city_id: str, *, run_id: str, extension_id: str,
            "status": "OWNER_ACCEPTED_WITH_LIMITATIONS", "registry_state": "accepted_with_limitations",
            "decided_by": decision["decided_by"], "channel": decision["channel"], "owner_decision": decision,
            "accepted_run": {"entry_id": entry_id, "run_id": run_id, "manifest_sha256": man_sha, "manifest_verified": True,
-                            "files": len(_json(run / "manifest.json")["files"]),
+                            "files": len(run_man["files"]),
                             "code_commit": (summary.get("git") or {}).get("commit"),
                             "method_record_sha256": summary.get("method_record_sha256"),
                             "validation_design_sha256": summary.get("validation_design_sha256"),
@@ -180,7 +208,7 @@ def record(analysis_root: Path, city_id: str, *, run_id: str, extension_id: str,
     acc_sha = _write_create_only(ar / acc_rel, acc)
 
     reg = AcceptedRegistry(ar, "HEAT", city_id)
-    recs = _json(run / "evidence/results.json")["records"]
+    recs = _json(_verified_member(run, run_man, "evidence/results.json"))["records"]
     inputs = sorted({canonical_json(i) for r in recs for i in (r.get("inputs") or [])})
     run_lims: list[str] = []
     for r in recs:

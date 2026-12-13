@@ -111,7 +111,11 @@ sayımlar `batlow` ile sabit kuramsal üst sınıra kadar. Onaylı CP01 atlas ko
 metni kaynak kayıttan türetilir (SCE yükseltmez). Stil 1.0.0 değişmez.
 
 **Kabul kaydı ve karşılaştırma kapısı** (`heat/cp02_acceptance.py`): sahip kararı bir JSON dosyasından verilir (kodda
-üretilmez). Modül yürütmeyi, uzantıyı ve sunumu SHA ile doğrular; kabul edilmiş kayıtlardan
+üretilmez). Yürütme manifest kimliği sahibin bağımsız olarak incelediği değer olarak verilir
+(`--run-manifest-sha256`; diskten hesaplanıp güvenilmez): diskteki manifest bu kimlikle eşleşmeli, zorunlu üyeler
+(`run_summary.json`, `evidence/results.json`, `evidence/scene_metrics.json`, `validation/V4_regime_consistency.json`)
+doğrulanmalı ve sunum kaydı (sunum manifestinin üyesi olarak) aynı kaynak manifest kimliğine ve sunum kimliğine
+bağlı olmalıdır; aksi halde kayıt geçişinden önce ret. Modül yürütmeyi, uzantıyı ve sunumu SHA ile doğrular; kabul edilmiş kayıtlardan
 `thermalis.derived-restrictions/1` kısıt dosyasını (sahne, dönem, aylık, yıllık indeks rasterleri → rejimler, V4
 durumları) türetir; `closure/cp02-acceptance-<tarih>.json` kaydını yalnız-oluştur yazar ve kabul kaydı girdisini
 aday → teknik doğrulama → `accepted_with_limitations` olarak işler (köken: sunum ve uzantı kimlikleri).

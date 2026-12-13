@@ -842,9 +842,10 @@ def _comparison_gate_ids(gates: list[dict[str, Any]]) -> list[str]:
     return [g["id"] for g in gates if g.get("enforcement") == "comparison_restricted"]
 
 
-def member_restrictions(folder: Path, gates: list[dict[str, Any]], relpath: str) -> tuple[dict[str, Any], dict[str, Any]] | None:
-    """Üyenin karşılaştırma kısıt kaydı ve sürümün V4 durumları (kayıt SHA'sı yeniden doğrulanır). Üye bir karşılaştırma
-    kapısı altında değilse ``None``; birden fazla kapı → belirsizlik, hata (kapalı-başarısız)."""
+def member_restrictions(folder: Path, gates: list[dict[str, Any]], relpath: str
+                        ) -> tuple[dict[str, Any], dict[str, Any], str] | None:
+    """Üyenin karşılaştırma kısıt kaydı, kapının V4 durumları ve kapı kimliği (kayıt SHA'sı yeniden doğrulanır). Üye bir
+    karşılaştırma kapısı altında değilse ``None``; birden fazla kapı → belirsizlik, hata (kapalı-başarısız)."""
     app = [g for g in gates_for(gates, relpath) if g.get("enforcement") == "comparison_restricted"]
     if not app:
         return None
@@ -858,7 +859,7 @@ def member_restrictions(folder: Path, gates: list[dict[str, Any]], relpath: str)
     m = body["members"].get(relpath)
     if m is None:
         raise DerivedError("derived_gate_restrictions_mismatch", g["id"])
-    return m, body["v4_status"]
+    return m, body["v4_status"], g["id"]
 
 
 def authorize_comparison(data_root: Path, store: ObjectStore | None, dataset_id: str, version: str, relpath_a: str,
@@ -868,17 +869,27 @@ def authorize_comparison(data_root: Path, store: ObjectStore | None, dataset_id:
     olmalı (durum, erişim izni, girdi kapıları) VE aynı karşılaştırma kapısı altında kısıt kaydı taşımalıdır; kapsam
     dışı üye → ``derived_comparison_not_covered``."""
     ra = _resolve(data_root, store, dataset_id, version, relpath_a, "analysis_input", allow_cell_gates=True)
-    rb = _resolve(data_root, store, dataset_id, version, relpath_b, "analysis_input", allow_cell_gates=True)
-    gates = parse_gates((ra["folder"] / "records" / "gates.json").read_bytes())
-    ma = member_restrictions(ra["folder"], gates, relpath_a)
-    mb = member_restrictions(rb["folder"], gates, relpath_b)
+    _resolve(data_root, store, dataset_id, version, relpath_b, "analysis_input", allow_cell_gates=True)
+    dec = compare_members(ra["folder"], relpath_a, relpath_b, use=use)
+    return {**dec, "dataset_id": dataset_id, "version": version, "release_id": ra["loc"]["release_id"],
+            "members": [relpath_a, relpath_b]}
+
+
+def compare_members(folder: Path, relpath_a: str, relpath_b: str, *, use: str = "descriptive_comparison") -> dict[str, Any]:
+    """Bir sürüm klasöründeki iki üye için karşılaştırma kararı (kapı + kısıt kaydı yeniden doğrulanır). Kapsam dışı
+    üye, farklı kapılar veya izin yok → hata (kapalı-başarısız; karar argüman sırasından bağımsız)."""
+    gates = parse_gates((Path(folder) / "records" / "gates.json").read_bytes())
+    ma = member_restrictions(Path(folder), gates, relpath_a)
+    mb = member_restrictions(Path(folder), gates, relpath_b)
     if ma is None or mb is None:
         raise DerivedError("derived_comparison_not_covered", relpath_a if ma is None else relpath_b)
+    if ma[2] != mb[2] or ma[1] != mb[1]:
+        # farklı kapılardaki üyeler tek bir V4 kanıtıyla karşılaştırılamaz (sıraya bağlı karar olmaz)
+        raise DerivedError("derived_comparison_gate_mismatch", {"a": ma[2], "b": mb[2]})
     dec = comparison_decision(ma[1], ma[0], mb[0], use)
     if not dec["permitted"]:
         raise DerivedError("derived_comparison_not_authorized", dec)
-    return {**dec, "dataset_id": dataset_id, "version": version, "release_id": ra["loc"]["release_id"],
-            "members": [relpath_a, relpath_b]}
+    return dec
 
 
 def _gate_cells(folder: Path, gate: dict[str, Any], key: str) -> list[tuple[int, int]]:

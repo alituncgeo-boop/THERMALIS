@@ -134,9 +134,11 @@ def derive(run_dir: Path, run_manifest_sha256: str, out_root: Path, *, tile_rows
     man = json.loads(mp.read_text(encoding="utf-8"))
     files = {f["path"]: f for f in man["files"]}
     run_id = man["run_id"]
-    summary = json.loads((run / "run_summary.json").read_text(encoding="utf-8"))
+    summary = _load_json(run, "run_summary.json", files)   # manifest SHA'sıyla doğrulanmış özet
     if summary.get("run_id") != run_id or summary.get("mode") != "production":
         raise TemporalError("run_not_production", run_id)
+    if summary.get("implementation_acceptance") != "TECHNICAL_PASS":
+        raise TemporalError("run_not_technical_pass", summary.get("implementation_acceptance"))
     cfg = _load_json(run, "method_config.json", files)
     scenes = _load_json(run, "evidence/scene_metrics.json", files)["scenes"]
     v4 = _load_json(run, "validation/V4_regime_consistency.json", files)

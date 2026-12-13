@@ -239,6 +239,51 @@ def test_gate_parser_and_decision_rules():
     assert T.comparison_permitted(A_, B_, v4) == D.comparison_decision(v4, A_, B_)
 
 
+def test_members_of_different_gates_are_never_compared(tmp_path):
+    import hashlib
+
+    folder = tmp_path / "rel"
+    (folder / "records" / "gates").mkdir(parents=True)
+
+    def rec(name, v4, member, reg):
+        raw = json.dumps({"schema": D.RESTRICTIONS_SCHEMA, "v4_status": v4, "members": {member: {
+            "regimes_present": [reg], "trend_permitted": False, "physical_change_inference_permitted": False}}}).encode()
+        (folder / "records" / "gates" / f"{name}.json").write_bytes(raw)
+        return {"id": name, "enforcement": "comparison_restricted", "applies_to": [member],
+                "restrictions": {"path": f"records/gates/{name}.json", "sha256": hashlib.sha256(raw).hexdigest()}}
+    g1 = rec("G1", {"C-A": "PASS"}, "scientific/a.tif", "A")
+    g2 = rec("G2", {"C-A": "FAIL"}, "scientific/c.tif", "C")
+    (folder / "records" / "gates.json").write_bytes(json.dumps({"schema": D.GATES_SCHEMA, "gates": [g1, g2]}).encode())
+    for a, b in (("scientific/a.tif", "scientific/c.tif"), ("scientific/c.tif", "scientific/a.tif")):
+        with pytest.raises(D.DerivedError) as e:
+            D.compare_members(folder, a, b)
+        assert e.value.code == "derived_comparison_gate_mismatch"
+    assert D.compare_members(folder, "scientific/a.tif", "scientific/a.tif")["permitted"]
+
+
+def test_tampered_summary_status_is_rejected_everywhere(chain):
+    from thermalis.analysis.presentation import heat_cp02 as PR
+
+    copy = chain["tmp"] / "tampered" / "HEAT" / CITY / "CP02" / "runs" / chain["run"].name
+    shutil.copytree(chain["run"], copy)
+    sp = copy / "run_summary.json"
+    body = json.loads(sp.read_text("utf-8"))
+    body["implementation_acceptance"] = "TECHNICAL_PASS"
+    body["note"] = "tampered after finalization"
+    sp.write_text(json.dumps(body), encoding="utf-8")
+    msha = sha256_file(copy / "manifest.json")
+    with pytest.raises(T.TemporalError) as e:
+        T.derive(copy, msha, chain["tmp"] / "ext_t")
+    assert e.value.code == "run_member_integrity_failure"
+    with pytest.raises(PR.PresentationError) as e:
+        PR.load_run(copy)
+    assert e.value.code == "run_artifact_integrity_failure"
+    with pytest.raises(A.AcceptanceError) as e:
+        A.record(chain["tmp"] / "tampered", CITY, run_id=copy.name, extension_id=chain["ext"]["extension_id"],
+                 presentation_id=PRES, decision=DECISION, limitations=["x"], recorded_at="2026-12-13")
+    assert e.value.code == "run_member_integrity_failure"
+
+
 def test_cp02_presentation_specs_validate_and_named_layer_resolves(chain):
     from osgeo import gdal
 
@@ -267,6 +312,12 @@ def test_cp02_presentation_specs_validate_and_named_layer_resolves(chain):
         assert not any(ch.isdigit() for ch in s["presentation"]["title_tr"] + s["presentation"]["title_en"])
     for s in specs:
         validate_map_spec(s)  # geçersizse SpecValidationError
+    # ürüne özgü kısıt metni yalnız kendi paftasında (başka ürünün durumuyla karışmaz)
+    recs_by = {r["result_id"]: r for r in json.loads((chain["run"] / "evidence/results.json").read_text("utf-8"))["records"]}
+    for s in vals:
+        dr = recs_by[s["identity"]["scientific_result_id"]]["downstream_restrictions"]
+        has = any(x.startswith("support-limited product") for x in s["semantics"]["validity_limitations"])
+        assert has == bool(dr["support_limited"])
     # adlandırılmış destek katmanı: bant kayıttaki katman listesinden, bant açıklamasıyla eşleşir
     man = json.loads((chain["run"] / "manifest.json").read_text("utf-8"))
     recs = json.loads((chain["run"] / "evidence/results.json").read_text("utf-8"))["records"]

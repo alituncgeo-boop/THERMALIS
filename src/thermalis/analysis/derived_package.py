@@ -815,7 +815,10 @@ def authorize_comparison(analysis_root: Path, city_id: str, checkpoint: str, ite
         m = body["members"].get(f"scientific/{rel}")
         if m is None:
             raise PackageError("derived_comparison_not_covered", rel)
-        out.append((m, body["v4_status"]))
+        out.append((m, body["v4_status"], cg[0]["id"]))
+    if out[0][2] != out[1][2] or out[0][1] != out[1][1]:
+        # farklı kapılardaki üyeler tek bir V4 kanıtıyla karşılaştırılamaz (sıraya bağlı karar olmaz)
+        raise PackageError("derived_comparison_gate_mismatch", {"a": out[0][2], "b": out[1][2]})
     dec = D.comparison_decision(out[0][1], out[0][0], out[1][0], use)
     if not dec["permitted"]:
         raise PackageError("derived_comparison_not_authorized", dec)

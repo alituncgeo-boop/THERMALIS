@@ -131,7 +131,8 @@ def record(analysis_root: Path, city_id: str, *, run_id: str, extension_id: str,
     base = ar / "HEAT" / city_id / "CP02"
     run = base / "runs" / run_id
     man_sha = sha256_file(run / "manifest.json")
-    summary = _json(run / "run_summary.json")
+    # özet yalnız manifestte kayıtlı SHA ile doğrulandıktan sonra güvenilir (sonradan değiştirilmiş durum → ret)
+    summary = _json(_verified_member(run, _json(run / "manifest.json"), "run_summary.json"))
     if summary.get("run_id") != run_id or summary.get("mode") != "production":
         raise AcceptanceError("run_not_production", run_id)
     if summary.get("implementation_acceptance") != "TECHNICAL_PASS":

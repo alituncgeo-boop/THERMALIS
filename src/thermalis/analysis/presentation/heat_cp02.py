@@ -54,9 +54,15 @@ def load_run(run: Path) -> dict[str, Any]:
     manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("run_id") != run.name:
         raise PresentationError("run_id_mismatch", run.name)
-    summary = json.loads((run / "run_summary.json").read_text(encoding="utf-8"))
+    try:
+        # özet yalnız manifest SHA'sıyla doğrulanınca güvenilir
+        summary = json.loads(P._verified(run, "run_summary.json", manifest).read_text(encoding="utf-8"))
+    except P.MapSpecError as exc:
+        raise PresentationError(exc.code, exc.detail) from None
     if summary.get("mode") != "production":
         raise PresentationError("presentation_requires_production_run", summary.get("mode"))
+    if summary.get("implementation_acceptance") != "TECHNICAL_PASS":
+        raise PresentationError("run_not_technical_pass", summary.get("implementation_acceptance"))
     try:
         recs = json.loads(P._verified(run, "evidence/results.json", manifest).read_text(encoding="utf-8"))["records"]
         scenes = json.loads(P._verified(run, "evidence/scene_metrics.json", manifest).read_text(encoding="utf-8"))["scenes"]
@@ -128,7 +134,7 @@ def build_specs(run: Path, *, city_id: str, admin_union_result_id: str, admin_di
             raise PresentationError("index_not_in_policy", idx)
         lab = pol["period_labels"].get(per) or pol["period_label_fallback"]
         y0, y1 = r["identity"]["temporal"]["years"]
-        lims = _restriction_text(r) + list(extra_limitations or [])
+        lims = _restriction_text(r) + _own_gate_limitations(r) + list(extra_limitations or [])
         group = f"cp02-{idx.lower()}-periods" if by_index[idx] >= 2 else None
         s = P.base_spec(
             map_id=f"heat-{P._slug(city_id)}-cp02-{idx.lower()}-{P._slug(per)}-v{pol['policy_version']}", result=r,
@@ -169,7 +175,8 @@ def build_specs(run: Path, *, city_id: str, admin_union_result_id: str, admin_di
             _cp02_identity(s2, idx, per)
             P._compose_final(s2, fl, sa_ref, di_ref, ds_refs, ctx_layers, fb, fb_city,
                              [f"support layer {layer}: count over complete seasons of the period; NoData (65535) is "
-                              "shown separately from a valid count of zero"] + list(extra_limitations or []))
+                              "shown separately from a valid count of zero"] + _own_gate_limitations(r)
+                             + list(extra_limitations or []))
             specs.append(s2)
     for s in specs:
         s["governance"]["required_attribution"] = ATTRIBUTION
@@ -177,6 +184,24 @@ def build_specs(run: Path, *, city_id: str, admin_union_result_id: str, admin_di
                        "sha256": sha256_file(RESOURCES / POLICY_FILE),
                        "composition_policy_sha256": sha256_file(RESOURCES / P.POLICY_FILE)},
             "index_range": [lo, hi], "specs": specs}
+
+
+def reference_limitations(ctx: Any, spec: dict[str, Any]) -> list[str]:
+    """Paftanın başvuru katmanlarından (idari alan, ilçeler, bağlam) devralınan sınırlılıklar; tematik katman HARİÇ.
+    Başvuru katmanları tüm CP02 paftalarında aynıdır; tematik ürünün sınırlılıkları her paftaya kendi kaydından girer."""
+    from ..cartography.resolve import load_layer
+
+    out: list[str] = []
+    for lay in spec["spatial"]["reference_layers"]:
+        p = load_layer(ctx, lay).prov
+        for x in list(p.limitations) + list((p.gate or {}).get("required_limitations") or []):
+            if x not in out:
+                out.append(x)
+    return out
+
+
+def _own_gate_limitations(rec: dict[str, Any]) -> list[str]:
+    return list((rec.get("acceptance_gate") or {}).get("required_limitations") or [])
 
 
 def _cp02_identity(s: dict[str, Any], idx: str, per: str) -> None:
@@ -237,7 +262,8 @@ def build(run: Path, *, city_id: str, analysis_root: Path, data_source: Any, log
         op = P.od2_authorized_operation(inputs["_od2"], hcrs.crs_id(th.crs))
         ctx = ResolveContext(analysis_root=aroot, context_root=aroot / "cartography" / "context",
                              data_source=data_source, authorized_operations=(op,))
-        extra = P.inherited_limitations(ctx, first["specs"][0])
+        # yalnız TÜM paftalarda ortak başvuru katmanlarının sınırlılıkları paylaşılır; ürüne özgü olanlar kendi paftasında
+        extra = reference_limitations(ctx, first["specs"][0])
         built = build_specs(run, extra_limitations=extra, **kw0)
         specs = built["specs"]
         groups: dict[str, list[dict[str, Any]]] = {}

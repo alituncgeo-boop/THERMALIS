@@ -603,6 +603,35 @@ def test_resume_with_changed_scene_selection_is_rejected(env, monkeypatch):
     assert sum(f["path"].startswith("qa_scene/") for f in man["files"]) == 3
 
 
+def test_resume_allows_interrupted_write_temporary_of_selected_scene(env, monkeypatch):
+    def boom(self):
+        raise cp02.CP02Error("interrupted")
+    with monkeypatch.context() as m:
+        m.setattr(cp02.CP02Run, "stage_composites", boom)
+        first = _run(env, scene_limit=3)
+        with pytest.raises(cp02.CP02Error, match="interrupted"):
+            first.execute()
+    rid = first.run_id
+    qas = sorted((first.work / "qa_scene").glob("*.tif"))
+    assert len(qas) == 3
+    # kesintiye uğramış atomik yazımın geçici dosyası (son sahne)
+    last = qas[-1]
+    tmp = last.with_name(last.name + ".tmp.tif")
+    tmp.write_bytes(last.read_bytes())
+    # dışlanmış sahnenin geçici dosyası yine reddedilir; hiçbir şey silinmez
+    with pytest.raises(cp02.CP02Error) as ei:
+        _run(env, scene_limit=2, resume_run_id=rid).execute()
+    assert ei.value.code == "resume_scene_selection_changed"
+    assert tmp.exists()
+    # aynı seçimle devam: geçici dosyalı sahne yeniden üretilir, çalışma tamamlanır
+    run = _run(env, scene_limit=3, resume_run_id=rid)
+    run.execute()
+    assert not tmp.exists()
+    man = json.loads((run.final / "manifest.json").read_text("utf-8"))
+    assert not any(f["path"].endswith(".tmp.tif") for f in man["files"])
+    assert sum(f["path"].startswith("qa_scene/") for f in man["files"]) == 3
+
+
 def test_record_sha_change_stops_run(env):
     body = dict(env["cfg_body"]); body["method_record"] = {**body["method_record"], "sha256": "f" * 64}
     env["cfg"].write_text(json.dumps(body), encoding="utf-8")

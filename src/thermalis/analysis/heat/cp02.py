@@ -723,11 +723,18 @@ class CP02Run:
             o["bytes"] = (self.work / o["path"]).stat().st_size
         return outs
 
-    def _check_scene_outputs(self, pids: Iterable[str]) -> None:
-        """Kısmi çalışmada güncel uygun sahne kümesine ait olmayan sahne çıktısı varsa durur (silme yok)."""
+    def _check_scene_outputs(self, pids: Iterable[str], *, allow_temporaries: bool = False) -> None:
+        """Kısmi çalışmada güncel uygun sahne kümesine ait olmayan sahne çıktısı varsa durur (silme yok).
+
+        ``allow_temporaries``: kesintiye uğramış atomik yazımın bıraktığı ``<çıktı>.tmp.tif`` dosyası, yalnız
+        güncel kümedeki bir sahneye aitse kabul edilir (o sahne yeniden üretilir; yazıcı geçici dosyayı değiştirir).
+        Dışlanmış sahnelere ait geçiciler ve sonlandırmada kalan geçiciler yine reddedilir.
+        """
         pids = list(pids)
         want = {f"spectral_scene/{pid}_{idx}.tif" for pid in pids for idx in S.INDEX_IDS}
         want |= {f"qa_scene/{pid}_spectral_qa.tif" for pid in pids}
+        if allow_temporaries:
+            want |= {p + ".tmp.tif" for p in want}
         stale = sorted(p.relative_to(self.work).as_posix() for sub in ("spectral_scene", "qa_scene")
                        if (self.work / sub).is_dir() for p in (self.work / sub).rglob("*") if p.is_file()
                        and p.relative_to(self.work).as_posix() not in want)
@@ -738,7 +745,7 @@ class CP02Run:
         sdir = self.work / "state" / "scenes"
         sdir.mkdir(parents=True, exist_ok=True)
         elig = [r for r in self.records if r["eligible"]]
-        self._check_scene_outputs(r["product_id"] for r in elig)
+        self._check_scene_outputs((r["product_id"] for r in elig), allow_temporaries=True)
         keys = {r["product_id"]: self.scene_spec(r).computation_fingerprint() for r in elig}
         H, W = self.grid.height, self.grid.width
         acc = {k: np.zeros((H, W), dtype=np.uint16) for k in ACCUM_KEYS}
@@ -751,6 +758,7 @@ class CP02Run:
             if self.resume and mp.is_file() and sp.is_file() and ap.is_file():
                 m = json.loads(mp.read_text(encoding="utf-8"))
                 if m.get("scene_key") == keys[pid] and all((self.work / o["path"]).is_file()
+                                                           and not (self.work / (o["path"] + ".tmp.tif")).exists()
                                                            and sha256_file(self.work / o["path"]) == o["sha256"]
                                                            for o in m.get("outputs") or []):
                     with np.load(ap, allow_pickle=False) as z:

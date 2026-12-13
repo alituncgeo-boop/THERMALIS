@@ -1,0 +1,22 @@
+{
+ "schema": "thermalis.analysis.heat.cp02.city-config/1",
+ "city_id": "istanbul",
+ "checkpoint": "CP02",
+ "node": "CP02.landsat_spectral",
+ "source_role": "landsat_l2sp_sr",
+ "dataset_version": "1.0.0-rc1",
+ "grid_alias": "istanbul_g30_epsg32635",
+ "expected_inventory": {
+  "scenes": 81,
+  "by_spacecraft": {"LANDSAT_8": 58, "LANDSAT_9": 23},
+  "status": "same L2SP archives as CP01 (HD02-HD03-01); verified at run time, never assumed; owner exclusions are subtracted by derivation"
+ },
+ "acquisition_filter": {"spacecraft": ["LANDSAT_8", "LANDSAT_9"], "collection_number": "02", "processing_level": "L2SP",
+                        "collection_category": "T1", "wrs_path": "180", "wrs_row": "31", "months": [6, 7, 8], "years": [2013, 2026]},
+ "native_crs_epsg": 32635,
+ "method_record": {"path": "HEAT/istanbul/CP02/decisions/CP02-METHOD-01.json", "sha256": "c76b74f4fe954d9890b77a40a058f5cd21a39ece3768b2d1217cd10f8d865915",
+                   "visibility": "private (data root); owner-approved method decision and parameter record CP02-METHOD-01"},
+ "validation_design": {"path": "HEAT/istanbul/CP02/decisions/CP02-VALIDATION-01.json", "sha256": "f9ed0ef4e7d17acf2bd5373e2e723345e189f532cb0f2b41988666d64116b553",
+                       "visibility": "private (data root); frozen before any production run"},
+ "note": "Public configuration holds only source pins and SHA-256 bindings. Project parameters live in the private records; a byte change to either record stops the run."
+}

@@ -48,6 +48,15 @@ def register(sub: argparse._SubParsersAction) -> None:
     pr.add_argument("--confirm-production", action="store_true",
                     help="Kalıcı üretim yürütmesi sahip yetkisi gerektirir; bu bayrak olmadan yalnız plan yazdırılır")
     pr.set_defaults(func=_produce_cp01)
+    c2 = heat_sub.add_parser("cp02", help="CP02 — Spectral Environment (Landsat; S2 blocked)")
+    c2_sub = c2.add_subparsers(dest="cp02_command", required=True)
+    r2 = c2_sub.add_parser("run", help="Aday üretim + önceden kayıtlı tutarlılık tanıları (özel yöntem kaydına bağlı; yayın yok)")
+    r2.add_argument("--city", default="istanbul")
+    r2.add_argument("--api", default="http://127.0.0.1:8765", help="Çalışan THERMALIS DATA API'si (yalnız yerel)")
+    r2.add_argument("--resume", default=None, metavar="RUN_ID", help="Kesilmiş yürütmeyi doğrulayarak sürdür")
+    r2.add_argument("--scene-limit", type=int, default=None, help="Duman testi (smoke): ilk N uygun sahne; üretim değildir")
+    r2.add_argument("--min-free-gib", type=float, default=None, help="Disk güvenlik payı (GiB)")
+    r2.set_defaults(func=_run_cp02)
     stl = heat_sub.add_parser("stale", help="Kabul kaydındaki sonuçların ürün düzeyinde bayatlık raporu (salt okuma)")
     stl.add_argument("--city", default="istanbul")
     stl.add_argument("--api", default="http://127.0.0.1:8765")
@@ -181,6 +190,29 @@ def _run_cp01(args: argparse.Namespace) -> int:
     print(json.dumps({"status": "completed", "run_dir": str(run.final), "run_id": summary["run_id"],
                       "implementation_acceptance": summary["implementation_acceptance"],
                       "inventory": summary["inventory"], "pilot": summary["pilot"]}, ensure_ascii=False, indent=2))
+    return 0 if summary["implementation_acceptance"] == "TECHNICAL_PASS" else 1
+
+
+def _run_cp02(args: argparse.Namespace) -> int:
+    from .cp02 import DEFAULT_MIN_FREE_GIB, CP02Error, CP02Run, default_analysis_root, default_out_root
+    from .data_client import DataAccessError, HttpDataSource
+
+    src = HttpDataSource(args.api)
+    run = None
+    try:
+        run = CP02Run(city_id=args.city, source=src, out_root=default_out_root(args.city),
+                      analysis_root=default_analysis_root(), resume_run_id=args.resume, scene_limit=args.scene_limit,
+                      min_free_gib=args.min_free_gib if args.min_free_gib is not None else DEFAULT_MIN_FREE_GIB,
+                      log=lambda m: print(m, file=sys.stderr, flush=True))
+        summary = run.execute()
+    except (CP02Error, DataAccessError) as exc:
+        print(json.dumps({"status": "failed", "error": exc.code, "run_id": getattr(run, "run_id", None)}, ensure_ascii=False))
+        return 2
+    finally:
+        src.close()
+    print(json.dumps({"status": "completed", "run_id": summary["run_id"], "mode": summary["mode"],
+                      "implementation_acceptance": summary["implementation_acceptance"],
+                      "validation": summary["validation"]}, ensure_ascii=False, indent=2))
     return 0 if summary["implementation_acceptance"] == "TECHNICAL_PASS" else 1
 
 

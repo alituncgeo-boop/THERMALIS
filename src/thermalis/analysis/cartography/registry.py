@@ -153,7 +153,11 @@ def _matplotlib_table(name: str) -> np.ndarray:
     cm = matplotlib.colormaps[name]
     colors = getattr(cm, "colors", None)
     if colors is None:
-        raise CartographyError("palette_not_listed", name)
+        # Doğrusal parçalı tanımlı palet (ör. ColorBrewer BrBG): paketin kendi 256 girişli örneklemesi. Tablo özeti
+        # kayıtla eşleşmek zorundadır (paket tanımı değişirse palet durur).
+        if getattr(cm, "N", None) != 256:
+            raise CartographyError("palette_not_listed", name)
+        return np.asarray(cm(np.linspace(0.0, 1.0, 256)), dtype=float)[:, :3]
     return np.asarray(colors, dtype=float)[:, :3]
 
 

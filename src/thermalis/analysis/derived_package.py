@@ -55,6 +55,13 @@ STALE_PRODUCT_FILES: dict[str, tuple[str, ...]] = {"CP00.crs_registry": ("eviden
 DECISION_RECORDS: dict[str, tuple[str, ...]] = {"CP00": ("{city}.json",), "CP01": ("{city}.json", "{city}_cp01.json")}
 # Checkpoint başına bağlı hücre geçersizleştirme kararları (karar kaydındaki ``products[].cells_file``).
 CELL_DECISIONS: dict[str, tuple[str, ...]] = {"CP01": ("CP01-D5",)}
+# Sonuca bağlı karşılaştırma kısıtları ZORUNLU checkpoint'ler (CP02-FINALIZATION-01: rejimler arası karşılaştırma, eğilim
+# ve fiziksel değişim kısıtları tüketicide kapalı-başarısız uygulanır). Kabul kaydında ``comparison_gate`` yoksa paket
+# uygun değildir.
+COMPARISON_GATED: tuple[str, ...] = ("CP02",)
+# Kabul kaydına bağlı türetilmiş ürün uzantıları (değişmez yürütmenin dışında; manifest SHA'sı kabul kaydında):
+# checkpoint → (kabul kaydı anahtarı, klasör kökü, paket içi alt yol öneki).
+EXTENSIONS: dict[str, tuple[str, str, str]] = {"CP02": ("temporal_extension", "extensions", "temporal")}
 
 
 class PackageError(RuntimeError):
@@ -134,6 +141,32 @@ def _verified_manifest(run: Path, expected_sha: str) -> dict[str, Any]:
     return man
 
 
+def _bound_extension(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str,
+                     e: dict[str, Any]) -> dict[str, Any] | None:
+    """Kabul kaydına (ve girdi kökenine) bağlı türetilmiş ürün uzantısı; checkpoint uzantı tanımlamıyorsa ``None``.
+    Uzantı tanımlı checkpoint'te: kabul kaydı ve girdi kökeni aynı uzantı kimliğini taşımalı, manifest SHA'sı kabul
+    kaydındakine eşit olmalı ve uzantı manifesti kabul edilen yürütmeye (yürütme manifest SHA'sı) bağlı olmalıdır."""
+    spec = EXTENSIONS.get(checkpoint)
+    if spec is None:
+        return None
+    key, folder, prefix = spec
+    acc_path, acc_sha = _decision_ref(e)
+    acc = json.loads(_read_bound(analysis_root, acc_path, acc_sha, "acceptance_record").decode("utf-8"))
+    rec = acc.get(key) or {}
+    ext_id = rec.get("extension_id")
+    if not ext_id or (e.get("origin") or {}).get(f"{key}_id") != ext_id or len(rec.get("manifest_sha256") or "") != 64:
+        raise PackageError("release_not_eligible", f"{key}_not_bound_by_acceptance")
+    if not re.fullmatch(r"[a-z]+-[0-9a-f]{16}", ext_id):
+        raise PackageError("unsafe_path", ext_id)
+    rel = f"{analysis_id}/{city_id}/{checkpoint}/{folder}/{e['run_id']}/{ext_id}"
+    d = _under(analysis_root, rel)
+    man = _verified_manifest(d, rec["manifest_sha256"])
+    if man.get("run_manifest_sha256") != e["manifest_sha256"] or man.get("extension_id") != ext_id:
+        raise PackageError("release_not_eligible", f"{key}_not_bound_to_accepted_run")
+    return {"id": ext_id, "prefix": prefix, "dir": d, "rel": rel, "manifest": man,
+            "manifest_sha256": rec["manifest_sha256"]}
+
+
 def _acceptance_version(e: dict[str, Any]) -> int | None:
     """Girdinin İLK sahip kabulü olayının ``registry_version`` değeri (yalnız-ekleme olay günlüğü; kayıt genelinde
     kesin artan). Kabul olayı yoksa ``None``."""
@@ -186,9 +219,40 @@ def _cell_gate(analysis_root: Path, checkpoint: str, dg: dict[str, Any]) -> tupl
     return gate, name, raw
 
 
+def _comparison_gate(analysis_root: Path, checkpoint: str, cg: dict[str, Any],
+                     member_paths: set[str] | None) -> tuple[dict[str, Any], str, bytes]:
+    """Kabul kaydındaki ``comparison_gate`` → DATA ``comparison_restricted`` kapısı. Kısıt dosyası SHA ile bağlıdır;
+    üye yolları paket yollarıdır (``scientific/...``) ve verilirse pakette bulunmalıdır (eksik → ret)."""
+    from ..cloud import derived as D
+
+    gid, rf = cg.get("id"), cg.get("restrictions_file") or {}
+    if not gid or not re.fullmatch(r"[A-Za-z0-9_.-]+", str(gid)) or len(rf.get("sha256") or "") != 64:
+        raise PackageError("gate_record_invalid", gid)
+    if checkpoint not in COMPARISON_GATED:
+        raise PackageError("gate_scope_unknown", {"gate": gid, "checkpoint": checkpoint})
+    raw = _read_bound(analysis_root, rf.get("path", ""), rf["sha256"], f"gate:{gid}")
+    try:
+        body = D.parse_restrictions(raw, gid)
+    except D.DerivedError as exc:
+        raise PackageError("gate_restrictions_unreadable", exc.detail) from None
+    members = sorted(body["members"])
+    if any(not m.startswith("scientific/") for m in members):
+        raise PackageError("gate_restrictions_unreadable", f"{gid}:member_outside_scientific")
+    if member_paths is not None:
+        missing = [m for m in members if m not in member_paths]
+        if missing:
+            raise PackageError("release_not_eligible", f"comparison_gate_members_missing:{missing[:3]}")
+    name = f"gates/{gid}.json"
+    gate = {"id": gid, "enforcement": "comparison_restricted", "applies_to": members,
+            "restrictions": {"path": f"records/{name}", "sha256": rf["sha256"]}, "rule": cg.get("rule")}
+    return gate, name, raw
+
+
 def gates_for_entry(analysis_root: Path, entry: dict[str, Any], *, manifest_paths: set[str],
-                    stale_products: tuple[str, ...] | list[str] | set[str] = ()) -> tuple[list[dict[str, Any]], dict[str, bytes], bytes]:
-    """Kayıt girdisinin kapıları + kapı kayıt baytları + kabul kaydı baytları (hepsi SHA bağlı)."""
+                    stale_products: tuple[str, ...] | list[str] | set[str] = (),
+                    package_paths: set[str] | None = None) -> tuple[list[dict[str, Any]], dict[str, bytes], bytes]:
+    """Kayıt girdisinin kapıları + kapı kayıt baytları + kabul kaydı baytları (hepsi SHA bağlı).
+    ``package_paths``: paket üye yolları (verilirse karşılaştırma kapısı üyeleri pakette bulunmalıdır)."""
     cp = entry["checkpoint"]
     acc_path, acc_sha = _decision_ref(entry)
     acc_raw = _read_bound(analysis_root, acc_path, acc_sha, "acceptance_record")
@@ -198,6 +262,14 @@ def gates_for_entry(analysis_root: Path, entry: dict[str, Any], *, manifest_path
     gates, records = [], {}
     for dg in dgs:
         g, name, raw = _cell_gate(analysis_root, cp, dg)
+        gates.append(g)
+        records[name] = raw
+    cgs = acc.get("comparison_gate") or []
+    cgs = [cgs] if isinstance(cgs, dict) else list(cgs)
+    if cp in COMPARISON_GATED and not cgs:
+        raise PackageError("release_not_eligible", "comparison_gate_required")
+    for cg in cgs:
+        g, name, raw = _comparison_gate(analysis_root, cp, cg, package_paths)
         gates.append(g)
         records[name] = raw
     gates.extend(_stale_gates(cp, stale_products, manifest_paths))
@@ -328,8 +400,17 @@ def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str
     files.append({"relpath": "scientific/manifest.json", "source": f"{run_rel}/manifest.json",
                   "sha256": e["manifest_sha256"], "size": (run / "manifest.json").stat().st_size})
     manifest_paths = {f["path"] for f in man["files"]}
+    # kabul kaydına bağlı türetilmiş ürün uzantısı (ör. CP02 aylık/yıllık ürünler): ``scientific/<önek>/...``. Kabul
+    # başına tek uzantı bağlanır; kimliği ``identities.extension_ids`` içindedir (yollar Windows yol sınırına yakın)
+    ext = _bound_extension(analysis_root, analysis_id, city_id, checkpoint, e)
+    if ext is not None:
+        add(f"scientific/{ext['prefix']}", ext["dir"], ext["rel"], ext["manifest"]["files"])
+        files.append({"relpath": f"scientific/{ext['prefix']}/manifest.json",
+                      "source": f"{ext['rel']}/manifest.json", "sha256": ext["manifest_sha256"],
+                      "size": (ext["dir"] / "manifest.json").stat().st_size})
     gates, gate_records, acc_raw = gates_for_entry(analysis_root, e, manifest_paths=manifest_paths,
-                                                   stale_products=set(stale_products) | _persisted_stale_products(e))
+                                                   stale_products=set(stale_products) | _persisted_stale_products(e),
+                                                   package_paths={f["relpath"] for f in files})
     # bu girdi için kaydedilmiş planların kısıtları yeni planda korunur (çağıran vermese de; bozuk plan → ret)
     saved = _saved_plan_gates(analysis_root, analysis_id, city_id, checkpoint, e["entry_id"], manifest_paths)
     gates = _merge_gates(gates, saved)
@@ -388,6 +469,8 @@ def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str
             classes.append((r.get("derived_access") or {}).get("classification"))
             if r.get("result_id"):
                 result_ids.append(r["result_id"])
+    if ext is not None:
+        classes.append((ext["manifest"].get("derived_access") or {}).get("classification") or "UNKNOWN")
     classes = [c for c in classes if c is not None]
     if not classes or any(c not in ACCESS_RANK for c in classes):
         raise PackageError("release_not_eligible", f"access_class_unknown:{sorted(set(map(str, classes)))}")
@@ -407,7 +490,9 @@ def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str
                "identities": {"scientific_result_ids": sorted(result_ids),
                               "computation_fingerprints": sorted(e.get("computation_fingerprints") or []),
                               "presentation_ids": pres_ids, "run_id": e["run_id"],
-                              "run_manifest_sha256": e["manifest_sha256"], "presentation_manifest_sha256": pres_sha},
+                              "run_manifest_sha256": e["manifest_sha256"], "presentation_manifest_sha256": pres_sha,
+                              **({"extension_ids": [ext["id"]], "extension_manifest_sha256": ext["manifest_sha256"]}
+                                 if ext is not None else {})},
                "display": display, "limitations": list(od.get("limitations") or e.get("limitations") or [])}
     records.update({
         "derived.json": _json_bytes(derived),
@@ -420,8 +505,9 @@ def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str
         "quality.json": _json_bytes({"state": e["state"], "limitations": derived["limitations"],
                                      "gates": [g["id"] for g in gates]}),
         "integrity.json": _json_bytes({"run_manifest_sha256": e["manifest_sha256"],
-                                       "presentation_manifest_sha256": pres_sha, "files": len(files),
-                                       "bytes": sum(f["size"] for f in files)}),
+                                       "presentation_manifest_sha256": pres_sha,
+                                       **({"extension_manifest_sha256": ext["manifest_sha256"]} if ext is not None else {}),
+                                       "files": len(files), "bytes": sum(f["size"] for f in files)}),
         # yalnız değişmez kimlik alanları + kabul kararı (olay/yayın listeleri planı değiştirmesin)
         "registry_entry.json": _json_bytes({**{k: e.get(k) for k in IDENTITY_FIELDS}, "state": e["state"],
                                             "owner_decision": e.get("owner_decision"),
@@ -523,10 +609,20 @@ def _local(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str,
     if not mp.is_file() or sha256_file(mp) != e["manifest_sha256"]:
         raise PackageError("local_manifest_integrity_failure", e["entry_id"])  # sessizce başka kaynağa geçilmez
     man = json.loads(mp.read_text(encoding="utf-8"))
-    f = next((x for x in man["files"] if x["path"] == rel), None)
-    if f is None:
-        raise PackageError("accepted_product_member_not_found", rel)
-    p = _under(run, rel)
+    spec = EXTENSIONS.get(checkpoint)
+    if spec is not None and rel.startswith(spec[2] + "/"):
+        # kabul kaydına bağlı uzantı üyesi: ``<önek>/<uzantı içi yol>`` (uzantı kimliği kabul kaydından)
+        ext = _bound_extension(analysis_root, analysis_id, city_id, checkpoint, e)
+        sub = rel[len(spec[2]) + 1:]
+        f = next((x for x in ext["manifest"]["files"] if x["path"] == sub), None)
+        if f is None:
+            raise PackageError("accepted_product_member_not_found", rel)
+        p = _under(ext["dir"], sub)
+    else:
+        f = next((x for x in man["files"] if x["path"] == rel), None)
+        if f is None:
+            raise PackageError("accepted_product_member_not_found", rel)
+        p = _under(run, rel)
     if not p.is_file() or sha256_file(p) != f["sha256"]:
         raise PackageError("local_product_integrity_failure", rel)  # sessizce başka kaynağa geçilmez
     mpaths = {x["path"] for x in man["files"]}
@@ -591,10 +687,13 @@ def accepted_product(analysis_root: Path, city_id: str, checkpoint: str, item: s
             for g in app:
                 if g["enforcement"] == "not_authorized_input":
                     raise PackageError("derived_input_not_authorized_by_gate", g["id"])
+                if g["enforcement"] == "comparison_restricted":
+                    continue  # tekil okuma serbest; birlikte kullanım yalnız :func:`authorize_comparison` ile
                 raise PackageError("derived_gate_requires_gated_reader", g["id"])
         return {"source": "local", "path": str(loc["path"]), "sha256": loc["sha256"], "entry_id": loc["entry"]["entry_id"],
                 "dataset_id": dataset_id, "purpose": purpose, "authorized_input": purpose == "analysis_input",
-                "gates_unapplied": [g["id"] for g in app] if purpose == "archive" else []}
+                "gates_unapplied": [g["id"] for g in app] if purpose == "archive" else [],
+                "comparison_restricted": [g["id"] for g in app if g["enforcement"] == "comparison_restricted"]}
     if data_root is None or store is None or cache is None:
         raise PackageError("accepted_product_unavailable", "no verified local run and no DATA store configured")
     from ..cloud import derived as D
@@ -633,10 +732,11 @@ def accepted_raster(analysis_root: Path, city_id: str, checkpoint: str, item: st
         except D.DerivedError as exc:
             raise PackageError(exc.code, exc.detail) from None
         return arr, {"source": "derived", "dataset_id": dataset_id, "version": version, **meta}
-    app = _applicable(loc["gates"], rel)
-    for g in app:
+    app_all = _applicable(loc["gates"], rel)
+    for g in app_all:
         if g["enforcement"] == "not_authorized_input":
             raise PackageError("derived_input_not_authorized_by_gate", g["id"])
+    app = [g for g in app_all if g["enforcement"] == "exclude_cells"]
     gdal.UseExceptions()
     ds = gdal.Open(str(loc["path"]))
     try:
@@ -666,8 +766,64 @@ def accepted_raster(analysis_root: Path, city_id: str, checkpoint: str, item: st
             mask[y, x] = True
         applied.append({"id": g["id"], "cells": len(cells)})
     return np.ma.MaskedArray(arr, mask=mask), {"source": "local", "entry_id": loc["entry"]["entry_id"],
-                                              "gates_applied": applied, "relpath": rel}
+                                              "gates_applied": applied, "relpath": rel,
+                                              "comparison_restricted": [g["id"] for g in app_all
+                                                                        if g["enforcement"] == "comparison_restricted"]}
+
+
+def authorize_comparison(analysis_root: Path, city_id: str, checkpoint: str, item_a: str, item_b: str, *,
+                         use: str = "descriptive_comparison", analysis_id: str = "HEAT", data_root: Path | None = None,
+                         store: Any = None, stale_products: tuple[str, ...] | list[str] | set[str] = ()) -> dict[str, Any]:
+    """Aynı kabul edilmiş checkpoint ürününün iki üyesinin birlikte kullanımı (karşılaştırma) için TEK karar noktası.
+
+    İzin yoksa ``PackageError("derived_comparison_not_authorized", karar)``; her iki üye analiz girdisi olarak yetkili
+    olmalı (yerel doğrulanmış kabul veya bağlı türetilmiş sürüm) ve karşılaştırma kapısı altında kısıt kaydı taşımalıdır
+    (kapsam dışı → ``derived_comparison_not_covered``). Eğilim / fiziksel değişim / nedensel atıf her zaman yasaktır.
+    Karar kuralı DATA sözleşmesindeki :func:`thermalis.cloud.derived.comparison_decision` ile aynıdır."""
+    from ..cloud import derived as D
+
+    ra, rb = _safe_rel(item_a), _safe_rel(item_b)
+    res_a = _local(Path(analysis_root), analysis_id, city_id, checkpoint, ra, stale_products)
+    res_b = _local(Path(analysis_root), analysis_id, city_id, checkpoint, rb, stale_products)
+    if res_a["local"] is None or res_b["local"] is None:
+        if data_root is None or store is None:
+            raise PackageError("accepted_product_unavailable", "no verified local run and no DATA store configured")
+        dataset_id = derived_dataset_id(analysis_id, checkpoint, city_id)
+        for rel, r in ((ra, res_a), (rb, res_b)):
+            _check_fallback_restrictions(checkpoint, rel, stale_products, r.get("restrictions") or [], "analysis_input")
+        version = _derived_version(Path(data_root), dataset_id, res_a["bind"])
+        try:
+            return D.authorize_comparison(Path(data_root), store, dataset_id, version, f"scientific/{ra}",
+                                          f"scientific/{rb}", use=use)
+        except D.DerivedError as exc:
+            raise PackageError(exc.code, exc.detail) from None
+    out = []
+    for rel, loc in ((ra, res_a["local"]), (rb, res_b["local"])):
+        for g in _applicable(loc["gates"], rel):
+            if g["enforcement"] == "not_authorized_input":
+                raise PackageError("derived_input_not_authorized_by_gate", g["id"])
+        cg = [g for g in _applicable(loc["gates"], rel) if g["enforcement"] == "comparison_restricted"]
+        if len(cg) != 1:
+            raise PackageError("derived_comparison_not_covered" if not cg else "derived_comparison_gate_ambiguous", rel)
+        raw = loc["gate_records"][cg[0]["restrictions"]["path"][len("records/"):]]
+        if fingerprint_bytes(raw) != cg[0]["restrictions"]["sha256"]:
+            raise PackageError("derived_gate_restrictions_tampered", cg[0]["id"])
+        try:
+            body = D.parse_restrictions(raw, cg[0]["id"])
+        except D.DerivedError as exc:
+            raise PackageError(exc.code, exc.detail) from None
+        m = body["members"].get(f"scientific/{rel}")
+        if m is None:
+            raise PackageError("derived_comparison_not_covered", rel)
+        out.append((m, body["v4_status"], cg[0]["id"]))
+    if out[0][2] != out[1][2] or out[0][1] != out[1][1]:
+        # farklı kapılardaki üyeler tek bir V4 kanıtıyla karşılaştırılamaz (sıraya bağlı karar olmaz)
+        raise PackageError("derived_comparison_gate_mismatch", {"a": out[0][2], "b": out[1][2]})
+    dec = D.comparison_decision(out[0][1], out[0][0], out[1][0], use)
+    if not dec["permitted"]:
+        raise PackageError("derived_comparison_not_authorized", dec)
+    return {**dec, "source": "local", "entry_id": res_a["local"]["entry"]["entry_id"], "members": [ra, rb]}
 
 
 __all__ = ["PackageError", "derived_dataset_id", "plan", "public_plan", "write_plan", "release_inputs",
-           "accepted_product", "accepted_raster", "gates_for_entry", "canonical_json"]
+           "accepted_product", "accepted_raster", "authorize_comparison", "gates_for_entry", "canonical_json"]

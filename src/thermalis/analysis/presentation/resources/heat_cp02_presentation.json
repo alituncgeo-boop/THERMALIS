@@ -1,0 +1,35 @@
+{
+  "schema": "thermalis.analysis.presentation.heat-cp02-policy/1",
+  "policy_id": "HEAT_CP02_SPECTRAL_PRESENTATION",
+  "policy_version": 1,
+  "status": "owner_decided",
+  "decision": "CP02-FINALIZATION-01 (owner, 2026-12-13): spectral-index presentation through the accepted SCE only; fixed theoretical normalized-index range [-1, 1] per index, consistent across periods; NDVI brown-neutral-green, NDMI dry-neutral-moist, MNDWI earth-neutral-blue (one ColorBrewer BrBG table satisfies all three and passes SCE palette QA; legend titles distinguish the indices); sequential count palettes for observation and complete-season support; explicit NoData separate from valid low values; dimensionless index legend; full study extent; TR/EN; existing approved layout; no logo or date in title/layout",
+  "composition": "the approved CP01 final atlas composition (heat_cp01_presentation.json final_lst: CP00 administrative domain carried by the OD-2 operation, subordinate districts, DATA sea/inland-water context, context fallback, locator); presentation clipping only, never a physical mask",
+  "index_range": [-1.0, 1.0],
+  "index_center": 0.0,
+  "indices": {
+    "NDVI": {"quantity_kind": "normalized_difference_vegetation_index", "palette_id": "brbg",
+             "title_tr": "İstanbul Normalize Fark Bitki İndeksi", "title_en": "Istanbul Normalized Difference Vegetation Index"},
+    "NDMI": {"quantity_kind": "normalized_difference_moisture_index", "palette_id": "brbg",
+             "title_tr": "İstanbul Normalize Fark Nem İndeksi", "title_en": "Istanbul Normalized Difference Moisture Index"},
+    "MNDWI": {"quantity_kind": "modified_normalized_difference_water_index", "palette_id": "brbg",
+              "title_tr": "İstanbul Değiştirilmiş Normalize Fark Su İndeksi", "title_en": "Istanbul Modified Normalized Difference Water Index"}
+  },
+  "support": {
+    "n_obs": {"quantity_kind": "observation_count", "palette_id": "batlow",
+              "title_tr": "Geçerli gözlem sayısı (tam sezonlar)", "title_en": "Valid Observation Count (Complete Seasons)",
+              "range_rule": "0 to the number of eligible scenes acquired in the period years (fixed theoretical maximum)"},
+    "n_complete_seasons": {"quantity_kind": "complete_season_count", "palette_id": "batlow",
+                           "title_tr": "Tam sezon sayısı", "title_en": "Complete-Season Count",
+                           "range_rule": "0 to the number of years in the period window (fixed theoretical maximum)"}
+  },
+  "value_title_suffix": {"tr": "tam sezon medyanı", "en": "complete-season median"},
+  "period_labels": {
+    "historical": {"tr": "uzun dönem", "en": "long-term period"},
+    "protect_baseline": {"tr": "referans dönemi", "en": "baseline period"},
+    "fixed_recent": {"tr": "yakın dönem", "en": "recent period"},
+    "latest": {"tr": "son sezon", "en": "latest season"}
+  },
+  "period_label_fallback": {"tr": "dönem", "en": "period"},
+  "restriction_note": "maps of products spanning processing regimes whose V4 consistency failed carry the recorded comparison restriction; no map invites trend or cross-regime change reading"
+}

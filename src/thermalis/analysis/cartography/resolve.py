@@ -149,7 +149,17 @@ def declared_output_layer(rec: dict[str, Any], run: Path, manifest: dict[str, An
         if not w:
             raise CartographyError("missing_crs", ref["item"])
         s = hcrs.parse(w); s.SetAxisMappingStrategy(osr.OAMS_TRADITIONAL_GIS_ORDER)
-        return RasterLayer(layer_id, role, kind, ds, int(out.get("band") or 1), s, prov)
+        band = int(out.get("band") or 1)
+        if "layer" in ref:
+            # adlandırılmış katman yalnız kayıtta bildirilmiş katman listesinden ve dosyadaki bant açıklamasıyla eşleşirse
+            names = list(out.get("layers") or [])
+            if ref["layer"] not in names or len(names) != ds.RasterCount:
+                raise CartographyError("result_layer_missing", {"item": ref["item"], "layer": ref["layer"]})
+            band = names.index(ref["layer"]) + 1
+            if (ds.GetRasterBand(band).GetDescription() or ref["layer"]) != ref["layer"]:
+                raise CartographyError("result_layer_mismatch", {"item": ref["item"], "layer": ref["layer"]})
+            prov.ident["layer"] = ref["layer"]
+        return RasterLayer(layer_id, role, kind, ds, band, s, prov)
     if out.get("kind") == "vector":
         ds = ogr.Open(str(p), 0)
         feats: list[tuple[ogr.Geometry, dict[str, Any]]] = []

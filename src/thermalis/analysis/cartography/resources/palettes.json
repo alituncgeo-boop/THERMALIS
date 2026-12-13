@@ -54,6 +54,19 @@
       "color_space": "CAM02-UCS (designed); reversed so that blue = negative, red = positive",
       "table_sha256": "82846309d8691665b49737bd50fa5ed753070649c6e563ae0808ae58fd7c884e"
     },
+    "brbg": {
+      "version": "colorbrewer2+matplotlib3.11",
+      "status": "candidate",
+      "semantic_type": "diverging",
+      "direction": "negative_to_positive",
+      "intended_quantities": ["normalized_difference_vegetation_index", "normalized_difference_moisture_index",
+                              "modified_normalized_difference_water_index"],
+      "source": {"provider": "matplotlib", "name": "BrBG", "package": "matplotlib-base", "package_version": "3.11"},
+      "license": "Apache-2.0 (ColorBrewer)",
+      "citation": "Brewer, C. A. (2002). ColorBrewer. www.ColorBrewer.org; 256-entry sampling of the matplotlib BrBG definition",
+      "color_space": "sRGB (ColorBrewer); brown = low (bare / dry / earth), light neutral = 0, blue-green = high (vegetated / moist / water). Owner decision CP02-FINALIZATION-01 (NDVI brown-neutral-green, NDMI dry-neutral-moist, MNDWI earth-neutral-blue): the only vetted diverging table with a light neutral centre that passes SCE palette QA (cmcrameri broc/vik/bam fail diverging_lightness_symmetry; roma has a green centre)",
+      "table_sha256": "6ddaba5c0a878eb61050e5a2a9da531870349d74d4b4067af66e536f30436719"
+    },
     "romaO": {
       "version": "scm8.0+cmcrameri1.10", "status": "candidate",
       "semantic_type": "cyclic", "direction": "cyclic", "intended_quantities": ["direction", "phase", "day_of_year"],

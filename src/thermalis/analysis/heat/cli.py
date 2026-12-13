@@ -57,6 +57,26 @@ def register(sub: argparse._SubParsersAction) -> None:
     r2.add_argument("--scene-limit", type=int, default=None, help="Duman testi (smoke): ilk N uygun sahne; üretim değildir")
     r2.add_argument("--min-free-gib", type=float, default=None, help="Disk güvenlik payı (GiB)")
     r2.set_defaults(func=_run_cp02)
+    t2 = c2_sub.add_parser("temporal", help="Kabul edilmiş yürütmenin sahne rasterlerinden aylık/yıllık ürünler (arşiv okunmaz)")
+    t2.add_argument("--city", default="istanbul")
+    t2.add_argument("--run", required=True, metavar="RUN_ID")
+    t2.add_argument("--run-manifest-sha256", required=True, help="Kabul edilen yürütme manifestinin SHA-256'sı (bağlama)")
+    t2.set_defaults(func=_temporal_cp02)
+    p2 = c2_sub.add_parser("present", help="SCE spektral indeks paftaları (yerel önizleme; yayın yok)")
+    p2.add_argument("--city", default="istanbul")
+    p2.add_argument("--run", required=True, metavar="RUN_ID")
+    p2.add_argument("--api", default="http://127.0.0.1:8765", help="Bağlam katmanları için çalışan DATA API'si")
+    p2.set_defaults(func=_present_cp02)
+    a2 = c2_sub.add_parser("record-acceptance", help="Sahip kararını (dosyadan) kabul kaydına bağla; yayın yok")
+    a2.add_argument("--city", default="istanbul")
+    a2.add_argument("--run", required=True, metavar="RUN_ID")
+    a2.add_argument("--extension", required=True)
+    a2.add_argument("--presentation", required=True)
+    a2.add_argument("--run-manifest-sha256", required=True, metavar="SHA256",
+                    help="Sahibin bağımsız olarak incelediği yürütme manifest kimliği (diskten hesaplanmaz)")
+    a2.add_argument("--decision-file", required=True,
+                    help="Sahip kararı JSON: {decision: {id, decided_by, channel, ...}, limitations: [...], recorded_at}")
+    a2.set_defaults(func=_accept_cp02)
     stl = heat_sub.add_parser("stale", help="Kabul kaydındaki sonuçların ürün düzeyinde bayatlık raporu (salt okuma)")
     stl.add_argument("--city", default="istanbul")
     stl.add_argument("--api", default="http://127.0.0.1:8765")
@@ -214,6 +234,69 @@ def _run_cp02(args: argparse.Namespace) -> int:
                       "implementation_acceptance": summary["implementation_acceptance"],
                       "validation": summary["validation"]}, ensure_ascii=False, indent=2))
     return 0 if summary["implementation_acceptance"] == "TECHNICAL_PASS" else 1
+
+
+def _cp02_run_dir(args: argparse.Namespace) -> Path:
+    from .cp02 import RUN_ID_RE, default_out_root
+
+    if not RUN_ID_RE.fullmatch(args.run or ""):
+        raise SystemExit(json.dumps({"status": "failed", "error": "invalid_run_id"}))
+    return default_out_root(args.city) / args.run
+
+
+def _temporal_cp02(args: argparse.Namespace) -> int:
+    from . import cp02_temporal as T
+    from .cp02 import default_analysis_root
+
+    try:
+        rec = T.derive(_cp02_run_dir(args), args.run_manifest_sha256,
+                       T.default_out_root(default_analysis_root(), args.city),
+                       log=lambda m: print(m, file=sys.stderr, flush=True))
+    except T.TemporalError as exc:
+        print(json.dumps({"status": "failed", "error": exc.code, "detail": exc.detail}, ensure_ascii=False, default=str))
+        return 2
+    print(json.dumps({"status": "completed", "extension_id": rec["extension_id"], "products": len(rec["products"]),
+                      "verification": rec["verification"]}, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _present_cp02(args: argparse.Namespace) -> int:
+    from ..presentation import heat_cp02 as PR
+    from .cp02 import default_analysis_root
+    from .data_client import HttpDataSource
+
+    src = HttpDataSource(args.api)
+    try:
+        rec = PR.build(_cp02_run_dir(args), city_id=args.city, analysis_root=default_analysis_root(), data_source=src,
+                       log=lambda m: print(m, file=sys.stderr, flush=True))
+    except PR.PresentationError as exc:
+        print(json.dumps({"status": "failed", "error": exc.code, "detail": exc.detail}, ensure_ascii=False, default=str))
+        return 2
+    finally:
+        src.close()
+    print(json.dumps({"status": "completed", "presentation_id": rec["presentation_id"], "maps_valid": rec["maps_valid"],
+                      "compositions": rec["compositions"]}, ensure_ascii=False, indent=2))
+    return 0 if rec["maps_valid"] else 1
+
+
+def _accept_cp02(args: argparse.Namespace) -> int:
+    from . import cp02_acceptance as A
+    from .cp02 import default_analysis_root
+
+    _cp02_run_dir(args)
+    d = json.loads(Path(args.decision_file).read_text(encoding="utf-8"))
+    try:
+        out = A.record(default_analysis_root(), args.city, run_id=args.run, extension_id=args.extension,
+                       presentation_id=args.presentation, expected_run_manifest_sha256=args.run_manifest_sha256,
+                       decision=d["decision"], limitations=d["limitations"],
+                       recorded_at=d["recorded_at"])
+    except A.AcceptanceError as exc:
+        print(json.dumps({"status": "failed", "error": exc.code, "detail": exc.detail}, ensure_ascii=False, default=str))
+        return 2
+    print(json.dumps({"status": "recorded", "entry_id": out["entry"]["entry_id"], "state": out["entry"]["state"],
+                      "acceptance_record": out["acceptance_record"], "restrictions": out["restrictions"]},
+                     ensure_ascii=False, indent=2))
+    return 0
 
 
 def _root(args: argparse.Namespace) -> Path:

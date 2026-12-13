@@ -237,12 +237,15 @@
       },
       "enforcement": {
         "exclude_cells": "Hücre dışlama",
-        "not_authorized_input": "Analiz girdisi değil"
+        "not_authorized_input": "Analiz girdisi değil",
+        "comparison_restricted": "Karşılaştırma kısıtlı"
       },
       "enforcement_hint": {
         "exclude_cells": "Listelenen hücreler analiz okumasında maskelenir.",
-        "not_authorized_input": "Bu ürün analiz girdisi olarak kullanılamaz; yalnız arşiv amaçlı okunur."
+        "not_authorized_input": "Bu ürün analiz girdisi olarak kullanılamaz; yalnız arşiv amaçlı okunur.",
+        "comparison_restricted": "Tek tek okunabilir; başka bir ürünle karşılaştırma yalnız işleme rejimi tutarlılığı geçmişse izinlidir. Eğilim ve fiziksel değişim çıkarımı hiçbir durumda izinli değildir."
       },
+      "applies_to_more": "ve {{n}} üye daha",
       "component_class": {
         "scientific": "Bilimsel ürün",
         "archive_figures": "Arşiv figürü",

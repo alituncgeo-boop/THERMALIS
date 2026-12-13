@@ -198,7 +198,8 @@ def validate_ref(v: _V, ref: Any, where: str) -> None:
     if not isinstance(ref, dict):
         v.err("invalid_ref", where); return
     kind = ref.get("kind")
-    allowed = {"fixture": {"kind", "fixture_id"}, "heat_result": {"kind", "result_id", "item"},
+    # heat_result ``layer``: çok bantlı bildirilmiş çıktının KAYITTA adı bildirilen katmanı (bant kayıttan çözülür)
+    allowed = {"fixture": {"kind", "fixture_id"}, "heat_result": {"kind", "result_id", "item", "layer"},
                "data_source": {"kind", "dataset_id", "version", "sublayer"},
                "context_resource": {"kind", "resource_id", "clip_lonlat"}}
     if kind not in allowed:
@@ -213,6 +214,8 @@ def validate_ref(v: _V, ref: Any, where: str) -> None:
             v.err("invalid_result_id", where)
         if not SLUG.match(str(ref.get("item", ""))) and not re.match(r"^[a-z_]{3,40}$", str(ref.get("item", ""))):
             v.err("invalid_result_item", where)
+        if "layer" in ref and not re.match(r"^[A-Za-z][A-Za-z0-9_]{0,63}$", str(ref.get("layer"))):
+            v.err("invalid_result_layer", where)
     if kind == "data_source":
         if not DATASET_ID.match(str(ref.get("dataset_id", ""))):
             v.err("invalid_dataset_id", where)

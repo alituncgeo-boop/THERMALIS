@@ -58,7 +58,8 @@ def _member(run: Path, manifest: dict[str, Any], rel: str) -> Path:
     return p
 
 
-def resolve_inputs(analysis_root: Path, city_id: str, *, log: Callable[[str], None] = lambda m: None) -> dict[str, Any]:
+def resolve_inputs(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS,
+                   log: Callable[[str], None] = lambda m: None) -> dict[str, Any]:
     """G-IN-1…4 ve alan maskesi. Döner: gözlemler, sahne yolları, kapı hücreleri, alan maskesi, ızgara, kimlikler."""
     from .. import derived_package as DP
     from . import cp01 as C1
@@ -85,19 +86,27 @@ def resolve_inputs(analysis_root: Path, city_id: str, *, log: Callable[[str], No
                     "fields": lab["fields"], "issues": list(r.get("issues") or [])})
         regimes.setdefault(lab["regime"], 0)
         regimes[lab["regime"]] += 1
-    lst, q1, q2, gate_cells = {}, {}, {}, {}
+    lst, q1, q2, gate_cells, digests, valid_counts = {}, {}, {}, {}, {}, {}
     for o in obs:
         pid = o["product_id"]
         arr, meta = DP.accepted_raster(root, city_id, "CP01", f"lst_scene/{pid}.tif", analysis_id=ANALYSIS_ID)
         if meta.get("source") != "local":
             raise CP03InputError("upstream_not_local", pid)
-        data = np.asarray(arr.data, dtype=np.float64)
-        gm = np.ma.getmaskarray(arr) & np.isfinite(data)
+        data = np.asarray(arr.data)
+        amask = np.ma.getmaskarray(arr)
+        # kapı hücreleri: kabul edilmiş okuyucunun maskelediği ama kendi geçerlilik kurallarına göre geçerli hücreler
+        own_invalid = ~np.isfinite(data) if np.issubdtype(data.dtype, np.floating) else np.zeros(data.shape, bool)
+        gm = amask & ~own_invalid
         gate_cells[pid] = np.argwhere(gm)
+        H = data.shape[0]
+        digests[pid] = [tile_digest(data[r0:min(H, r0 + int(tile_rows))].reshape(-1),
+                                    ~amask[r0:min(H, r0 + int(tile_rows))].reshape(-1))
+                        for r0 in range(0, H, int(tile_rows))]
+        valid_counts[pid] = int((~amask).sum())
         lst[pid] = _member(cp01["run"], cp01["manifest"], f"lst_scene/{pid}.tif")
         q1[pid] = _member(cp01["run"], cp01["manifest"], f"qa_scene/{pid}_q1_exclusion.tif")
         q2[pid] = _member(cp01["run"], cp01["manifest"], f"qa_scene/{pid}_q2_exclusion.tif")
-        del arr, data, gm
+        del arr, data, gm, amask, own_invalid
     log(f"[CP03] inputs verified: {len(obs)} scenes")
     cfg = load_city(city_id)["cp01"]
     g = C1.load_cp00_grid(root, city_id, cfg["grid_alias"], run_id=cp00["entry"]["run_id"])
@@ -105,6 +114,7 @@ def resolve_inputs(analysis_root: Path, city_id: str, *, log: Callable[[str], No
     sref = _member(cp00["run"], cp00["manifest"], "spatial_reference.gpkg")
     domain = D.domain_mask(sref, g["grid"], pipeline=D.authorized_pipeline(od2), target_epsg=int(cfg["native_crs_epsg"]))
     return {"obs": obs, "lst": lst, "q1": q1, "q2": q2, "gate_cells": gate_cells, "domain": domain, "grid": g["grid"],
+            "digests": digests, "valid_counts": valid_counts, "tile_rows": int(tile_rows),
             "regime_counts": regimes, "unknown_regime_products": unknown,
             "identities": {"CP01": {"entry_id": cp01["entry"]["entry_id"], "manifest_sha256": cp01["entry"]["manifest_sha256"],
                                     "state": cp01["entry"]["state"]},
@@ -135,7 +145,10 @@ class _Acc:
                      for q in ("Q1", "Q2")}
         self.anom = {f"{y}-{m:02d}": np.zeros(4, np.int64) for y, m in months}
         self.trend = np.zeros(4, np.int64)
-        self.p90 = {"eligible": 0, "n_obs_hist": np.zeros(81, np.int64)}
+        self.p90 = {"eligible": 0, "n_obs_hist": np.zeros(81, np.int64),
+                    "n_years_eligible_hist": np.zeros(15, np.int64),
+                    "max_year_share_eligible_hist": np.zeros(20, np.int64)}
+        self.ref_support = {m: np.zeros(6, np.int64) for m in T.SEASON_MONTHS}
 
     def as_json(self) -> dict[str, Any]:
         def conv(x: Any) -> Any:
@@ -151,26 +164,71 @@ class _Acc:
         return conv({"domain_cells": self.domain_cells, "quality": self.q, "common_support": self.common,
                      "qa_sensitivity": self.sens, "anomaly_reason_counts_Q0": self.anom,
                      "trend_gate_reason_counts_Q0": self.trend, "temporal_p90_historical_Q0": self.p90,
+                     "reference_month_n_years_on_published_fixed_reference_Q0": {str(m): v for m, v in self.ref_support.items()},
                      "diff_bins_c": DIFF_BINS})
 
 
-def _read_window(paths: list[Path], r0: int, h: int, W: int, cols: np.ndarray) -> np.ndarray:
+def read_valid_window(path: Path, r0: int, h: int, W: int) -> tuple[np.ndarray, np.ndarray]:
+    """Tek bant pencere: (ham değerler, geçerlilik). Geçerlilik kabul edilmiş okuyucuyla AYNI anlamdadır
+    (:func:`derived_package.accepted_raster`): maske bandı (GMF_ALL_VALID değilse) 0 → geçersiz; bant NoData değeri →
+    geçersiz; kayan noktada NaN → geçersiz."""
     from osgeo import gdal
     gdal.UseExceptions()
-    out = np.empty((len(paths), cols.size), dtype=np.float64)
-    for i, p in enumerate(paths):
-        ds = gdal.Open(str(p))
-        a = ds.GetRasterBand(1).ReadAsArray(0, r0, W, h).reshape(-1)
+    ds = gdal.Open(str(path))
+    try:
+        if ds.RasterCount != 1:
+            raise CP03InputError("unexpected_band_count", Path(path).name)
+        b = ds.GetRasterBand(1)
+        a = b.ReadAsArray(0, r0, W, h)
+        nodata = b.GetNoDataValue()
+        valid = np.ones(a.shape, dtype=bool)
+        if not b.GetMaskFlags() & gdal.GMF_ALL_VALID:
+            valid &= b.GetMaskBand().ReadAsArray(0, r0, W, h) != 0
+    finally:
         ds = None
-        out[i] = a[cols]
-    return out
+    if nodata is not None and not (isinstance(nodata, float) and np.isnan(nodata)):
+        valid &= a != nodata
+    if np.issubdtype(a.dtype, np.floating):
+        valid &= ~np.isnan(a)
+    return a.reshape(-1), valid.reshape(-1)
+
+
+def tile_digest(values: np.ndarray, valid: np.ndarray) -> str:
+    """Bir karo için geçerlilik deseni + geçerli değer baytlarının SHA-256'sı (kaynak veri türünde)."""
+    import hashlib
+    v = np.ascontiguousarray(values)
+    m = np.ascontiguousarray(valid, dtype=bool)
+    h = hashlib.sha256()
+    h.update(str(v.dtype).encode())
+    h.update(np.packbits(m).tobytes())
+    h.update(v[m].tobytes())
+    return h.hexdigest()
+
+
+def _lst_window(path: Path, r0: int, h: int, W: int, gate: list[tuple[int, int]]) -> tuple[np.ndarray, str, np.ndarray]:
+    """Döner: (kapı uygulanmış değerler, NaN = geçersiz; karo özeti; kapı öncesi kendi geçerliliği)."""
+    raw, own_valid = read_valid_window(path, r0, h, W)
+    valid = own_valid.copy()
+    for (rr, cc) in gate:
+        valid[(rr - r0) * W + cc] = False
+    out = np.where(valid, raw.astype(np.float64), np.nan)
+    return out, tile_digest(raw, valid), own_valid
+
+
+def _exclusion_window(path: Path, r0: int, h: int, W: int, q0_valid: np.ndarray) -> np.ndarray:
+    """Q1/Q2 dışlama penceresi: 1 = Q0-geçerli hücre dışlandı. Q0-geçerli hücrede NoData/beklenmeyen değer → ret."""
+    raw, valid = read_valid_window(path, r0, h, W)
+    bad = q0_valid & (~valid | ~np.isin(raw, (0, 1)))
+    if bad.any():
+        raise CP03InputError("exclusion_raster_invalid_on_q0_valid_cell", {"file": Path(path).name, "cells": int(bad.sum())})
+    return valid & (raw == 1)
 
 
 def pilot(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS, homogeneity: dict[str, str] | None = None,
           log: Callable[[str], None] = lambda m: None, max_tiles: int | None = None) -> dict[str, Any]:
     """Salt okuma pilot: sayımlar ve dağılımlar (dosya yazmaz)."""
     homogeneity = dict(homogeneity or {})
-    inp = resolve_inputs(analysis_root, city_id, log=log)
+    inp = resolve_inputs(analysis_root, city_id, tile_rows=tile_rows, log=log)
     obs, grid, domain = inp["obs"], inp["grid"], inp["domain"]
     k03 = R.protocol()["k03"]
     latest = max(o["year"] for o in obs)
@@ -187,25 +245,41 @@ def pilot(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS, homo
     years = sorted({o["year"] for o in cobs})
     months = [(y, m) for y in years for m in T.SEASON_MONTHS]
     acc = _Acc(defs, years, months)
+    if int(tile_rows) != inp["tile_rows"]:
+        raise CP03InputError("tile_rows_mismatch")
     tiles = list(range(0, H, int(tile_rows)))[: max_tiles or None]
+    scene_counts = {p: {"Q0_raw": 0, "Q0_after_gate": 0, "Q1": 0, "Q2": 0} for p in pids}
+    digest_checks = 0
     for ti, r0 in enumerate(tiles):
         r1 = min(H, r0 + int(tile_rows))
         h = r1 - r0
+        tk = r0 // int(tile_rows)
+        full = np.empty((len(pids), h * W), dtype=np.float64)
+        ex1f = np.zeros((len(pids), h * W), dtype=bool)
+        ex2f = np.zeros((len(pids), h * W), dtype=bool)
+        tile_gate = [x for r in range(r0, r1) for x in gate_by_row.get(r, [])]
+        for i, p in enumerate(pids):
+            gate = [(rr, cc) for (j, rr, cc) in tile_gate if j == i]
+            vals, dg, raw_valid = _lst_window(inp["lst"][p], r0, h, W, gate)
+            if dg != inp["digests"][p][tk]:
+                raise CP03InputError("window_reader_disagrees_with_accepted_reader", {"product": p, "tile": tk})
+            digest_checks += 1
+            ex1f[i] = _exclusion_window(inp["q1"][p], r0, h, W, raw_valid)
+            ex2f[i] = _exclusion_window(inp["q2"][p], r0, h, W, raw_valid)
+            full[i] = vals
+            sc = scene_counts[p]
+            sc["Q0_raw"] += int(raw_valid.sum())
+            sc["Q0_after_gate"] += int(np.isfinite(vals).sum())
+            sc["Q1"] += int((raw_valid & ~ex1f[i]).sum())
+            sc["Q2"] += int((raw_valid & ~ex2f[i]).sum())
         dm = domain[r0:r1].reshape(-1)
         cols = np.flatnonzero(dm)
         if cols.size == 0:
             continue
         acc.domain_cells += int(cols.size)
-        q0 = _read_window([inp["lst"][p] for p in pids], r0, h, W, cols)
-        # CP01-G1: kabul edilmiş okuyucunun dışladığı hücreler
-        colpos = {int(c): k for k, c in enumerate(cols)}
-        for r in range(r0, r1):
-            for (i, rr, cc) in gate_by_row.get(r, []):
-                k = colpos.get((rr - r0) * W + cc)
-                if k is not None:
-                    q0[i, k] = np.nan
-        ex1 = _read_window([inp["q1"][p] for p in pids], r0, h, W, cols) == 1
-        ex2 = _read_window([inp["q2"][p] for p in pids], r0, h, W, cols) == 1
+        q0 = full[:, cols]
+        ex1, ex2 = ex1f[:, cols], ex2f[:, cols]
+        del full, ex1f, ex2f
         stacks = {"Q0": q0, "Q1": T.quality_stack(q0, ex1), "Q2": T.quality_stack(q0, ex2)}
         per_q: dict[str, Any] = {}
         for q, st in stacks.items():
@@ -234,6 +308,9 @@ def pilot(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS, homo
                 a["annual"][str(y)]["partial"] += int(d["partial"].sum())
             if q == "Q0":
                 ref = T.reference_months(mm, per["fixed_reference"], regime_order=order)
+                pubref = per["fixed_reference"]["published"]
+                for m, d in ref.items():
+                    acc.ref_support[m] += np.bincount(d["n_years"][pubref], minlength=6)[:6]
                 an = T.anomalies(mm, ref, regime_order=order, homogeneity=homogeneity)
                 for (y, m), d in an.items():
                     acc.anom[f"{y}-{m:02d}"] += np.bincount(d["reason"], minlength=4)[:4]
@@ -241,8 +318,13 @@ def pilot(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS, homo
                 tg = T.trend_gate(ss, mm, span=hist, trend=k03["trend"], regime_order=order, homogeneity=homogeneity)
                 acc.trend += np.bincount(tg["reason"], minlength=4)[:4]
                 p90 = T.temporal_p90(cst, cob, years=hist, min_observations=k03["temporal_p90_min_observations"])
-                acc.p90["eligible"] += int(np.isfinite(p90["value"]).sum())
+                el = np.isfinite(p90["value"])
+                acc.p90["eligible"] += int(el.sum())
                 acc.p90["n_obs_hist"] += np.bincount(np.minimum(p90["n_obs"], 80), minlength=81)
+                acc.p90["n_years_eligible_hist"] += np.bincount(p90["n_years"][el], minlength=15)[:15]
+                sh = p90["max_year_share"][el]
+                acc.p90["max_year_share_eligible_hist"] += np.bincount(
+                    np.minimum(np.floor(sh * 20).astype(np.int64), 19), minlength=20)
         p0 = per_q["Q0"]
         acc.common["all_three_periods_Q0"] += int((p0["fixed_reference"]["published"] & p0["historical"]["published"]
                                                    & p0["protect_baseline"]["published"]).sum())
@@ -275,6 +357,14 @@ def pilot(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS, homo
             "cp01_g1": {"cells": gates_total, "scenes": sum(1 for v in inp["gate_cells"].values() if len(v))},
             "periods": {pid: {"years": list(d["years"]), "min_complete_seasons": d["min_complete_seasons"]} for pid, d in defs.items()},
             "homogeneity_evidence": homogeneity, "grid": {"width": W, "height": H, "grid_id": grid.grid_id},
+            "cell_area_m2": abs(float(grid.cell_width) * float(grid.cell_height)),
+            "domain_area_m2": acc.domain_cells * abs(float(grid.cell_width) * float(grid.cell_height)),
+            "reader_verification": {"tile_digest_matches": digest_checks,
+                                    "rule": "every window equals the accepted raster reader (validity pattern + valid values)"},
+            "scene_valid_counts_full_grid": scene_counts,
+            "accepted_reader_valid_counts": inp["valid_counts"],
+            "status_vocabulary": {"period_published": "K03_ELIGIBLE_DESCRIPTIVE (support met; not publication authorization)",
+                                  "publication": "NOT_AUTHORIZED"},
             "tiles_processed": len(tiles), "accumulators": acc.as_json()}
 
 

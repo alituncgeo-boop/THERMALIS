@@ -153,9 +153,18 @@ def _regime_bits(regime_counts: Mapping[str, np.ndarray], order: Sequence[str], 
 
 
 def regime_set_permitted(bits: np.ndarray, order: Sequence[str], homogeneity: Mapping[str, str]) -> np.ndarray:
-    """Piksel başına: katkı veren rejim kümesi tek rejimse veya tüm çiftlerin türdeşlik kaydı PASS ise True.
-    Bilinmeyen rejim içeren çok rejimli küme her zaman False (kapalı başarısızlık)."""
-    ok = np.ones(bits.shape, dtype=bool)
+    """Değişim çıkarımı (anomali/eğilim) için piksel başına rejim uygunluğu (kapalı başarısızlık):
+
+    * katkı veren rejim yoksa (geçerli gözlem/rejim kanıtı yok) → False;
+    * ``unknown`` biti varsa — tek başına da olsa — → False (üst veri kanıtı yok; türdeşlik kaydıyla da açılmaz);
+    * aksi halde tek bilinen rejim → True; birden çok bilinen rejim → yalnız tüm çiftlerin türdeşlik kaydı ``PASS``.
+
+    Betimsel aylık/dönem ürünleri bu kapıya bağlı değildir; rejim etiketlerini ayrıca taşır."""
+    bits = np.asarray(bits, dtype=np.uint32)
+    if "unknown" not in order:
+        raise CP03Error("regime_order_missing_unknown")
+    ok = bits != 0
+    ok &= ((bits >> order.index("unknown")) & 1) == 0
     for i, a in enumerate(order):
         for j in range(i + 1, len(order)):
             b = order[j]
@@ -175,6 +184,10 @@ def regime_set_permitted(bits: np.ndarray, order: Sequence[str], homogeneity: Ma
 def reference_months(mm: Mapping[tuple[int, int], Mapping[str, Any]], ref: Mapping[str, Any], *,
                      regime_order: Sequence[str]) -> dict[int, dict[str, np.ndarray]]:
     """Sabit referans döneminin her takvim ayı için medyanı (yalnız referans dönemi K03'ü geçen piksellerde).
+
+    Tahmin büyüklüğü (F03): ay referansı = referans yıllarındaki geçerli M(y',m) değerlerinin medyanı; destek kapısı
+    dönemin yıllık K03 tam yaz kapısıdır. Ana yöntem metni ay düzeyi desteği pilotta değerlendirilecek bırakır; ay
+    düzeyine özgü bir eşik UYDURULMAZ (sahip kararı OD-C9 bekliyor). Katkı veren yıl sayısı ``n_years`` olarak döner.
 
     ``ref``: :func:`periods` çıktısındaki sabit referans girdisi."""
     a, b = ref["definition"]["years"]
@@ -231,14 +244,24 @@ def temporal_p90(stack: np.ndarray, obs: Sequence[Mapping[str, Any]], *, years: 
     idx = [i for i, o in enumerate(obs) if a <= int(o["year"]) <= b and int(o["month"]) in SEASON_MONTHS]
     n = stack.shape[1]
     if not idx:
-        return {"value": np.full(n, np.nan, dtype=np.float32), "n_obs": np.zeros(n, dtype=np.uint16)}
+        return {"value": np.full(n, np.nan, dtype=np.float32), "n_obs": np.zeros(n, dtype=np.uint16),
+                "n_years": np.zeros(n, dtype=np.uint16), "max_year_share": np.full(n, np.nan, dtype=np.float32)}
     sub = stack[idx].astype(np.float64)
-    cnt = np.isfinite(sub).sum(axis=0)
+    fin = np.isfinite(sub)
+    cnt = fin.sum(axis=0)
+    # yıl desteği (F03): katkı veren farklı yıl sayısı ve en baskın yılın gözlem payı — tahmin büyüklüğü tarih
+    # ağırlıklıdır (her açık gün bir gözlem), yıl ağırlıklı DEĞİLDİR; bu tanı onu görünür kılar.
+    yrs = np.array([int(obs[i]["year"]) for i in idx])
+    per_year = np.stack([fin[yrs == y].sum(axis=0) for y in np.unique(yrs)])
+    n_years = (per_year > 0).sum(axis=0)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=RuntimeWarning)
         p = np.nanpercentile(sub, 90, axis=0, method="linear")
+        share = np.where(cnt > 0, per_year.max(axis=0) / np.maximum(cnt, 1), np.nan)
     ok = cnt >= int(min_observations)
-    return {"value": np.where(ok, p, np.nan).astype(np.float32), "n_obs": cnt.astype(np.uint16)}
+    return {"value": np.where(ok, p, np.nan).astype(np.float32), "n_obs": cnt.astype(np.uint16),
+            "n_years": n_years.astype(np.uint16), "max_year_share": share.astype(np.float32),
+            "estimand": "observation-date weighted (each valid clear-sky date counts once); not year-balanced"}
 
 
 def trend_gate(ss: Mapping[int, Mapping[str, np.ndarray]], mm: Mapping[tuple[int, int], Mapping[str, Any]], *,

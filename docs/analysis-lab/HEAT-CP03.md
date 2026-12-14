@@ -36,6 +36,21 @@
 - Geri alım belirsizliği yayılmaz (`NOT_PROPAGATED`) ve örnekleme değişkenliğiyle (yıllar arası IQR) birleştirilmez.
 - Landsat TIRS ısıl verisi 100 m'de alınır, 30 m ızgarada dağıtılır; 30 m hücreler bağımsız ısıl ölçüm değildir.
 
+## Durum sözlüğü ve tahmin büyüklükleri (R1 incelemesi)
+
+- `K03_ELIGIBLE_DESCRIPTIVE`: piksel desteği K03 sayısını karşılayan dönem değeri — betimsel, destek sınırlı; aksi
+  belirtilmedikçe birden çok işleme rejimi içerir. **Yayın yetkisi değildir** (`NOT_AUTHORIZED`).
+- `WITHHELD_CROSS_REGIME`: türdeşlik kanıtlanmadığı veya rejim üst verisi bilinmediği için verilmeyen anomali/eğilim.
+  Yalnız `unknown` içeren piksel de alıkonur; geçerli rejim kanıtı olmayan piksel de alıkonur.
+- Ay referansı (OD-C9, **sahip incelemesi bekliyor**): referans yıllarındaki geçerli M(y',m) medyanı; destek kapısı
+  dönemin yıllık K03 tam yaz sayısı. Ana yöntem metni ay/alan desteğini pilotta değerlendirilecek bırakır; ay düzeyine
+  özgü eşik uydurulmadı. Katkı veren yıl sayısı raporlanır.
+- Temporal P90 (OD-C10, **sahip incelemesi bekliyor**): geçerli açık gün gözlemlerinin dağılımı (tarih ağırlıklı, yıl
+  dengeli değil); katkı veren yıl sayısı ve baskın yıl payı raporlanır.
+- Pencere okuyucu, kabul edilmiş raster okuyucusunun geçerlilik kuralını (maske bandı, bant NoData, NaN) uygular; her
+  karo kabul edilmiş okuyucunun karo özetiyle (geçerlilik deseni + geçerli değer baytları) karşılaştırılır, uyuşmazlık
+  → ret.
+
 ## Açık
 
 - Üretim yürütücüsü (raster çıktıları, manifest, kayıt girdisi), `checkpoint_implementations.json` CP03 bildirimi

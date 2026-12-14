@@ -398,3 +398,143 @@ def test_opt_in_pilot_two_tiles_reads_only():
     out = cp03.pilot(root, "istanbul", max_tiles=2)
     assert out["scenes"] > 0 and out["tiles_processed"] == 2
     assert sorted(p.as_posix() for p in (root / "HEAT").rglob("*") if p.is_file()) == before
+
+# --- R1 düzeltmeleri: F01 bilinmeyen rejim, F02 pencere okuyucu, F03 tahmin büyüklüğü tanıları -------------------
+
+def _bit(*regs):
+    return np.uint32(sum(1 << ORDER.index(r) for r in regs))
+
+
+def test_f01_unknown_only_unknown_plus_known_and_no_regime_are_rejected():
+    bits = np.array([_bit("unknown"), _bit("A", "unknown"), 0, _bit("A"), _bit("A", "C")], dtype=np.uint32)
+    full_pass = {"A-B": "PASS", "A-C": "PASS", "B-C": "PASS", "A-unknown": "PASS", "unknown": "PASS"}
+    assert T.regime_set_permitted(bits, ORDER, {}).tolist() == [False, False, False, True, False]
+    assert T.regime_set_permitted(bits, ORDER, full_pass).tolist() == [False, False, False, True, True]
+
+
+def test_f01_unknown_only_series_withholds_anomaly_and_trend():
+    st, ob = _series({(y, m): [30.0 + 0.1 * y] for y in range(2013, 2028) for m in (6, 7, 8)}, regime="unknown")
+    mm = T.monthly(st, ob)
+    per = T.periods(st, ob, T.period_definitions(K03, 2027))
+    assert per["fixed_reference"]["reason"][0] == T.PERIOD_PUBLISHED   # betimsel dönem değeri ayrı kalır
+    ref = T.reference_months(mm, per["fixed_reference"], regime_order=ORDER)
+    an = T.anomalies(mm, ref, regime_order=ORDER, homogeneity={"unknown": "PASS"})
+    assert an[(2027, 7)]["reason"][0] == T.ANOM_CROSS_REGIME_WITHHELD and np.isnan(an[(2027, 7)]["value"][0])
+    ss = T.annual(mm, range(2013, 2028))
+    g = T.trend_gate(ss, mm, span=(2013, 2026), trend=K03["trend"], regime_order=ORDER, homogeneity={})
+    assert g["reason"][0] == T.TREND_HOMOGENEITY_NOT_DEMONSTRATED and not g["eligible"][0]
+
+
+def test_f01_regime_order_must_contain_unknown():
+    with pytest.raises(T.CP03Error):
+        T.regime_set_permitted(np.array([1], dtype=np.uint32), ["A", "B"], {})
+
+
+def _tif(path, arr, *, nodata=None, mask=None):
+    from osgeo import gdal
+    gdal.UseExceptions()
+    dt = {np.dtype("float32"): gdal.GDT_Float32, np.dtype("uint8"): gdal.GDT_Byte}[arr.dtype]
+    ds = gdal.GetDriverByName("GTiff").Create(str(path), arr.shape[1], arr.shape[0], 1, dt)
+    ds.SetGeoTransform((0, 30, 0, 0, 0, -30))
+    b = ds.GetRasterBand(1)
+    if nodata is not None:
+        b.SetNoDataValue(float(nodata))
+    b.WriteArray(arr)
+    if mask is not None:
+        gdal.SetConfigOption("GDAL_TIFF_INTERNAL_MASK", "YES")
+        ds.CreateMaskBand(gdal.GMF_PER_DATASET)
+        b.GetMaskBand().WriteArray(np.where(mask, 255, 0).astype(np.uint8))
+    ds.FlushCache()
+    ds = None
+
+
+def _accepted_semantics(path):
+    """Kabul edilmiş okuyucunun geçerlilik kuralının bağımsız kopyası (tam raster)."""
+    from osgeo import gdal
+    gdal.UseExceptions()
+    ds = gdal.Open(str(path))
+    b = ds.GetRasterBand(1)
+    a = b.ReadAsArray()
+    inv = np.zeros(a.shape, bool)
+    if not b.GetMaskFlags() & gdal.GMF_ALL_VALID:
+        inv |= b.GetMaskBand().ReadAsArray() == 0
+    nd = b.GetNoDataValue()
+    if nd is not None:
+        inv |= a == nd
+    if np.issubdtype(a.dtype, np.floating):
+        inv |= np.isnan(a)
+    return a, ~inv
+
+
+def test_f02_window_reader_matches_accepted_semantics_on_real_geotiffs(tmp_path):
+    from thermalis.analysis.heat import cp03
+    a = np.arange(48, dtype=np.float32).reshape(6, 8) + 20
+    a[0, 1] = np.nan
+    a[3, 3] = -9999.0
+    m = np.ones(a.shape, bool)
+    m[2, 5] = False   # sonlu ama maskeli değer
+    m[5, 0] = False
+    cases = {"masked_nan": dict(nodata=float("nan"), mask=m), "nodata_value": dict(nodata=-9999.0, mask=None),
+             "mask_and_nodata": dict(nodata=-9999.0, mask=m), "plain": dict(nodata=None, mask=None)}
+    for name, kw in cases.items():
+        p = tmp_path / f"{name}.tif"
+        _tif(p, a, **kw)
+        ref_vals, ref_valid = _accepted_semantics(p)
+        for r0, h in ((0, 4), (4, 2)):
+            vals, valid = cp03.read_valid_window(p, r0, h, 8)
+            assert np.array_equal(valid, ref_valid[r0:r0 + h].reshape(-1)), name
+            assert np.array_equal(vals[valid], ref_vals[r0:r0 + h].reshape(-1)[valid]), name
+            assert cp03.tile_digest(vals, valid) == cp03.tile_digest(ref_vals[r0:r0 + h].reshape(-1),
+                                                                      ref_valid[r0:r0 + h].reshape(-1))
+    _, valid = cp03.read_valid_window(tmp_path / "masked_nan.tif", 0, 6, 8)
+    assert not valid[2 * 8 + 5] and np.isfinite(a[2, 5])          # maskeli sonlu değer geçersiz
+    _, valid = cp03.read_valid_window(tmp_path / "plain.tif", 0, 6, 8)
+    assert valid[3 * 8 + 3] and not valid[1]                       # NoData tanımsızsa -9999 geçerli; NaN geçersiz
+
+
+def test_f02_lst_window_applies_gate_and_digest_detects_disagreement(tmp_path):
+    from thermalis.analysis.heat import cp03
+    a = np.full((4, 5), 30.0, dtype=np.float32)
+    m = np.ones(a.shape, bool)
+    m[1, 1] = False
+    p = tmp_path / "lst.tif"
+    _tif(p, a, nodata=float("nan"), mask=m)
+    vals, dg, own = cp03._lst_window(p, 0, 4, 5, [(2, 3)])
+    assert np.isnan(vals[1 * 5 + 1]) and np.isnan(vals[2 * 5 + 3]) and own[2 * 5 + 3] and not own[1 * 5 + 1]
+    acc_valid = m.copy(); acc_valid[2, 3] = False
+    assert dg == cp03.tile_digest(a.reshape(-1), acc_valid.reshape(-1))
+    acc_valid[0, 0] = False                                          # okuyucular ayrışırsa özet farklı → ret
+    assert dg != cp03.tile_digest(a.reshape(-1), acc_valid.reshape(-1))
+    raw_unmasked = a.reshape(-1)                                     # ham ReadAsArray maskeyi görmez
+    assert cp03.tile_digest(raw_unmasked, np.isfinite(raw_unmasked)) != dg
+
+
+def test_f02_exclusion_window_fails_closed_on_nodata_for_q0_valid_cell(tmp_path):
+    from thermalis.analysis.heat import cp03
+    e = np.array([[0, 1, 255], [1, 0, 0]], dtype=np.uint8)
+    p = tmp_path / "q1.tif"
+    _tif(p, e, nodata=255)
+    ok = cp03._exclusion_window(p, 0, 2, 3, np.array([True, True, False, True, True, False]))
+    assert ok.tolist() == [False, True, False, True, False, False]
+    with pytest.raises(cp03.CP03InputError):
+        cp03._exclusion_window(p, 0, 2, 3, np.array([True, True, True, True, True, True]))
+
+
+def test_f03_p90_reports_year_support_and_date_weighting():
+    data = {(2013, 6): [20.0] * 1, (2014, 7): [21.0] * 1}
+    data[(2022, 6)] = [40.0 + k for k in range(28)]
+    st, ob = _series(data)
+    r = T.temporal_p90(st, ob, years=(2013, 2026), min_observations=30)
+    assert r["n_obs"][0] == 30 and r["n_years"][0] == 3
+    assert r["max_year_share"][0] == pytest.approx(28 / 30)
+    assert "not year-balanced" in r["estimand"]
+
+
+def test_f03_reference_month_reports_contributing_years_and_no_month_threshold():
+    data = {(y, m): [30.0] for y in range(2022, 2027) for m in (6, 7, 8)}
+    data.pop((2023, 7))
+    st, ob = _series(data)
+    per = T.periods(st, ob, T.period_definitions(K03, 2026))
+    ref = T.reference_months(T.monthly(st, ob), per["fixed_reference"], regime_order=ORDER)
+    assert ref[7]["n_years"][0] == 4 and ref[6]["n_years"][0] == 5 and np.isfinite(ref[7]["value"][0])
+    assert PROTO["decisions"]["OD-C9"]["status"] == "PENDING" and PROTO["decisions"]["OD-C10"]["status"] == "PENDING"

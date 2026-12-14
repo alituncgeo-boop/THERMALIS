@@ -189,6 +189,16 @@ export function presentationOutOfDate(p: HeatPresentation | null, cp: Pick<HeatC
   return !!p && !!cp && p.state === "present" && p.checkpoint === cp.checkpoint && p.entry_id !== (cp.current_entry ?? undefined);
 }
 
+/** PKG-05: galeri sayfalama + metin süzgeci (önizlemeler yalnız gösterilen sayfa için istenir). */
+export const GALLERY_PAGE = 12;
+
+export function galleryView(maps: HeatMapItem[], query: string, limit: number): { items: HeatMapItem[]; total: number; matched: number; remaining: number } {
+  const q = query.trim().toLocaleLowerCase("en-US");
+  const hits = q ? maps.filter((m) => `${m.map_id} ${m.item ?? ""}`.toLocaleLowerCase("en-US").includes(q)) : maps;
+  const n = Math.max(0, Math.floor(limit));
+  return { items: hits.slice(0, n), total: maps.length, matched: hits.length, remaining: Math.max(0, hits.length - n) };
+}
+
 export function progressFraction(job: HeatJob | null): number | null {
   const p = job?.progress;
   if (!p || p.done == null || !p.total) return null;

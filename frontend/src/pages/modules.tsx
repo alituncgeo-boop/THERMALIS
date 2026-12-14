@@ -1,15 +1,17 @@
 import { ArrowLeft, ArrowRight, Box, Layers, MessageSquare, Send, Sparkle } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { EmptyState, StatusPill } from "../components/common";
 import { PageHeader } from "../components/Layout";
 import { RequireProject } from "../components/projects";
 import { DOMAINS } from "../modules";
-import { HeatWorkspace } from "./HeatWorkspace";
 import { labSummary } from "./heatModel";
 import { api } from "../api";
 import { useApp } from "../state";
+
+// PKG-05: HEAT çalışma alanı (en büyük sayfa) ayrı parça olarak yalnız açıldığında yüklenir.
+const HeatWorkspace = lazy(() => import("./HeatWorkspace").then((m) => ({ default: m.HeatWorkspace })));
 
 function useProjectName(): string {
   return useApp().activeProject?.name ?? "";
@@ -67,7 +69,7 @@ export function LabDomainPage() {
       </Link>
       <PageHeader accent={def.label} subtitle={t(`domains.${def.key}`)} />
       {def.key === "heat" ? (
-        <HeatWorkspace accent={def.accent} />
+        <Suspense fallback={<p className="muted">…</p>}><HeatWorkspace accent={def.accent} /></Suspense>
       ) : (
         <div className="panel" style={{ "--accent": def.accent } as React.CSSProperties}>
           <EmptyState icon={def.icon} accent={def.accent} title={t("pages.lab.domain_empty_title")} body={t("pages.lab.domain_empty_body")} />

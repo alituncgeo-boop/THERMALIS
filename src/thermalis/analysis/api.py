@@ -299,7 +299,10 @@ def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable
             raise error(404, "preview_unavailable")
         if want is None or not p.is_file() or sha256_file(p) != want:
             raise error(404, "preview_unavailable")
-        return FileResponse(p, media_type="image/png")
+        # PKG-05: URL (çalıştırma, sunum, harita, dil) SHA-256'ya bağlı değişmez içeriktir → tarayıcı önbelleği yeniden
+        # istemez (dil geri değiştirildiğinde yeniden indirme yok). Yalnız yerel tarayıcı (private).
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "private, max-age=86400, immutable",
+                                                                "ETag": f'"{want}"'})
 
     @app.get("/api/analysis/v1/heat/{city}/presentations/{run_id}/{pres_id}/preview/{map_id}")
     def heat_preview(city: str, run_id: str, pres_id: str, map_id: str, locale: str = "tr") -> FileResponse:

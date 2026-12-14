@@ -129,6 +129,9 @@ def test_generic_preview_serves_only_manifest_bound_file(tmp_path: Path) -> None
     url = f"/api/analysis/v1/heat/{CITY}/presentations/CP02/{RUN}/{PRES}/preview/{MAP}?locale=en"
     r = c.get(url)
     assert r.status_code == 200 and r.content == PNG
+    # PKG-05: SHA-bağlı değişmez URL → tarayıcı önbelleği; ETag = bildirimdeki SHA-256
+    assert r.headers["cache-control"] == "private, max-age=86400, immutable"
+    assert r.headers["etag"] == f'"{hashlib.sha256(PNG).hexdigest()}"'
     assert c.get(url.replace("locale=en", "locale=tr")).status_code == 404       # tr dosyası yok → kullanılamaz
     next(d.rglob("en_screen_preview.png")).write_bytes(b"tampered")
     assert c.get(url).status_code == 404                                        # SHA-256 uyuşmazlığı

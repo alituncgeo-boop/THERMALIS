@@ -1382,6 +1382,9 @@
       "unknown": "Unknown state"
     },
     "maps_title": "Final atlas sheets",
+    "maps_filter": "Filter sheets",
+    "maps_showing": "Showing {{shown}} of {{matched}} matching ({{total}} total)",
+    "maps_show_more": "Show {{count}} more",
     "maps_empty_title": "No production sheets",
     "maps_empty_body": "Sheets are shown only from the separate presentation record of a completed production run. No authorized production run has been made yet.",
     "maps_bound_to": "Bound to current acceptance {{entry}} · presentation {{presentation}}",

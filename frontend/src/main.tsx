@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { useTranslation } from "react-i18next";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
@@ -6,11 +6,13 @@ import { errorKey } from "./api";
 import { Layout } from "./components/Layout";
 import "./i18n";
 import { Home } from "./pages/Home";
-import { CollectionPage } from "./pages/CollectionDetail";
-import { DataPage } from "./pages/DataWorkspace";
-import { DatasetMetadataPage } from "./pages/DatasetMetadata";
 import { City3dPage, IntelligencePage, LabDomainPage, LabPage, RiskPage } from "./pages/modules";
-import { SettingsPage } from "./pages/SettingsPage";
+
+// PKG-05: büyük sayfalar rota düzeyinde ayrı parçalara bölünür (ilk yükleme küçülür).
+const DataPage = lazy(() => import("./pages/DataWorkspace").then((m) => ({ default: m.DataPage })));
+const CollectionPage = lazy(() => import("./pages/CollectionDetail").then((m) => ({ default: m.CollectionPage })));
+const DatasetMetadataPage = lazy(() => import("./pages/DatasetMetadata").then((m) => ({ default: m.DatasetMetadataPage })));
+const SettingsPage = lazy(() => import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 import { claimSessionFromLocation } from "./session";
 import { AppProvider, useApp } from "./state";
 import "@fontsource-variable/montserrat";
@@ -31,6 +33,7 @@ function App() {
     );
   }
   return (
+    <Suspense fallback={<div className="boot" />}>
     <Routes>
       <Route path="/" element={<Home />} />
       <Route element={<Layout />}>
@@ -46,6 +49,7 @@ function App() {
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </Suspense>
   );
 }
 

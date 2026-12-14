@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { api, ApiError, errorKey } from "../api";
 import { EmptyState, StatusPill } from "../components/common";
 import {
-  checkpointState, codeKey, currentStale, ENTRY_STATES, JOB_STATES, LIMITATION_VERIFICATIONS, presentationMatches, presentationOutOfDate,
+  checkpointState, codeKey, currentStale, ENTRY_STATES, GALLERY_PAGE, galleryView, JOB_STATES, LIMITATION_VERIFICATIONS, presentationMatches,
+  presentationOutOfDate,
   progressFraction, PUBLICATION_MISMATCHES,
   PUBLICATION_STATES, publicationTone, STALE_CODES, type PublicationState,
   type HeatCheckpoint, type HeatJob, type HeatOverview, type HeatPlan, type HeatPresentation, type StaleReport,
@@ -282,23 +283,49 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                 {presentation.record?.normalization && <StatusPill label={t("heat.normalization_status", { status: presentation.record.normalization.status })} />}
                 {presentation.record?.compositions && <StatusPill label={t("heat.compositions", { count: presentation.record.compositions.principal_compositions })} />}
               </div>
-              <div className="heat-gallery">
-                {(presentation.maps ?? []).map((m) => (
-                  <figure key={m.map_id}>
-                    <img loading="lazy" alt={m.map_id}
-                      src={api.heatCheckpointPreviewUrl(CITY, cp.checkpoint, presentation.run_id ?? "", presentation.presentation_id ?? "", m.map_id, i18n.language === "tr" ? "tr" : "en")} />
-                    <figcaption className="small muted">
-                      {m.map_id}
-                      {m.qa_status && <> · <span className={m.qa_status === "FAIL" ? "badge badge-warn" : ""}>{t("heat.map_qa", { status: m.qa_status })}</span></>}
-                    </figcaption>
-                  </figure>
-                ))}
-              </div>
+              <MapGallery key={`${presentation.entry_id ?? ""}:${presentation.presentation_id ?? ""}`} presentation={presentation}
+                checkpoint={cp.checkpoint} locale={i18n.language === "tr" ? "tr" : "en"} />
             </>
           )}
         </div>
       )}
     </div>
+  );
+}
+
+// PKG-05: önizlemeler sayfa sayfa (GALLERY_PAGE) istenir; dil değişince yalnız gösterilenler yeniden istenir.
+function MapGallery({ presentation, checkpoint, locale }: { presentation: HeatPresentation; checkpoint: string; locale: "tr" | "en" }) {
+  const { t } = useTranslation();
+  const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(GALLERY_PAGE);
+  const view = galleryView(presentation.maps ?? [], query, limit);
+  return (
+    <>
+      <div className="toolbar-row">
+        <label className="small">
+          {t("heat.maps_filter")}{" "}
+          <input type="search" value={query} onChange={(e) => { setQuery(e.target.value); setLimit(GALLERY_PAGE); }} />
+        </label>
+        <span className="muted small">{t("heat.maps_showing", { shown: view.items.length, matched: view.matched, total: view.total })}</span>
+      </div>
+      <div className="heat-gallery">
+        {view.items.map((m) => (
+          <figure key={m.map_id}>
+            <img loading="lazy" decoding="async" alt={m.map_id}
+              src={api.heatCheckpointPreviewUrl(CITY, checkpoint, presentation.run_id ?? "", presentation.presentation_id ?? "", m.map_id, locale)} />
+            <figcaption className="small muted">
+              {m.map_id}
+              {m.qa_status && <> · <span className={m.qa_status === "FAIL" ? "badge badge-warn" : ""}>{t("heat.map_qa", { status: m.qa_status })}</span></>}
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+      {view.remaining > 0 && (
+        <button type="button" className="ghost-button" onClick={() => setLimit((n) => n + GALLERY_PAGE)}>
+          {t("heat.maps_show_more", { count: Math.min(GALLERY_PAGE, view.remaining) })}
+        </button>
+      )}
+    </>
   );
 }
 

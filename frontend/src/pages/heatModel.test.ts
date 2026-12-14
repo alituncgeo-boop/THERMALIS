@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  checkpointState, codeKey, currentStale, labSummary, presentationMatches, presentationOutOfDate, progressFraction, PUBLICATION_STATES, publicationTone, STALE_CODES, staleProducts,
+  checkpointState, codeKey, currentStale, GALLERY_PAGE, galleryView, labSummary, presentationMatches, presentationOutOfDate, progressFraction, PUBLICATION_STATES, publicationTone, STALE_CODES, staleProducts,
   type HeatCheckpoint, type PublicationState, type StaleReport,
 } from "./heatModel";
 
@@ -95,5 +95,29 @@ describe("presentation binding (Codex PR #35)", () => {
     expect(presentationOutOfDate(pres("CP02:run-a"), cp)).toBe(true);
     expect(presentationOutOfDate(pres("CP02:run-b"), cp)).toBe(false);
     expect(presentationOutOfDate({ state: "none" }, cp)).toBe(false);
+  });
+});
+
+describe("map gallery paging (PKG-05)", () => {
+  const maps = Array.from({ length: 30 }, (_, i) => ({
+    map_id: `heat-istanbul-cp01-lst-q0-2013${String(i).padStart(4, "0")}-l8-v7`, item: i % 2 ? "LC08" : "LC09",
+    validation_status: null, qa_status: null, locales: ["tr", "en"],
+  }));
+  it("renders only one page at first and counts the rest", () => {
+    const v = galleryView(maps, "", GALLERY_PAGE);
+    expect(v.items).toHaveLength(GALLERY_PAGE);
+    expect(v.total).toBe(30);
+    expect(v.matched).toBe(30);
+    expect(v.remaining).toBe(30 - GALLERY_PAGE);
+    expect(galleryView(maps, "", 100).remaining).toBe(0);
+  });
+  it("filters case-insensitively over map id and item, then pages", () => {
+    const v = galleryView(maps, "  lc09 ", 5);
+    expect(v.matched).toBe(15);
+    expect(v.items.every((m) => m.item === "LC09")).toBe(true);
+    expect(v.items).toHaveLength(5);
+    expect(galleryView(maps, "20130003", 12).items.map((m) => m.map_id)).toEqual([maps[3].map_id]);
+    expect(galleryView([], "x", 12)).toEqual({ items: [], total: 0, matched: 0, remaining: 0 });
+    expect(galleryView(maps, "", -3).items).toHaveLength(0);
   });
 });

@@ -33,6 +33,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>("CP01");
   const [presentation, setPresentation] = useState<HeatPresentation | null>(null);
+  // Açık "Yenile" sunumu da yeniden ister (geçici hata sonrası kurtarma; Codex PR #35). Uzlaştırma okuması bunu artırmaz.
+  const [presRetry, setPresRetry] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -69,7 +71,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
     return () => { live = false; };
     // selCp/load bilinçli olarak bağımlılık değil: yeniden okuma yalnız girdi anahtarı değişince tetiklenir.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [presKey, selected]);
+  }, [presKey, selected, presRetry]);
   const active = overview?.active_job ?? null;
   useEffect(() => {
     if (!active) return undefined;
@@ -108,7 +110,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       <div className="panel">
         <div className="panel-head">
           <h2 className="panel-title"><Flame size={20} aria-hidden /> {t("heat.title", { city: "İstanbul" })}</h2>
-          <button type="button" className="ghost-button" onClick={() => void load()}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
+          <button type="button" className="ghost-button" onClick={() => { setPresRetry((n) => n + 1); void load(); }}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
         </div>
         <p className="panel-lead">{t("heat.lead")}</p>
         <div className="chip-row">

@@ -197,3 +197,54 @@ def test_concurrent_multipart_uploads_do_not_share_resumable_state(tmp_path: Pat
     assert m["stages"]["verify"]["objects"] == len(files) + len(RECORDS)
     assert len(c["objects"]) == len(files) + len(RECORDS)
     assert not list((tmp_path / "s3" / "upload-state").glob("*.json"))  # tamamlanan durum temizlendi, sızıntı yok
+
+
+def test_concurrent_resume_uploads_the_checkpoint_owner_first(tmp_path: Path) -> None:
+    """Codex PKG-13 R2: kesilmiş çok parçalı yüklemenin durumu (yayın operation_id'si) varken ``workers>1`` ile sürdürme,
+    başka bir büyük nesne önce HEAD'i bitirse bile durum sahibini önce yükler (workers=1 sırası)."""
+    from s3fake import make_s3_backend as mk
+    from thermalis.objectstore.errors import TransientError
+    from thermalis.objectstore.multipart import UploadStateStore
+    from thermalis.objectstore.s3 import S3Backend
+
+    src = tmp_path / "src"
+    src.mkdir()
+    files = []
+    for name in ("a", "b"):
+        data = os.urandom(11 * 1024 * 1024)
+        path = src / f"{name}.bin"
+        path.write_bytes(data)
+        files.append(ReleaseFile(f"layer/{name}.bin", path, hashlib.sha256(data).hexdigest(), len(data)))
+    store, server = mk(tmp_path / "s3")
+    original = server.upload_part
+
+    def flaky(**kw):  # a'nın 2. parçası her denemede düşer: a için kayıtlı durum kalır
+        if kw["PartNumber"] == 2:
+            server.fail_next("upload_part", "before")
+        return original(**kw)
+
+    server.upload_part = flaky
+    with pytest.raises(TransientError):
+        _publish(store, files, workers=1)
+    assert UploadStateStore(tmp_path / "s3" / "upload-state").load("op-1") is not None
+    server.upload_part = original
+
+    restarted = S3Backend(server, store.bucket, retry=store.retry, state_store=UploadStateStore(tmp_path / "s3" / "upload-state"),
+                          part_size=store.part_size, multipart_threshold=store.multipart_threshold)
+
+    class SlowHeadA:  # a'nın HEAD'i gecikir: b önce hazır olur
+        def __init__(self, inner):
+            self.inner = inner
+
+        def head(self, key, *a, **k):
+            if key.endswith("payload/layer/a.bin"):
+                time.sleep(0.2)
+            return self.inner.head(key, *a, **k)
+
+        def __getattr__(self, name):
+            return getattr(self.inner, name)
+
+    m: dict = {}
+    c = _publish(SlowHeadA(restarted), files, workers=4, metrics=m)
+    assert [o["key"].rsplit("/", 1)[-1] for o in c["objects"][:2]] == ["a.bin", "b.bin"]
+    assert m["stages"]["verify"]["objects"] == len(files) + len(RECORDS)

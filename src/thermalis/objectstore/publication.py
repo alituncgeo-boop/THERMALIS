@@ -298,9 +298,10 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
 
     lock = threading.RLock()  # sayaçlar, ilerleme, talep yenileme ve doğrulama günlüğü tek iş parçacığından yazılır
     # Sürdürülebilir çok parçalı yükleme durumu arka uçta yayın düzeyindeki ``operation_id`` ile anahtarlanır (tek durum
-    # dosyası). Eşzamanlı iki büyük yükleme bu durumu paylaşamaz: çok parçalıya dönüşebilecek nesneler (S3 en küçük parça
-    # boyutunun üstü) ``workers>1`` iken sırayla yüklenir; küçük nesneler ve tam geri okuma doğrulaması eşzamanlı kalır.
-    serial_multipart = threading.Lock() if workers > 1 and store.capabilities.resumable_multipart else None
+    # dosyası). Eşzamanlı iki büyük yükleme bu durumu paylaşamaz ve sürdürmede durumun sahibi olan nesne önce gelmelidir:
+    # çok parçalıya dönüşebilecek nesneler (S3 en küçük parça boyutunun üstü) ``workers>1`` iken tek bir zincirde,
+    # ``workers=1`` ile AYNI sırada (relpath) yüklenir; küçük nesneler ve tam geri okuma doğrulaması eşzamanlı kalır.
+    serial_multipart = workers > 1 and store.capabilities.resumable_multipart
     _beat = heartbeat or (lambda: None)
     total_payload = sum(f.size for f in files)
     counters = {"upload": 0, "verify": 0}
@@ -352,13 +353,9 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
             tick("upload", total_payload)(f.size)  # sürdürme: bu işlemin aynı içeriği zaten yazılmış
             resumed = True
         else:
-            from contextlib import nullcontext
-
-            gate = serial_multipart if serial_multipart is not None and f.size > MULTIPART_MIN_PART_BYTES else nullcontext()
-            with gate:
-                store.upload_file(key, f.path, expected_sha256=f.sha256, operation_id=operation_id,
-                                  metadata={"thermalis-part": "payload"}, cancel=cancel,
-                                  progress=tick("upload", total_payload), source_verified=f.verified)
+            store.upload_file(key, f.path, expected_sha256=f.sha256, operation_id=operation_id,
+                              metadata={"thermalis-part": "payload"}, cancel=cancel, progress=tick("upload", total_payload),
+                              source_verified=f.verified)
             resumed = False
         with lock:
             s = stage("upload")
@@ -369,7 +366,14 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
 
     t0 = time.perf_counter()
     stage("upload")
-    planned: list[dict] = run_bounded(upload_one, sorted(files, key=lambda f: f.relpath))
+    ordered = sorted(files, key=lambda f: f.relpath)
+    if serial_multipart:
+        chain = [f for f in ordered if f.size > MULTIPART_MIN_PART_BYTES]
+        units = ([chain] if chain else []) + [[f] for f in ordered if f.size <= MULTIPART_MIN_PART_BYTES]
+        done = {r["key"]: r for unit in run_bounded(lambda u: [upload_one(f) for f in u], units) for r in unit}
+        planned: list[dict] = [done[validate_key(prefix + "payload/" + validate_key(f.relpath))] for f in ordered]
+    else:
+        planned = run_bounded(upload_one, ordered)
     stage("upload")["seconds"] = round(time.perf_counter() - t0, 6)
 
     t0 = time.perf_counter()

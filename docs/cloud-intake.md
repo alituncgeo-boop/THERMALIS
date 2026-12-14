@@ -23,7 +23,8 @@ thermalis-upload upload <paket>  ──►  incoming/<paket>/...           ◄�
   sayısından bağımsızdır. Her nesne yine baştan sona SHA-256 ile okunur ve tek hata işareti engeller. `metrics` aşama
   başına süre, bayt ve nesne sayısını verir (`upload`, `records`, `verify`; sürdürülen nesneler ve günlük isabetleri dahil).
   Sürdürülebilir çok parçalı yükleme durumu yayın `operation_id`'si ile anahtarlandığından, `workers>1` iken
-  5 MiB'den büyük (çok parçalıya dönüşebilecek) nesneler sırayla yüklenir; küçük nesneler ve doğrulama eşzamanlı kalır.
+  5 MiB'den büyük (çok parçalıya dönüşebilecek) nesneler tek zincirde, `workers=1` ile aynı sırada (relpath) yüklenir;
+  böylece kesilmiş bir yüklemenin durum sahibi sürdürmede önce gelir. Küçük nesneler ve doğrulama eşzamanlı kalır.
 - **Yetkili kayıtlar:** bulut sürümleri için `releases/.../_COMMIT.json` ve `records/*.json`. Yerel yansı ve SQLite
   türetilmiştir; silinirse `pixi run storage cloud-scan` (artımlı) veya tam yeniden kurulum ile geri gelir.
 - **Görünürlük:** yalnız commit işareti doğrulanmış sürümler katalogda görünür. Yarım, reddedilmiş veya işaretsiz

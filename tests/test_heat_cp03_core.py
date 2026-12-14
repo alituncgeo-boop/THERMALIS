@@ -537,7 +537,7 @@ def test_f03_reference_month_reports_contributing_years_and_no_month_threshold()
     per = T.periods(st, ob, T.period_definitions(K03, 2026))
     ref = T.reference_months(T.monthly(st, ob), per["fixed_reference"], regime_order=ORDER)
     assert ref[7]["n_years"][0] == 4 and ref[6]["n_years"][0] == 5 and np.isfinite(ref[7]["value"][0])
-    assert PROTO["decisions"]["OD-C9"]["status"] == "PENDING" and PROTO["decisions"]["OD-C10"]["status"] == "PENDING"
+    assert all(PROTO["decisions"][k]["final_authorization"] is None for k in ("OD-C9", "OD-C10"))
 
 # --- R1 ek bulgular: G1 muhasebesi kayıtlardan; gerçek girdi sınırında türdeşlik geçersiz kılma yok --------------
 
@@ -667,11 +667,36 @@ def test_undefined_regime_bits_rejected_even_with_pass_records():
         T.regime_set_permitted(bits, ["A", "A", "unknown"], {})
 
 
-def test_od_c9_c10_have_no_recorded_owner_decision_and_block_publication():
+def test_od_c9_c10_conditional_method_response_is_not_final_authorization():
     for k, blocked in (("OD-C9", "anomaly publication"), ("OD-C10", "temporal P90 publication")):
         d = PROTO["decisions"][k]
-        assert d["status"] == "PENDING" and d["recorded_owner_decision"] is None and blocked in d["blocks"]
-        assert any("not an authorization" in b for b in d["basis"]) or k == "OD-C10"
-    assert all(v["status"] in ("PENDING", "DECIDED_CONDITIONAL") for v in PROTO["decisions"].values())
-    assert not any(v["status"].startswith("DECIDED") and v.get("recorded_owner_decision", "x") is None
-                   for v in PROTO["decisions"].values())
+        # durum 1: kayıtlı koşullu yöntem yanıtı var
+        assert d["status"] == "CONDITIONAL_PENDING_FINAL_REVIEW"
+        assert d["conditional_method_response"]["state"] == "CONDITIONAL_METHOD_AGREEMENT"
+        assert "not an authorization" in d["conditional_method_response"]["note"]
+        # durum 2: nihai yetki yok, yayın engeli korunur
+        assert d["final_authorization"] is None and blocked in d["blocks"]
+    assert PROTO["decisions"]["OD-C7"]["status"] == "DECIDED_CONDITIONAL" and "CP06" in PROTO["decisions"]["OD-C7"]["value"]
+
+
+def test_wide_integer_regime_bits_validated_before_narrowing():
+    a, ab = _bit("A"), _bit("A", "B")
+    ctl = {"A-B": "PASS"}
+    cases = np.array([(1 << 32) | int(a), (1 << 63) | int(a), 0, int(_bit("unknown")), int(a), int(ab)], dtype=np.uint64)
+    assert T.regime_set_permitted(cases, ORDER, ctl).tolist() == [False, False, False, False, True, True]
+    signed = np.array([-1, int(a), (1 << 40) | int(a)], dtype=np.int64)
+    assert T.regime_set_permitted(signed, ORDER, {}).tolist() == [False, True, False]
+    for bad in (np.array([1.0]), np.array([True]), np.array([1], dtype=object)):
+        with pytest.raises(T.CP03Error):
+            T.regime_set_permitted(bad, ORDER, {})
+
+
+def test_malformed_reference_bits_never_yield_eligible_anomaly():
+    mm = {(2022, 6): {"median": np.array([30.0, 30.0]), "regime_counts": {"A": np.array([1, 1])}}}
+    ref = {6: {"value": np.array([25.0, 25.0]),
+               "regime_bits": np.array([(1 << 32) | 1, (1 << 63) | 1], dtype=np.uint64)}}
+    row = T.anomalies(mm, ref, regime_order=ORDER, homogeneity={"A-B": "PASS", "A-C": "PASS", "B-C": "PASS"})[(2022, 6)]
+    assert not np.isfinite(row["value"]).any() and (row["reason"] == T.ANOM_CROSS_REGIME_WITHHELD).all()
+    ok = {6: {"value": np.array([25.0, 25.0]), "regime_bits": np.array([1, 1], dtype=np.uint64)}}
+    good = T.anomalies(mm, ok, regime_order=ORDER, homogeneity={})[(2022, 6)]
+    assert good["value"].tolist() == [5.0, 5.0]

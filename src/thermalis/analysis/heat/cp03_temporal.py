@@ -161,14 +161,20 @@ def regime_set_permitted(bits: np.ndarray, order: Sequence[str], homogeneity: Ma
     * aksi halde tek bilinen rejim → True; birden çok bilinen rejim → yalnız tüm çiftlerin türdeşlik kaydı ``PASS``.
 
     Betimsel aylık/dönem ürünleri bu kapıya bağlı değildir; rejim etiketlerini ayrıca taşır."""
-    bits = np.asarray(bits, dtype=np.uint32)
+    raw = np.asarray(bits)
+    if raw.dtype.kind not in "ui":                     # bool, kayan nokta, nesne… → desteklenmeyen girdi
+        raise CP03Error("regime_bits_dtype_unsupported", str(raw.dtype))
     if "unknown" not in order:
         raise CP03Error("regime_order_missing_unknown")
     if len(order) > 31 or len(set(order)) != len(order):
         raise CP03Error("regime_order_invalid")
-    defined = np.uint32((1 << len(order)) - 1)
-    ok = bits != 0
-    ok &= (bits & ~defined) == 0                       # tanımsız rejim biti → kanıt yok → ret
+    # Doğrulama, kayıplı dönüşümden ÖNCE ve kaynak genişliğinde yapılır (yüksek bitler kesilmez).
+    negative = raw < 0 if raw.dtype.kind == "i" else np.zeros(raw.shape, dtype=bool)
+    wide = np.where(negative, 0, raw).astype(np.uint64)
+    defined = np.uint64((1 << len(order)) - 1)
+    ok = (wide != 0) & ~negative
+    ok &= (wide & ~defined) == 0                       # tanımsız rejim biti (32, 63 … dahil) → kanıt yok → ret
+    bits = (wide & defined).astype(np.uint32)
     ok &= ((bits >> order.index("unknown")) & 1) == 0
     for i, a in enumerate(order):
         for j in range(i + 1, len(order)):

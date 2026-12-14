@@ -42,12 +42,15 @@
   belirtilmedikçe birden çok işleme rejimi içerir. **Yayın yetkisi değildir** (`NOT_AUTHORIZED`).
 - `WITHHELD_CROSS_REGIME`: türdeşlik kanıtlanmadığı veya rejim üst verisi bilinmediği için verilmeyen anomali/eğilim.
   Yalnız `unknown` içeren piksel de alıkonur; geçerli rejim kanıtı olmayan veya tanımsız rejim biti taşıyan piksel de
-  alıkonur. Gerçek girdi pilotu (`pilot()`) çağıranın türdeşlik geçersiz kılmasını reddeder; yetkili ve sürüme bağlı
+  alıkonur (rejim bit kümesi daraltılmadan önce kaynak genişliğinde doğrulanır; tamsayı dışı girdi reddedilir).
+  Gerçek girdi pilotu (`pilot()`) çağıranın türdeşlik geçersiz kılmasını reddeder; yetkili ve sürüme bağlı
   bir türdeşlik kanıt kaydı yoktur.
 - CP01-G1 hücreleri maskeden değil, kabul edilmiş CP01 girdisinin SHA bağlı kapı kayıtlarından okunur; kabul edilmiş
   maske = yerel geçersizlik ∪ listelenen hücreler olmalıdır (aksi → ret).
-- OD-C9 ve OD-C10 için **kayıtlı sahip kararı yoktur**; protokolde `recorded_owner_decision: null` ve engelledikleri
-  yayın (`blocks`) açıkça yazılıdır. CP02-METHOD-01 D7/D9 yalnız ilgili emsaldir, CP03 için yetki sayılmaz.
+- OD-C9 ve OD-C10 iki ayrı durumla kaydedilir: bağımsız incelemenin **koşullu yöntem yanıtı**
+  (`conditional_method_response`, CP03-METHOD-01-R1 F03) vardır; **nihai yetki yoktur** (`final_authorization: null`),
+  durum `CONDITIONAL_PENDING_FINAL_REVIEW`. Engelledikleri yayın (`blocks`) korunur. CP02-METHOD-01 D7/D9 yalnız
+  ilgili emsaldir, CP03 için yetki sayılmaz.
 - Ay referansı (OD-C9, **sahip incelemesi bekliyor**): referans yıllarındaki geçerli M(y',m) medyanı; destek kapısı
   dönemin yıllık K03 tam yaz sayısı. Ana yöntem metni ay/alan desteğini pilotta değerlendirilecek bırakır; ay düzeyine
   özgü eşik uydurulmadı. Katkı veren yıl sayısı raporlanır.

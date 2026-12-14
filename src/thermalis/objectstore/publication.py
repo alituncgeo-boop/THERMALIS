@@ -244,6 +244,7 @@ class VerificationJournal:
                                           "verified": self.entries})
 
 
+MULTIPART_MIN_PART_BYTES = 5 * 1024 * 1024  # S3 en küçük parça boyutu: bunun altı/eşiti hiçbir arka uçta çok parçalı olmaz
 MAX_WORKERS = 8  # PKG-13: sınırlı eşzamanlılık üst sınırı (bant genişliği/istek sınırları; sahip onayıyla değişir)
 
 
@@ -296,6 +297,10 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
     import time
 
     lock = threading.RLock()  # sayaçlar, ilerleme, talep yenileme ve doğrulama günlüğü tek iş parçacığından yazılır
+    # Sürdürülebilir çok parçalı yükleme durumu arka uçta yayın düzeyindeki ``operation_id`` ile anahtarlanır (tek durum
+    # dosyası). Eşzamanlı iki büyük yükleme bu durumu paylaşamaz: çok parçalıya dönüşebilecek nesneler (S3 en küçük parça
+    # boyutunun üstü) ``workers>1`` iken sırayla yüklenir; küçük nesneler ve tam geri okuma doğrulaması eşzamanlı kalır.
+    serial_multipart = threading.Lock() if workers > 1 and store.capabilities.resumable_multipart else None
     _beat = heartbeat or (lambda: None)
     total_payload = sum(f.size for f in files)
     counters = {"upload": 0, "verify": 0}
@@ -347,9 +352,13 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
             tick("upload", total_payload)(f.size)  # sürdürme: bu işlemin aynı içeriği zaten yazılmış
             resumed = True
         else:
-            store.upload_file(key, f.path, expected_sha256=f.sha256, operation_id=operation_id,
-                              metadata={"thermalis-part": "payload"}, cancel=cancel, progress=tick("upload", total_payload),
-                              source_verified=f.verified)
+            from contextlib import nullcontext
+
+            gate = serial_multipart if serial_multipart is not None and f.size > MULTIPART_MIN_PART_BYTES else nullcontext()
+            with gate:
+                store.upload_file(key, f.path, expected_sha256=f.sha256, operation_id=operation_id,
+                                  metadata={"thermalis-part": "payload"}, cancel=cancel,
+                                  progress=tick("upload", total_payload), source_verified=f.verified)
             resumed = False
         with lock:
             s = stage("upload")

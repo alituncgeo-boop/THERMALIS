@@ -174,3 +174,26 @@ def test_workers_out_of_range_is_refused(tmp_path: Path, w) -> None:
     with pytest.raises(PublicationError) as exc:
         _publish(LocalBackend(tmp_path / "b"), [], workers=w)
     assert exc.value.detail.startswith("workers_out_of_range")
+
+
+def test_concurrent_multipart_uploads_do_not_share_resumable_state(tmp_path: Path) -> None:
+    """Codex PKG-13 R1: çok parçalı yükleme durumu yayın düzeyindeki ``operation_id`` ile anahtarlanır; eşzamanlı büyük
+    yüklemeler aynı durumu paylaşmamalı (yükleme ``workers>1`` iken bu nesneler için sıraya alınır)."""
+    from s3fake import _MIN_PART
+
+    src = tmp_path / "src"
+    src.mkdir()
+    files = []
+    for i in range(3):
+        data = os.urandom(5 * 1024 * 1024 + 1 + i)  # her biri çok parçalı eşiğin üstünde
+        path = src / f"big{i}.bin"
+        path.write_bytes(data)
+        files.append(ReleaseFile(f"layer/big{i}.bin", path, hashlib.sha256(data).hexdigest(), len(data)))
+    files += _files(src, 4)  # küçük nesneler eşzamanlı kalır
+    store, _server = make_s3_backend(tmp_path / "s3")
+    assert store.multipart_threshold >= _MIN_PART
+    m: dict = {}
+    c = _publish(store, files, workers=4, metrics=m)
+    assert m["stages"]["verify"]["objects"] == len(files) + len(RECORDS)
+    assert len(c["objects"]) == len(files) + len(RECORDS)
+    assert not list((tmp_path / "s3" / "upload-state").glob("*.json"))  # tamamlanan durum temizlendi, sızıntı yok

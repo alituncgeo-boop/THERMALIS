@@ -47,8 +47,9 @@
   bir türdeşlik kanıt kaydı yoktur.
 - CP01-G1 hücreleri maskeden değil, kabul edilmiş CP01 girdisinin SHA bağlı kapı kayıtlarından okunur; kabul edilmiş
   maske = yerel geçersizlik ∪ listelenen hücreler olmalıdır (aksi → ret).
-- OD-C9 ve OD-C10 iki ayrı durumla kaydedilir: bağımsız incelemenin **koşullu yöntem yanıtı**
-  (`conditional_method_response`, CP03-METHOD-01-R1 F03) vardır; **nihai yetki yoktur** (`final_authorization: null`),
+- OD-C9 ve OD-C10 iki ayrı durumla kaydedilir: **sahibin koşullu yanıtı** vardır (`conditional_method_response`;
+  kaynak: sahip yanıtı, CP03 OD-C9/C10, 2026-12-14, özel kayıtta; PR #43 yorumu 7714270909 ile teyit; bağımsız nihai
+  incelemeye tabi); **nihai yetki yoktur** (`final_authorization: null`),
   durum `CONDITIONAL_PENDING_FINAL_REVIEW`. Engelledikleri yayın (`blocks`) korunur. CP02-METHOD-01 D7/D9 yalnız
   ilgili emsaldir, CP03 için yetki sayılmaz.
 - Ay referansı (OD-C9, **sahip incelemesi bekliyor**): referans yıllarındaki geçerli M(y',m) medyanı; destek kapısı

@@ -672,8 +672,10 @@ def test_od_c9_c10_conditional_method_response_is_not_final_authorization():
         d = PROTO["decisions"][k]
         # durum 1: kayıtlı koşullu yöntem yanıtı var
         assert d["status"] == "CONDITIONAL_PENDING_FINAL_REVIEW"
-        assert d["conditional_method_response"]["state"] == "CONDITIONAL_METHOD_AGREEMENT"
-        assert "not an authorization" in d["conditional_method_response"]["note"]
+        r = d["conditional_method_response"]
+        assert r["state"] == "CONDITIONAL_OWNER_AGREEMENT" and r["source"].startswith("Owner response, CP03 OD-C9/C10, 2026-12-14")
+        assert "7714270909" in r["source"] and "not a final" in r["condition"] and "independent final review" in r["condition"]
+        assert "F03" not in r["source"]
         # durum 2: nihai yetki yok, yayın engeli korunur
         assert d["final_authorization"] is None and blocked in d["blocks"]
     assert PROTO["decisions"]["OD-C7"]["status"] == "DECIDED_CONDITIONAL" and "CP06" in PROTO["decisions"]["OD-C7"]["value"]

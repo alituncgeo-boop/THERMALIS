@@ -169,9 +169,10 @@ Kilit salt okunur biçimde sınıflanır (`thermalis.data.ingest.lock_status`):
 | Sınıf | Koşul | İzleyici `last_result` / `state` |
 |---|---|---|
 | `none` | kilit yok | — |
-| `active` | sahibi süreç çalışıyor (Windows: `OpenProcess`+`GetExitCodeProcess`; `os.kill(pid,0)` kullanılmaz) | `busy` / `locked_active` |
-| `stale` (`owner_process_gone`) | kilidi alan süreç yok | `stale_lock` / `blocked_stale_lock` |
-| `stale` (`pid_reused`) | PID canlı ama süreç kilitten sonra başlamış (PID başka sürece geçmiş) | `stale_lock` / `blocked_stale_lock` |
+| `active` (`owner_process_running`) | sahibi süreç çalışıyor (Windows: `OpenProcess`+`GetExitCodeProcess`; `os.kill(pid,0)` kullanılmaz) | `busy` / `locked_active` |
+| `active` (`owner_liveness_indeterminate`) | canlılık kanıtlanamadı (ör. Windows erişim reddi — yükseltilmiş sahip; `GetExitCodeProcess` hatası) — korumacı: kaldırma reddedilir | `busy` / `locked_active` |
+| `stale` (`owner_process_gone`) | kilidi alan süreç yok (Windows: yalnız `ERROR_INVALID_PARAMETER`) | `stale_lock` / `blocked_stale_lock` |
+| `stale` (`pid_reused`) | PID canlı ama süreç kilitten sonra başlamış (başlangıç: Windows `GetProcessTimes`; Linux `/proc/<pid>/stat` alan 22 + `btime` — klasör mtime'ı değil; kanıt yoksa `active`) | `stale_lock` / `blocked_stale_lock` |
 | `unknown` (`lock_unreadable`) | kilit okunamıyor/biçimsiz — bayat **sayılmaz** | `busy` / `locked_active` |
 
 Yaş tek başına bayatlık ölçütü değildir (uzun entegrasyon meşrudur); yalnız `age_seconds` olarak bildirilir.

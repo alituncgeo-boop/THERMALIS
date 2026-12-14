@@ -133,3 +133,47 @@ def test_intake_state_mapping() -> None:
     assert intake_state(WatcherStatus(enabled=True, last_result="error")) == "unavailable"
     assert set(INTAKE_STATES) >= {intake_state(WatcherStatus(enabled=True, last_result=r))
                                   for r in ("ok", "busy", "stale_lock", "error", "weird")}
+
+
+# ---- inceleme düzeltmeleri (Codex PR #32 R1) ------------------------------------------------------------------------
+def test_indeterminate_liveness_is_treated_as_active_and_not_released(tmp_path: Path, monkeypatch) -> None:
+    import thermalis.data.ingest as I
+
+    p = _lock(tmp_path, 4242, _now())
+    st = lock_status(tmp_path, pid_alive=lambda _p: None, process_started_at=lambda _p: None)
+    assert (st["classification"], st["reason"]) == ("active", "owner_liveness_indeterminate")
+    monkeypatch.setattr(I, "_pid_alive", lambda _p: None)  # ör. Windows erişim reddi
+    with pytest.raises(LockStillActive):
+        release_stale_lock(tmp_path)
+    assert p.is_file()
+
+
+def test_linux_start_time_reads_proc_stat_not_directory_mtime(tmp_path: Path) -> None:
+    from thermalis.data.ingest import _linux_start_time
+
+    (tmp_path / "77").mkdir()
+    rest = ["S"] + ["0"] * 18 + ["12345"] + ["0"] * 10  # alan 3 = durum ... alan 22 = başlangıç tıkı
+    (tmp_path / "77" / "stat").write_text("77 (odd ) name) " + " ".join(rest), encoding="utf-8")
+    (tmp_path / "stat").write_text("cpu 1 2 3\nbtime 1700000000\n", encoding="utf-8")
+    hz = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    assert _linux_start_time(77, tmp_path) == pytest.approx(1700000000 + 12345 / hz)
+    assert _linux_start_time(78, tmp_path) is None  # kanıt yoksa belirsiz (None)
+
+
+def test_real_live_owner_is_active_even_after_procfs_instantiation(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        time.sleep(1.0)
+        _lock(tmp_path, child.pid, _now())
+        os.listdir("/proc/%d" % child.pid) if Path("/proc").is_dir() else None  # procfs düğümünü şimdi oluştur
+        time.sleep(6.0)  # Codex yeniden üretimi: düğüm oluşturulduktan > 5 s sonra sınıflama
+        st = lock_status(tmp_path)
+        assert st["classification"] == "active", st
+        with pytest.raises(LockStillActive):
+            release_stale_lock(tmp_path)
+    finally:
+        child.kill()
+        child.wait()

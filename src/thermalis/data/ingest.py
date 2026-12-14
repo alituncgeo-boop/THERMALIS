@@ -145,8 +145,15 @@ def release_stale_lock(data_root: Path) -> bool:
     return False
 
 
-def _pid_alive(pid: int) -> bool:
-    """Süreç canlı mı. Windows'ta ``os.kill(pid, 0)`` KULLANILMAZ (orada sinyal 0 süreci sonlandırabilir)."""
+ERROR_INVALID_PARAMETER = 87  # Windows: böyle bir süreç kimliği yok
+
+
+def _pid_alive(pid: int) -> bool | None:
+    """Süreç canlı mı: ``True`` / ``False`` / ``None`` (belirlenemedi — erişim reddi vb.; ölü SAYILMAZ).
+
+    Windows'ta ``os.kill(pid, 0)`` KULLANILMAZ (orada sinyal 0 süreci sonlandırabilir). ``OpenProcess`` başarısızlığı
+    yalnız ``ERROR_INVALID_PARAMETER`` (PID yok) ise "ölü" sayılır; erişim reddi (ör. yükseltilmiş sahip) belirsizdir.
+    """
     if pid <= 0:
         return False
     if os.name == "nt":
@@ -157,11 +164,11 @@ def _pid_alive(pid: int) -> bool:
         k32.OpenProcess.restype = wintypes.HANDLE
         h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not h:
-            return False
+            return False if ctypes.get_last_error() == ERROR_INVALID_PARAMETER else None
         try:
             code = wintypes.DWORD()
             if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
-                return False
+                return None
             return code.value == 259  # STILL_ACTIVE
         finally:
             k32.CloseHandle(h)
@@ -171,7 +178,26 @@ def _pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
+    except OSError:
+        return None
     return True
+
+
+def _linux_start_time(pid: int, proc_root: Path = Path("/proc")) -> float | None:
+    """``/proc/<pid>/stat`` alan 22 (açılıştan beri saat tıkı) + ``/proc/stat`` ``btime`` → UNIX saniye.
+
+    ``/proc/<pid>`` klasör mtime'ı süreç başlangıcı DEĞİLDİR (procfs düğümünün oluşturulma anı); kullanılmaz.
+    """
+    try:
+        raw = (proc_root / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+        fields = raw[raw.rindex(")") + 2:].split()  # komut adı boşluk/parantez içerebilir
+        ticks = int(fields[19])                     # alan 22 (1 tabanlı); ")"dan sonra alan 3'ten başlar
+        btime = next(int(line.split()[1]) for line in (proc_root / "stat").read_text(encoding="utf-8").splitlines()
+                     if line.startswith("btime "))
+        hz = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+        return btime + ticks / float(hz)
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
 
 
 def _process_started_at(pid: int) -> float | None:
@@ -194,20 +220,21 @@ def _process_started_at(pid: int) -> float | None:
                 return ticks / 1e7 - 11644473600.0
             finally:
                 k32.CloseHandle(h)
-        proc = Path(f"/proc/{pid}")
-        return proc.stat().st_mtime if proc.exists() else None
+        return _linux_start_time(pid)
     except (OSError, AttributeError, ValueError):
         return None
 
 
-def lock_status(data_root: Path, *, pid_alive: Callable[[int], bool] = _pid_alive,
-                process_started_at: Callable[[int], float | None] = _process_started_at) -> dict[str, Any]:
+def lock_status(data_root: Path, *, pid_alive: Callable[[int], bool | None] | None = None,
+                process_started_at: Callable[[int], float | None] | None = None) -> dict[str, Any]:
     """Entegrasyon kilidinin SALT OKUNUR sınıflaması (kilit dosyasına dokunulmaz).
 
     ``classification``: ``none`` (kilit yok) | ``active`` (sahibi çalışıyor) | ``stale`` (sahibi yok ya da PID başka
     bir sürece geçmiş) | ``unknown`` (kilit okunamıyor/biçimsiz — bayat SAYILMAZ). Bayatlık yalnız süreç kanıtıyla
     belirlenir; yaş tek başına ölçüt değildir (uzun entegrasyon meşrudur), yalnız bilgi olarak verilir.
     """
+    pid_alive = pid_alive or _pid_alive
+    process_started_at = process_started_at or _process_started_at
     path = ingest_dir(data_root) / "ingest.lock"
     out: dict[str, Any] = {"present": False, "classification": "none", "reason": None, "pid": None,
                            "started_at": None, "age_seconds": None}
@@ -223,7 +250,11 @@ def lock_status(data_root: Path, *, pid_alive: Callable[[int], bool] = _pid_aliv
         out.update(classification="unknown", reason="lock_unreadable")
         return out
     out.update(pid=pid, started_at=started, age_seconds=max(0.0, round(time.time() - t0, 1)))
-    if not pid_alive(pid):
+    alive = pid_alive(pid)
+    if alive is None:  # canlılık kanıtlanamadı (erişim reddi vb.): korumacı — etkin say, kaldırma reddedilir
+        out.update(classification="active", reason="owner_liveness_indeterminate")
+        return out
+    if not alive:
         out.update(classification="stale", reason="owner_process_gone")
         return out
     created = process_started_at(pid)

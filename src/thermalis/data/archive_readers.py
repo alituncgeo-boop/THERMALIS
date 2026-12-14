@@ -21,7 +21,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Iterable
 
 # AppEEARS GeoTIFF adı: <ürün>.<koleksiyon>_<katman>_<YYYYMMDD>T<HHMMSS>_aid<NNNN>.tif
-_APPEEARS = re.compile(r"^(?P<product>[A-Z0-9]+)\.(?P<collection>\d{3})_(?P<layer>.+)_(?P<date>\d{8})T(?P<time>\d{6})_aid(?P<aid>\d{4})\.tif$")
+# Yalnız MODIS ürün kimlikleri (Terra MOD / Aqua MYD / birleşik MCD + iki haneli ürün numarası); VIIRS (VNP…) vb. AppEEARS
+# çıktıları MODIS olarak etiketlenmez, genel ``geotiff`` ailesinde kalır.
+_APPEEARS = re.compile(r"^(?P<product>M(?:OD|YD|CD)\d{2}[A-Z0-9]*)\.(?P<collection>\d{3})_(?P<layer>.+)_(?P<date>\d{8})T(?P<time>\d{6})_aid(?P<aid>\d{4})\.tif$")
 # Sentinel-3 SLSTR L2 LST paketi (SAFE/SEN3): S3A_SL_2_LST____<başlangıç>_<bitiş>_<oluşturma>_..._.SEN3(.zip)
 _SEN3 = re.compile(r"^(?P<platform>S3[AB])_SL_2_LST____(?P<start>\d{8}T\d{6})_(?P<stop>\d{8}T\d{6})_(?P<created>\d{8}T\d{6})_.*\.SEN3(\.zip)?$")
 
@@ -127,7 +129,13 @@ def read_modis_appeears(path: Path, *, relpath: str | None = None) -> dict[str, 
     try:
         band = ds.GetRasterBand(1)
         nodata = band.GetNoDataValue()
-        return {**info, "values": band.ReadAsArray(), "values_semantics": "source_dn_unconverted",
+        try:  # başlık açılıp piksel blokları bozuk/kesik olabilir: istisna kipine göre None ya da RuntimeError
+            values = band.ReadAsArray()
+        except RuntimeError as exc:
+            raise ArchiveReadError("unreadable_geotiff_pixels", f"{info['path']}: {exc}") from exc
+        if values is None:
+            raise ArchiveReadError("unreadable_geotiff_pixels", info["path"])
+        return {**info, "values": values, "values_semantics": "source_dn_unconverted",
                 "nodata": nodata, "dtype": gdal.GetDataTypeName(band.DataType),
                 "scale_in_file": band.GetScale(), "offset_in_file": band.GetOffset(),
                 "geotransform": list(ds.GetGeoTransform()), "crs_wkt": ds.GetProjection() or None,

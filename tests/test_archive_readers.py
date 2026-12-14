@@ -103,3 +103,39 @@ def test_read_modis_rejects_other_files(tmp_path):
     finally:
         gdal.PopErrorHandler()
     assert exc.value.code == "unreadable_geotiff"
+
+
+def test_non_modis_appeears_product_is_not_labelled_modis(tmp_path):
+    """Codex PKG-10 R1: VIIRS vb. AppEEARS adları MODIS ailesine girmez ve MODIS okuyucusu onları reddeder."""
+    name = "VNP21A2.001_LST_1KM_20130525T000000_aid0001.tif"
+    assert ar.classify_member(f"SOURCE/x/{name}")["family"] == "geotiff"
+    for prod in ("MOD11A2.061", "MYD11A1.061", "MCD43A3.061"):
+        assert ar.classify_member(f"{prod}_L_20130525T000000_aid0001.tif")["family"] == "modis_appeears"
+    f = tmp_path / name
+    f.write_bytes(b"not read")
+    with pytest.raises(ar.ArchiveReadError) as e:
+        ar.read_modis_appeears(f)
+    assert e.value.code == "not_modis_appeears"
+
+
+@pytest.mark.parametrize("mode", ["none", "raise"])
+def test_failed_pixel_read_is_an_archive_read_error(tmp_path, monkeypatch, mode):
+    """Codex PKG-10 R1: başlık açılıp piksel okuması başarısızsa başarı biçimli sonuç dönmez."""
+    from osgeo import gdal
+
+    f = tmp_path / "MOD11A2.061_LST_Day_1km_20130525T000000_aid0001.tif"
+    ds = gdal.GetDriverByName("GTiff").Create(str(f), 4, 3, 1, gdal.GDT_UInt16)
+    ds.SetGeoTransform([0, 1, 0, 0, 0, -1])
+    ds = None
+    real = gdal.Band.ReadAsArray
+
+    def broken(self, *a, **k):
+        if mode == "raise":
+            raise RuntimeError("TIFFReadEncodedStrip() failed (synthetic)")
+        return None
+
+    monkeypatch.setattr(gdal.Band, "ReadAsArray", broken)
+    with pytest.raises(ar.ArchiveReadError) as e:
+        ar.read_modis_appeears(f)
+    assert e.value.code == "unreadable_geotiff_pixels"
+    monkeypatch.setattr(gdal.Band, "ReadAsArray", real)

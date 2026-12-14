@@ -1,11 +1,12 @@
 import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Flame, Lock, Map as MapIcon, PlayCircle, RefreshCw, XCircle } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, ApiError, errorKey } from "../api";
 import { EmptyState, StatusPill } from "../components/common";
 import {
-  checkpointState, codeKey, ENTRY_STATES, JOB_STATES, LIMITATION_VERIFICATIONS, progressFraction, PUBLICATION_MISMATCHES,
-  PUBLICATION_STATES, publicationTone, STALE_CODES, staleProducts, type PublicationState,
+  checkpointState, codeKey, currentStale, ENTRY_STATES, JOB_STATES, LIMITATION_VERIFICATIONS, presentationMatches, presentationOutOfDate,
+  progressFraction, PUBLICATION_MISMATCHES,
+  PUBLICATION_STATES, publicationTone, STALE_CODES, type PublicationState,
   type HeatCheckpoint, type HeatJob, type HeatOverview, type HeatPlan, type HeatPresentation, type StaleReport,
 } from "./heatModel";
 
@@ -31,7 +32,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>("CP01");
   const [presentation, setPresentation] = useState<HeatPresentation | null>(null);
-  const [presRun, setPresRun] = useState<string | null>(null);
+  // Açık "Yenile" sunumu da yeniden ister (geçici hata sonrası kurtarma; Codex PR #35). Uzlaştırma okuması bunu artırmaz.
+  const [presRetry, setPresRetry] = useState(0);
 
   const load = useCallback(async () => {
     try {
@@ -39,17 +41,36 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         api.heatOverview(CITY), api.heatStale(CITY, true), api.heatJobs(CITY), api.session(),
       ]);
       setOverview(o); setStale(s); setJobs(j.jobs); setCanWrite(sess.verification_allowed); setError(null);
-      const cp01 = o.checkpoints.find((c) => c.checkpoint === "CP01");
-      const prod = cp01?.entries.filter((e) => e.production_mode === "production") ?? [];
-      const run = prod.length ? prod[prod.length - 1].run_id : null;
-      setPresRun(run);
-      setPresentation(run ? await api.heatPresentation(CITY, run) : null);
     } catch (e) {
       setError(errorKey(e));
     }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  // Sunum, seçili checkpoint'in GÜNCEL kabul girdisine bağlı kayıttan gelir (son üretim adayından değil; D-06).
+  const selCp = overview?.checkpoints.find((c) => c.checkpoint === selected);
+  const presKey = selCp?.capabilities?.presentation ? `${selected}:${selCp.current_entry ?? ""}` : null;
+  const reconciled = useRef<string | null>(null);
+  useEffect(() => {
+    setPresentation(null);  // önceki girdinin sunumu yeni girdi altında bir an bile gösterilmez
+    if (!presKey) return undefined;
+    let live = true;
+    api.heatCheckpointPresentation(CITY, selected)
+      .then((p) => {
+        if (!live) return;
+        setPresentation(p);
+        // Sunum farklı bir kabul girdisine bağlıysa genel bakış eskidir: bir kez yeniden oku (sonsuz döngü yok).
+        const mark = `${presKey}>${p.entry_id ?? ""}`;
+        if (presentationOutOfDate(p, selCp) && reconciled.current !== mark) {
+          reconciled.current = mark;
+          void load();
+        }
+      })
+      .catch(() => { if (live) setPresentation(null); });
+    return () => { live = false; };
+    // selCp/load bilinçli olarak bağımlılık değil: yeniden okuma yalnız girdi anahtarı değişince tetiklenir.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [presKey, selected, presRetry]);
   const active = overview?.active_job ?? null;
   useEffect(() => {
     if (!active) return undefined;
@@ -78,9 +99,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
     );
   }
   const cp = overview.checkpoints.find((c) => c.checkpoint === selected) ?? overview.checkpoints[0];
-  const cpStale = (c: HeatCheckpoint) =>
-    c.checkpoint === "CP00" ? staleProducts(stale?.checkpoints.CP00)
-      : c.checkpoint === "CP01" ? (stale?.checkpoints.CP01 ?? []).flatMap((x) => staleProducts(x)) : [];
+  const cpStale = (c: HeatCheckpoint) => currentStale(c, stale);
+  const selStale = cpStale(cp);
   const fmtDate = (s: string | null | undefined) => (s ? new Date(s).toLocaleString(i18n.language === "tr" ? "tr-TR" : "en-GB") : "—");
 
   return (
@@ -89,7 +109,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       <div className="panel">
         <div className="panel-head">
           <h2 className="panel-title"><Flame size={20} aria-hidden /> {t("heat.title", { city: "İstanbul" })}</h2>
-          <button type="button" className="ghost-button" onClick={() => void load()}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
+          <button type="button" className="ghost-button" onClick={() => { setPresRetry((n) => n + 1); void load(); }}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
         </div>
         <p className="panel-lead">{t("heat.lead")}</p>
         <div className="chip-row">
@@ -109,12 +129,17 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                 {overview.checkpoints.map((c) => {
                   const st = checkpointState(c);
                   const sp = cpStale(c);
+                  const spCell = !sp.evaluable
+                    ? <span className="muted small">{t("heat.stale_not_evaluable")}</span>
+                    : sp.products.length
+                      ? <span className="badge badge-warn"><AlertTriangle size={12} aria-hidden /> {t("heat.stale_count", { count: sp.products.length })}</span>
+                      : <span className="muted">—</span>;
                   return (
                     <tr key={c.checkpoint} tabIndex={0} className={c.checkpoint === cp.checkpoint ? "selected" : ""}
                       onClick={() => setSelected(c.checkpoint)} onKeyDown={(e) => { if (e.key === "Enter") setSelected(c.checkpoint); }}>
                       <td><strong>{c.checkpoint}</strong> <span className="muted small">{c.title}</span></td>
                       <td><span className="status-pill"><StateIcon state={st} /> {t(`heat.cp_state.${st}`)}</span></td>
-                      <td>{sp.length ? <span className="badge badge-warn"><AlertTriangle size={12} aria-hidden /> {t("heat.stale_count", { count: sp.length })}</span> : <span className="muted">—</span>}</td>
+                      <td>{c.status === "implemented" ? spCell : <span className="muted">—</span>}</td>
                       <td><PublicationBadge p={c.publication} /></td>
                     </tr>
                   );
@@ -132,7 +157,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
             <>
               <dl className="kv">
                 <div className="kv-row"><dt>{t("heat.prerequisites")}</dt><dd>{cp.prerequisites.join(", ") || t("heat.none")}</dd></div>
-                <div className="kv-row"><dt>{t("heat.execution_modes")}</dt><dd>{cp.execution_modes.map((m) => t(`heat.execution.${m}`)).join(" · ")}</dd></div>
+                <div className="kv-row"><dt>{t("heat.execution_modes")}</dt><dd>{cp.execution_modes.length ? cp.execution_modes.map((m) => t(`heat.execution.${m}`)).join(" · ") : t("heat.execution_none")}</dd></div>
                 <div className="kv-row"><dt>{t("heat.current_acceptance")}</dt><dd>{cp.current_entry ?? t("heat.none")}</dd></div>
               </dl>
               <PublicationDetail p={cp.publication} />
@@ -160,12 +185,13 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   </tbody>
                 </table>
               )}
-              {cpStale(cp).length > 0 && (
+              {!selStale.evaluable && <p className="muted small" style={{ marginTop: 18 }}>{t("heat.stale_not_evaluable_note")}</p>}
+              {selStale.products.length > 0 && (
                 <>
                   <h4 className="small muted" style={{ marginTop: 18 }}>{t("heat.stale_reasons")}</h4>
                   <ul className="heat-reasons">
-                    {cpStale(cp).map((s) => (
-                      <li key={s.product}><code>{s.product}</code> — {s.codes.map((c) => t(codeKey("heat.stale_code", c, STALE_CODES))).join(", ")}</li>
+                    {selStale.products.map((s) => (
+                      <li key={`${cp.current_entry ?? ""}:${s.product}`}><code>{s.product}</code> — {s.codes.map((c) => t(codeKey("heat.stale_code", c, STALE_CODES))).join(", ")}</li>
                     ))}
                   </ul>
                   <p className="muted small">{t("heat.stale_note")}</p>
@@ -176,7 +202,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         </div>
       </div>
 
-      {cp.checkpoint === "CP01" && cp.status === "implemented" && (
+      {cp.status === "implemented" && cp.capabilities?.jobs && (
         <div className="heat-grid">
           <div className="panel">
             <h3 className="panel-title"><PlayCircle size={18} aria-hidden /> {t("heat.production_title")}</h3>
@@ -243,23 +269,28 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         </div>
       )}
 
-      {cp.checkpoint === "CP01" && cp.status === "implemented" && (
+      {cp.status === "implemented" && cp.capabilities?.presentation && (
         <div className="panel">
           <h3 className="panel-title"><MapIcon size={18} aria-hidden /> {t("heat.maps_title")}</h3>
-          {!presentation || presentation.state === "none" || !presRun ? (
+          {!presentation || !presentationMatches(presentation, cp) ? (
             <EmptyState icon={MapIcon} accent={accent} title={t("heat.maps_empty_title")} body={t("heat.maps_empty_body")} />
           ) : (
             <>
+              <p className="muted small">{t("heat.maps_bound_to", { entry: presentation.entry_id ?? "—", presentation: presentation.presentation_id ?? "—" })}</p>
               <div className="chip-row">
-                <StatusPill label={t("heat.normalization_status", { status: presentation.record?.normalization?.status ?? "—" })} />
-                <StatusPill label={t("heat.compositions", { count: presentation.record?.compositions?.principal_compositions ?? 0 })} />
+                <StatusPill label={t("heat.map_count", { count: presentation.maps?.length ?? 0 })} />
+                {presentation.record?.normalization && <StatusPill label={t("heat.normalization_status", { status: presentation.record.normalization.status })} />}
+                {presentation.record?.compositions && <StatusPill label={t("heat.compositions", { count: presentation.record.compositions.principal_compositions })} />}
               </div>
               <div className="heat-gallery">
                 {(presentation.maps ?? []).map((m) => (
                   <figure key={m.map_id}>
                     <img loading="lazy" alt={m.map_id}
-                      src={api.heatPreviewUrl(CITY, presRun, presentation.presentation_id ?? "", m.map_id, i18n.language === "tr" ? "tr" : "en")} />
-                    <figcaption className="small muted">{m.map_id}</figcaption>
+                      src={api.heatCheckpointPreviewUrl(CITY, cp.checkpoint, presentation.run_id ?? "", presentation.presentation_id ?? "", m.map_id, i18n.language === "tr" ? "tr" : "en")} />
+                    <figcaption className="small muted">
+                      {m.map_id}
+                      {m.qa_status && <> · <span className={m.qa_status === "FAIL" ? "badge badge-warn" : ""}>{t("heat.map_qa", { status: m.qa_status })}</span></>}
+                    </figcaption>
                   </figure>
                 ))}
               </div>

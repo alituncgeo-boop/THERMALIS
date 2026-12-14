@@ -24,10 +24,12 @@ PRES_RE = re.compile(r"pres-[0-9a-f]{16}")
 MAP_RE = re.compile(r"[a-z0-9][a-z0-9-]{2,120}")
 ENTRY_RE = re.compile(r"CP\d{2}:(cp\d{2}-\d{8}T\d{6}Z-[0-9a-f]{6})")
 LOCALES = {"tr": "tr-TR", "en": "en"}
+# İş API'si yalnız bu checkpoint'lerin üretim yürütmesini başlatır (lifecycle.execute CP01'e özgüdür). Tek yer.
+JOB_CHECKPOINTS = ("CP01",)
 
 
 class JobRequest(BaseModel):
-    checkpoint: str = Field(pattern=r"^CP01$")
+    checkpoint: str = Field(pattern=r"^CP01$")  # = JOB_CHECKPOINTS (test eşitliği doğrular)
     execution: str = Field(pattern=r"^(initial|update|full|resume)$")
     resume_run_id: str | None = Field(default=None, max_length=64)
     confirm_production: bool = False
@@ -92,6 +94,27 @@ def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable
         from .heat.data_client import HttpDataSource
         return HttpDataSource(str(request.base_url).rstrip("/"))
 
+    def declared(cp: str) -> dict[str, Any]:
+        """Checkpoint uygulama bildirimi (veri güdümlü; bildirimi olmayan → 404)."""
+        from .checkpoints import CheckpointError, CheckpointRegistry
+        if not CP_RE.fullmatch(cp or ""):
+            raise error(400, "invalid_checkpoint")
+        try:
+            return CheckpointRegistry().require_implemented(cp)
+        except CheckpointError:
+            raise error(404, "checkpoint_not_implemented") from None
+
+    def city_rel(template: str, city: str) -> Path:
+        """Bildirimdeki ``HEAT/{city}/...`` şablonunu analiz kökü altında güvenli göreli yola çevirir."""
+        rel = template.replace("{city}", city)
+        parts = rel.split("/")
+        if not rel.startswith("HEAT/") or any(p in ("", ".", "..") for p in parts):
+            raise error(500, "invalid_declaration")
+        return analysis_root().joinpath(*parts)
+
+    def presentation_dir(city: str, cp: str, run_id: str, pres_id: str) -> Path:
+        return analysis_root() / "HEAT" / city / cp / "presentations" / run_id / pres_id
+
     # ---- okuma -------------------------------------------------------------------------------------------------
     @app.get("/api/analysis/v1/heat/checkpoints")
     def heat_checkpoints() -> dict:
@@ -116,8 +139,14 @@ def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable
             ents = [e for e in rg["entries"] if e["checkpoint"] == cp]
             cur_id = rg["current"].get(cp)
             cur = next((e for e in ents if e["entry_id"] == cur_id), None)
+            impl = c["implementation"] or {}
+            caps = {"runs": bool(impl.get("result_discovery")),
+                    "presentation": bool((impl.get("presentation") or {}).get("policy")),
+                    "jobs": cp in JOB_CHECKPOINTS and bool(c["execution_modes"]),
+                    "stale_evaluation": bool(c["products"])}
             cps.append({"checkpoint": cp, "status": c["status"], "title": c["title"], "line": c.get("line"),
                         "prerequisites": c["prerequisites"], "execution_modes": c["execution_modes"],
+                        "capabilities": caps,
                         "current_entry": cur_id, "entries": [_entry_view(e) for e in ents],
                         "publication": derive_publication_state(cur, releases, analysis_id="HEAT", checkpoint=cp,
                                                                 city_id=city),
@@ -165,10 +194,11 @@ def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable
     @app.get("/api/analysis/v1/heat/{city}/runs/{cp}")
     def heat_runs(city: str, cp: str) -> dict:
         city_ok(city)
-        if cp not in ("CP00", "CP01"):
-            raise error(404, "checkpoint_not_implemented")
-        root = analysis_root() / "HEAT" / city / cp / "runs"
-        idx = _read(root / "runs_index.json") or {"runs": []}
+        disc = declared(cp).get("result_discovery")
+        if not disc:
+            raise error(404, "checkpoint_has_no_result_discovery")
+        root = city_rel(disc["runs_root"], city)
+        idx = _read(root / disc.get("index", "runs_index.json")) or {"runs": []}
         partial = sorted(p.name.removeprefix(".partial-") for p in root.glob(".partial-*") if p.is_dir()) if root.is_dir() else []
         return {"checkpoint": cp, "runs": idx.get("runs", [])[-200:], "resumable": partial}
 
@@ -208,15 +238,57 @@ def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable
         return {"state": "present", "presentation_id": d.name, "record": rec, "maps": maps,
                 "normalization": _read(d / "normalization" / "display_normalization.json")}
 
-    @app.get("/api/analysis/v1/heat/{city}/presentations/{run_id}/{pres_id}/preview/{map_id}")
-    def heat_preview(city: str, run_id: str, pres_id: str, map_id: str, locale: str = "tr") -> FileResponse:
+    @app.get("/api/analysis/v1/heat/{city}/checkpoints/{cp}/presentation")
+    def heat_checkpoint_presentation(city: str, cp: str) -> dict:
+        """Checkpoint'in GÜNCEL kabul girdisine bağlı sunum kaydı (``origin.presentation_id``; mtime ile seçim yok)."""
         city_ok(city)
-        run_id_ok("CP01", run_id)
+        impl = declared(cp)
+        if not (impl.get("presentation") or {}).get("policy"):
+            return {"state": "not_supported", "checkpoint": cp}
+        from .accepted import RegistryError
+        try:
+            rg = reg(city).load()
+        except RegistryError as exc:
+            raise error(409, exc.code) from None
+        cur_id = rg["current"].get(cp)
+        cur = next((e for e in rg["entries"] if e["entry_id"] == cur_id), None)
+        if cur is None:
+            return {"state": "no_accepted_result", "checkpoint": cp}
+        pres_id = (cur.get("origin") or {}).get("presentation_id")
+        run_id = cur.get("run_id") or ""
+        base = {"checkpoint": cp, "entry_id": cur_id, "run_id": run_id, "presentation_id": pres_id}
+        if not pres_id or not PRES_RE.fullmatch(pres_id):
+            return {"state": "none", **base}
+        run_id_ok(cp, run_id)
+        d = presentation_dir(city, cp, run_id, pres_id)
+        idx = _read(d / "presentation_index.json")
+        if idx is None:
+            return {"state": "missing", **base}
+        maps = []
+        for m in idx.get("maps", []):
+            r = m.get("render") or {}
+            st = r.get("statuses") or {}
+            maps.append({"map_id": m["map_id"], "item": m.get("item"), "locales": m.get("locales"),
+                         "validation_status": m.get("validation_status"),
+                         "qa_status": r.get("qa_status") or st.get("cartographic_qa_status"),
+                         "scientific_acceptance_status": st.get("scientific_acceptance_status"),
+                         "publication_eligibility_status": st.get("publication_eligibility_status")})
+        return {"state": "present", **base, "record": _read(d / "presentation_record.json") or {}, "maps": maps,
+                "normalization": _read(d / "normalization" / "display_normalization.json")}
+
+    @app.get("/api/analysis/v1/heat/{city}/presentations/{cp}/{run_id}/{pres_id}/preview/{map_id}")
+    def heat_checkpoint_preview(city: str, cp: str, run_id: str, pres_id: str, map_id: str,
+                                locale: str = "tr") -> FileResponse:
+        city_ok(city)
+        declared(cp)
+        run_id_ok(cp, run_id)
+        return _preview(presentation_dir(city, cp, run_id, pres_id), pres_id, map_id, locale)
+
+    def _preview(base: Path, pres_id: str, map_id: str, locale: str) -> FileResponse:
         if not PRES_RE.fullmatch(pres_id) or not MAP_RE.fullmatch(map_id) or locale not in LOCALES:
             raise error(400, "invalid_identifier")
         from .heat.contracts import sha256_file
         from .presentation.heat_cp01_production import asset
-        base = analysis_root() / "HEAT" / city / "CP01" / "presentations" / run_id / pres_id
         idx = _read(base / "presentation_index.json") or {}
         m = next((x for x in idx.get("maps", []) if x.get("map_id") == map_id), None)
         if m is None:
@@ -228,6 +300,12 @@ def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable
         if want is None or not p.is_file() or sha256_file(p) != want:
             raise error(404, "preview_unavailable")
         return FileResponse(p, media_type="image/png")
+
+    @app.get("/api/analysis/v1/heat/{city}/presentations/{run_id}/{pres_id}/preview/{map_id}")
+    def heat_preview(city: str, run_id: str, pres_id: str, map_id: str, locale: str = "tr") -> FileResponse:
+        city_ok(city)
+        run_id_ok("CP01", run_id)  # geriye uyumlu CP01 yolu
+        return _preview(presentation_dir(city, "CP01", run_id, pres_id), pres_id, map_id, locale)
 
     @app.get("/api/analysis/v1/heat/{city}/jobs")
     def heat_jobs(city: str) -> dict:

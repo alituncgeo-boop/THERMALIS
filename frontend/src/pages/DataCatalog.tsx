@@ -209,6 +209,12 @@ export function IntakeStrip({ intake, items, onScan, onRetry }: { intake: Intake
             {w?.last_result && w.last_result !== "ok" && (
               <span className="form-error small-text">{t(`data.intake.result.${w.last_result}`, { defaultValue: w.last_result })}</span>
             )}
+            {w?.lock && (w.last_result === "stale_lock" || w.last_result === "busy") && (
+              <span className="cell-muted small-text" role="note">
+                {t(w.last_result === "stale_lock" ? "data.intake.stale_lock_detail" : "data.intake.busy_detail",
+                  { pid: w.lock.pid ?? "—", at: w.lock.started_at ? f.date(w.lock.started_at) : "—" })}
+              </span>
+            )}
           </div>
         </div>
         <div className="metrics">

@@ -943,6 +943,7 @@
       },
       "result": {
         "busy": "another integration is running",
+        "stale_lock": "blocked by a stale lock (owner process no longer running)",
         "not_configured": "folder not configured",
         "incoming_missing": "folder not found",
         "error": "scan error"
@@ -962,7 +963,9 @@
         "AWAITING_DIRECT_PUBLICATION": "Awaiting direct publication"
       },
       "awaiting_direct_hint": "This package type is registered by direct publication (thermalis storage publish-collection), not by the folder watcher. No adapter is missing.",
-      "registered_line": "{{count}} registered layers/components in the catalog"
+      "registered_line": "{{count}} registered layers/components in the catalog",
+      "stale_lock_detail": "Lock taken {{at}} by process {{pid}}. Nothing is ingested until the lock is released. Release is a manual operator decision: check with “thermalis data ingest --lock-status”, then run “thermalis data ingest --release-stale-lock”. The lock is never removed automatically.",
+      "busy_detail": "Another integration holds the lock (process {{pid}}, since {{at}}); the next scan retries."
     },
     "detail": {
       "record_issues": "{{count}} legacy record issues in this version (shown in full metadata; records are not changed).",

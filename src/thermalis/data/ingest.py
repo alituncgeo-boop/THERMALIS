@@ -126,13 +126,112 @@ class IngestLock:
         self.path.unlink(missing_ok=True)
 
 
+class LockStillActive(RuntimeError):
+    """Kilidin sahibi süreç hâlâ çalışıyor: açık kaldırma komutu canlı bir entegrasyonu bozmaz."""
+
+
 def release_stale_lock(data_root: Path) -> bool:
+    """Açık kullanıcı komutu: kilidi kaldırır ve olayı günlüğe yazar. Sahibi doğrulanabilir biçimde ÇALIŞAN kilit
+    kaldırılmaz (``LockStillActive``); bayat veya sınıflanamayan kilit kullanıcı kararıyla kaldırılır."""
     path = ingest_dir(data_root) / "ingest.lock"
     if path.is_file():
-        log_event(data_root, event="stale_lock_released", detail=path.read_text(encoding="utf-8", errors="replace"))
+        st = lock_status(data_root)
+        if st["classification"] == "active":
+            raise LockStillActive(json.dumps({k: st[k] for k in ("pid", "started_at")}))
+        log_event(data_root, event="stale_lock_released", detail=path.read_text(encoding="utf-8", errors="replace"),
+                  classification=st["classification"], reason=st["reason"])
         path.unlink()
         return True
     return False
+
+
+def _pid_alive(pid: int) -> bool:
+    """Süreç canlı mı. Windows'ta ``os.kill(pid, 0)`` KULLANILMAZ (orada sinyal 0 süreci sonlandırabilir)."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.OpenProcess.restype = wintypes.HANDLE
+        h = k32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _process_started_at(pid: int) -> float | None:
+    """Sürecin başlangıç zamanı (UNIX saniye) — PID yeniden kullanımını ayırt etmek için. Bilinmiyorsa None."""
+    try:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.OpenProcess.restype = wintypes.HANDLE
+            h = k32.OpenProcess(0x1000, False, pid)
+            if not h:
+                return None
+            try:
+                ft = [wintypes.FILETIME() for _ in range(4)]
+                if not k32.GetProcessTimes(h, *(ctypes.byref(x) for x in ft)):
+                    return None
+                ticks = (ft[0].dwHighDateTime << 32) | ft[0].dwLowDateTime  # 100 ns, 1601-01-01'den
+                return ticks / 1e7 - 11644473600.0
+            finally:
+                k32.CloseHandle(h)
+        proc = Path(f"/proc/{pid}")
+        return proc.stat().st_mtime if proc.exists() else None
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
+def lock_status(data_root: Path, *, pid_alive: Callable[[int], bool] = _pid_alive,
+                process_started_at: Callable[[int], float | None] = _process_started_at) -> dict[str, Any]:
+    """Entegrasyon kilidinin SALT OKUNUR sınıflaması (kilit dosyasına dokunulmaz).
+
+    ``classification``: ``none`` (kilit yok) | ``active`` (sahibi çalışıyor) | ``stale`` (sahibi yok ya da PID başka
+    bir sürece geçmiş) | ``unknown`` (kilit okunamıyor/biçimsiz — bayat SAYILMAZ). Bayatlık yalnız süreç kanıtıyla
+    belirlenir; yaş tek başına ölçüt değildir (uzun entegrasyon meşrudur), yalnız bilgi olarak verilir.
+    """
+    path = ingest_dir(data_root) / "ingest.lock"
+    out: dict[str, Any] = {"present": False, "classification": "none", "reason": None, "pid": None,
+                           "started_at": None, "age_seconds": None}
+    if not path.is_file():
+        return out
+    out["present"] = True
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        pid = int(rec["pid"])
+        started = str(rec["started_at"])
+        t0 = datetime.strptime(started, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (OSError, ValueError, KeyError, TypeError):
+        out.update(classification="unknown", reason="lock_unreadable")
+        return out
+    out.update(pid=pid, started_at=started, age_seconds=max(0.0, round(time.time() - t0, 1)))
+    if not pid_alive(pid):
+        out.update(classification="stale", reason="owner_process_gone")
+        return out
+    created = process_started_at(pid)
+    if created is not None and created > t0 + 5.0:  # aynı PID, kilitten SONRA başlamış başka bir süreç
+        out.update(classification="stale", reason="pid_reused")
+        return out
+    out.update(classification="active", reason="owner_process_running")
+    return out
 
 
 # --------------------------------------------------------------------------- kurtarma

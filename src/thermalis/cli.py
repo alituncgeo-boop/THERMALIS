@@ -123,11 +123,19 @@ def _incoming_dir(args: argparse.Namespace) -> Path | None:
 
 
 def _data_ingest(args: argparse.Namespace) -> int:
-    from .data.ingest import IngestLocked, release_stale_lock, run_ingest
+    from .data.ingest import IngestLocked, LockStillActive, lock_status, release_stale_lock, run_ingest
 
     root = _data_root()
+    if getattr(args, "lock_status", False):  # salt okunur: kaldırmadan önce kanıt
+        print(json.dumps(lock_status(root), ensure_ascii=False, indent=1))
+        return 0
     if args.release_stale_lock:
-        print("Kilit kaldırıldı / lock released" if release_stale_lock(root) else "Kilit yok / no lock")
+        try:
+            released = release_stale_lock(root)
+        except LockStillActive as exc:
+            print(f"Kilit sahibi süreç çalışıyor; kaldırılmadı / lock owner is running; not released: {exc}", file=sys.stderr)
+            return 3
+        print("Kilit kaldırıldı / lock released" if released else "Kilit yok / no lock")
         return 0
     incoming = _incoming_dir(args)
     if incoming is None:
@@ -139,6 +147,7 @@ def _data_ingest(args: argparse.Namespace) -> int:
         summary = run_ingest(incoming, root, settle_seconds=args.settle_seconds, dry_run=args.dry_run, only=args.package)
     except IngestLocked as exc:
         print(f"Başka bir entegrasyon çalışıyor / another ingest is running: {exc}", file=sys.stderr)
+        print("Kilit durumu / lock status:  thermalis data ingest --lock-status", file=sys.stderr)
         print("Çökme sonrası kalan kilit için / stale lock:  thermalis data ingest --release-stale-lock", file=sys.stderr)
         return 3
     for action in summary.recovery:
@@ -826,6 +835,8 @@ def main(argv: list[str] | None = None) -> int:
     ing.add_argument("--settle-seconds", type=float, default=120.0, help="Klasör bu kadar süre değişmeden kalmalı (kopyalama bitti)")
     ing.add_argument("--dry-run", action="store_true", help="Yalnız keşif: hiçbir şey kaydetme")
     ing.add_argument("--release-stale-lock", action="store_true", help="Çökme sonrası kalan kilidi kaldır")
+    ing.add_argument("--lock-status", action="store_true",
+                     help="Kilit durumunu göster (salt okunur) / show ingest lock classification (read-only)")
     ing.set_defaults(func=_data_ingest)
     inc = data_sub.add_parser("set-incoming", help="Gelen paket klasörünü ayarla / set incoming folder")
     inc.add_argument("folder")

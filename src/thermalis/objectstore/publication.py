@@ -244,12 +244,16 @@ class VerificationJournal:
                                           "verified": self.entries})
 
 
+MAX_WORKERS = 8  # PKG-13: sınırlı eşzamanlılık üst sınırı (bant genişliği/istek sınırları; sahip onayıyla değişir)
+
+
 def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access_class: str, files: list[ReleaseFile],
                     records: dict[str, bytes], operation_id: str, policy: PublicationPolicy,
                     cancel: CancelToken | None = None, journal: Path | None = None,
                     progress: Callable[[str, int, int], None] | None = None,
                     heartbeat: Callable[[], None] | None = None,
-                    references: list[ReleaseReference] | tuple[ReleaseReference, ...] = ()) -> dict:
+                    references: list[ReleaseReference] | tuple[ReleaseReference, ...] = (),
+                    workers: int = 1, metrics: dict | None = None) -> dict:
     """Sürümü yayımlar veya aynı ``operation_id`` ile yarım kalmış yayını tamamlar. Yetkili kaydı döndürür.
 
     Sürdürme (uzun aktarımlar): aynı işlem kimliği ve aynı SHA-256 ile zaten yazılmış nesne yeniden yüklenmez;
@@ -259,7 +263,14 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
     ``references`` yalnız türetilmiş sürümlerde: hedef **commit'li** bir sürümün fiziksel nesnesi olmalı (işaretteki
     SHA-256 + boyut eşit), hedef erişim sınıfı başvurandan kısıtlı olamaz ve hedef nesne baştan sona okunarak doğrulanır.
     Başvurulan önekler işarette ``retention.referenced_prefixes`` olarak kaydedilir (saklama koruması).
+
+    ``workers`` (PKG-13): yükleme ve tam geri okuma doğrulaması için sınırlı eşzamanlılık (1–``MAX_WORKERS``; varsayılan 1 =
+    önceki sıralı davranış). İşaret içeriği ve nesne sırası işçi sayısından bağımsızdır; tam SHA-256 geri okuma korunur,
+    tek bir doğrulama hatası işareti engeller. ``metrics`` verilirse aşama başına süre/bayt/nesne sayıları yazılır
+    (yalnız ölçüm; yayın kararını etkilemez).
     """
+    if not isinstance(workers, int) or not 1 <= workers <= MAX_WORKERS:
+        raise PublicationError(f"workers_out_of_range:1..{MAX_WORKERS}")
     if not policy.allow_cloud_publication:
         raise PublicationNotAuthorized("cloud_publication_disabled")
     if access_class not in policy.allowed_access_classes:
@@ -281,21 +292,51 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
         raise AlreadyExists("release_already_committed_by_other_operation", key=prefix + COMMIT_NAME)
 
     import hashlib
+    import threading
+    import time
 
-    beat = heartbeat or (lambda: None)
+    lock = threading.RLock()  # sayaçlar, ilerleme, talep yenileme ve doğrulama günlüğü tek iş parçacığından yazılır
+    _beat = heartbeat or (lambda: None)
     total_payload = sum(f.size for f in files)
     counters = {"upload": 0, "verify": 0}
+    meter: dict = {"workers": workers, "stages": {}}
 
-    def tick(stage: str, total: int):
+    def beat() -> None:
+        with lock:
+            _beat()
+
+    def stage(name: str) -> dict:
+        return meter["stages"].setdefault(name, {"seconds": 0.0, "objects": 0, "bytes": 0})
+
+    def tick(stage_name: str, total: int):
         def _t(n: int) -> None:
-            counters[stage] += n
-            beat()
-            if progress is not None:
-                progress(stage, counters[stage], total)
+            with lock:
+                counters[stage_name] += n
+                _beat()
+                if progress is not None:
+                    progress(stage_name, counters[stage_name], total)
         return _t
 
-    planned: list[dict] = []
-    for f in sorted(files, key=lambda f: f.relpath):
+    def run_bounded(fn, items: list) -> list:
+        """Sırayı koruyarak sınırlı eşzamanlı çalıştırır; ilk hata (sıraya göre) tüm görevler bittikten sonra yükseltilir."""
+        if workers == 1 or len(items) < 2:
+            return [fn(i) for i in items]
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="thermalis-pub") as pool:
+            futures = [pool.submit(fn, i) for i in items]
+            results, first = [], None
+            for fut in futures:
+                try:
+                    results.append(fut.result())
+                except BaseException as exc:  # noqa: BLE001 — sırayla ilk hata korunur
+                    results.append(None)
+                    first = first or exc
+        if first is not None:
+            raise first
+        return results
+
+    def upload_one(f: ReleaseFile) -> dict:
         key = validate_key(prefix + "payload/" + validate_key(f.relpath))
         if cancel is not None:
             cancel.raise_if_cancelled(key)
@@ -304,33 +345,65 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
         if existing is not None and existing.operation_id == operation_id and existing.sha256 == f.sha256 \
                 and existing.size == f.size:
             tick("upload", total_payload)(f.size)  # sürdürme: bu işlemin aynı içeriği zaten yazılmış
+            resumed = True
         else:
             store.upload_file(key, f.path, expected_sha256=f.sha256, operation_id=operation_id,
                               metadata={"thermalis-part": "payload"}, cancel=cancel, progress=tick("upload", total_payload),
                               source_verified=f.verified)
-        planned.append({"key": key, "sha256": f.sha256, "size": f.size})
+            resumed = False
+        with lock:
+            s = stage("upload")
+            s["objects"] += 1
+            s["bytes"] += 0 if resumed else f.size
+            s["resumed_objects"] = s.get("resumed_objects", 0) + (1 if resumed else 0)
+        return {"key": key, "sha256": f.sha256, "size": f.size}
 
+    t0 = time.perf_counter()
+    stage("upload")
+    planned: list[dict] = run_bounded(upload_one, sorted(files, key=lambda f: f.relpath))
+    stage("upload")["seconds"] = round(time.perf_counter() - t0, 6)
+
+    t0 = time.perf_counter()
     for name in sorted(records):
         key = validate_key(prefix + "records/" + validate_key(name))
         data = records[name]
         store.put_bytes(key, data, create_only=True, operation_id=operation_id, metadata={"thermalis-part": "record"}, cancel=cancel)
         planned.append({"key": key, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)})
+        stage("records")["objects"] += 1
+        stage("records")["bytes"] += len(data)
+    stage("records")["seconds"] = round(time.perf_counter() - t0, 6)
 
     # Bağımsız doğrulama: her nesne baştan sona okunur. Biri bile tutmazsa işaret yazılmaz.
     verified = VerificationJournal(journal, operation_id)
     total_all = sum(o["size"] for o in planned)
-    failures = []
-    for obj in planned:
+
+    def verify_one(obj: dict) -> str | None:
+        if cancel is not None:
+            cancel.raise_if_cancelled(obj["key"])
         beat()
         info = store.head(obj["key"])
-        if info is not None and verified.valid(obj["key"], obj["sha256"], obj["size"], info.etag):
+        with lock:
+            hit = info is not None and verified.valid(obj["key"], obj["sha256"], obj["size"], info.etag)
+        if hit:
             tick("verify", total_all)(obj["size"])
-            continue
+            with lock:
+                stage("verify")["journal_hits"] = stage("verify").get("journal_hits", 0) + 1
+            return None
         problem = _verify_full(store, obj["key"], obj["sha256"], obj["size"], cancel, tick("verify", total_all))
-        if problem:
-            failures.append(f"{obj['key']}:{problem}")
-        else:
-            verified.record(obj["key"], obj["sha256"], obj["size"], info.etag if info else None)
+        with lock:
+            s = stage("verify")
+            s["objects"] += 1
+            s["bytes"] += obj["size"]
+            if not problem:
+                verified.record(obj["key"], obj["sha256"], obj["size"], info.etag if info else None)
+        return f"{obj['key']}:{problem}" if problem else None
+
+    t0 = time.perf_counter()
+    stage("verify")
+    failures = [p for p in run_bounded(verify_one, planned) if p]
+    stage("verify")["seconds"] = round(time.perf_counter() - t0, 6)
+    if metrics is not None:
+        metrics.update(meter)
     if failures:
         raise PublicationError("verification_failed_release_not_committed:" + ";".join(failures[:10]), key=prefix)
 
@@ -370,6 +443,8 @@ def publish_release(store: ObjectStore, *, dataset_id: str, version: str, access
         commit["references"] = ref_entries
         commit["retention"] = {"referenced_prefixes": sorted({r["target_prefix"] for r in ref_entries}),
                                "rule": "referenced committed objects must never be deleted or expired while this release exists"}
+    if metrics is not None:
+        metrics.update(meter)
     try:
         store.put_bytes(prefix + COMMIT_NAME, _canonical(commit), create_only=True, operation_id=operation_id,
                         metadata={"thermalis-part": "commit"}, cancel=cancel)

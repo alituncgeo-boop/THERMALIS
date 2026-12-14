@@ -651,7 +651,7 @@ def sync(store: ObjectStore, data_root: Path, *, provider: str, bucket: str, nam
                 prefix = entry["release_prefix"]
                 folder = mirror_folder(data_root, entry["dataset_id"], entry["version"])
                 loc = read_json(folder / LOCATION_NAME) if (folder / LOCATION_NAME).is_file() else {}
-                if loc.get("release_id") == entry.get("release_id"):
+                if loc.get("release_id") == entry.get("release_id") and isinstance(loc.get("commit_sha256"), str):
                     out["unchanged"] += 1
                     continue
                 commit = read_commit(store, prefix)

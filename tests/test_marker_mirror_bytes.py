@@ -90,6 +90,50 @@ def test_marker_changed_during_sync_fails_closed(tmp_path: Path) -> None:
     assert not mirror_folder(tmp_path, DS, "1.0.0").exists()
 
 
+def test_marker_bytes_changed_after_discovery_fails_closed(tmp_path: Path) -> None:
+    """Codex PR #33 (P2): aynı içerik, farklı bayt (LF → CRLF) keşiften sonra yazılırsa da kapalı-başarısız."""
+    store = MemStore()
+    _release(store, FORMATS["canonical_lf"])
+    discovered = read_commit(store, PREFIX)  # bayt kimliği keşifte yakalanır
+    store.objects[PREFIX + COMMIT_NAME] = FORMATS["crlf"](dict(discovered))
+    with pytest.raises(PublicationError) as exc:
+        catalog_sync.mirror_release(store, tmp_path, PREFIX, discovered, provider="r2", bucket="b")
+    assert exc.value.detail == "commit_changed_during_sync"
+    assert not mirror_folder(tmp_path, DS, "1.0.0").exists()
+
+
+class _Info:
+    def __init__(self, key: str, etag: str) -> None:
+        self.key, self.etag = key, etag
+
+
+class ListingStore(MemStore):
+    def list(self, prefix: str):
+        return [_Info(k, hashlib.sha256(v).hexdigest()) for k, v in sorted(self.objects.items()) if k.startswith(prefix)]
+
+
+def test_full_sync_upgrades_legacy_mirror_without_byte_identity(tmp_path: Path, monkeypatch) -> None:
+    """Codex PR #33 (P2): ``commit_sha256`` taşımayan (eski, yeniden serileştirilmiş) yansı tam eşitlemede yenilenir."""
+    monkeypatch.setattr(catalog_sync, "rebuild_index", lambda *a, **k: None, raising=False)
+    store = ListingStore()
+    _, raw = _release(store, FORMATS["crlf"])
+    first = catalog_sync.sync_catalog(store, tmp_path, provider="r2", bucket="b", full=True, rebuild=False)
+    assert first.mirrored == [f"{DS}@1.0.0"]
+    folder = mirror_folder(tmp_path, DS, "1.0.0")
+    # Eski yansıyı taklit et: yeniden serileştirilmiş işaret + bayt kimliği yok
+    loc = json.loads((folder / LOCATION_NAME).read_text(encoding="utf-8"))
+    loc.pop("commit_sha256")
+    for name, data in ((LOCATION_NAME, json.dumps(loc).encode()), (COMMIT_NAME, json.dumps(json.loads(raw)).encode())):
+        (folder / name).chmod(0o644)
+        (folder / name).write_bytes(data)
+    again = catalog_sync.sync_catalog(store, tmp_path, provider="r2", bucket="b", full=True, rebuild=False)
+    assert again.unchanged == 0 and again.mirrored == [f"{DS}@1.0.0"]
+    assert (folder / COMMIT_NAME).read_bytes() == raw
+    assert json.loads((folder / LOCATION_NAME).read_text(encoding="utf-8"))["commit_sha256"] == hashlib.sha256(raw).hexdigest()
+    third = catalog_sync.sync_catalog(store, tmp_path, provider="r2", bucket="b", full=True, rebuild=False)
+    assert third.unchanged == 1 and third.mirrored == []  # yükseltilmiş yansı artık kısayolu alır
+
+
 def test_marker_removed_during_sync_fails_closed(tmp_path: Path) -> None:
     store = MemStore()
     commit, _ = _release(store, FORMATS["canonical_lf"])

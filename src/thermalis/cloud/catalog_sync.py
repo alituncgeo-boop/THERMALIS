@@ -169,7 +169,10 @@ def _location_matches(folder: Path, commit_or_entry: dict[str, Any]) -> bool:
         loc = read_json(folder / LOCATION_NAME)
     except (OSError, ValueError):
         return False
-    return loc.get("operation_id") == commit_or_entry.get("operation_id") and (folder / "version.json").is_file()
+    # PKG-07: bayt kimliği (``commit_sha256``) olmayan eski yansılar "değişmedi" kısayolunu alamaz — tam eşitleme onları
+    # R2 baytlarıyla yeniden yazar (belgelenen geçiş güvencesi).
+    return loc.get("operation_id") == commit_or_entry.get("operation_id") and isinstance(loc.get("commit_sha256"), str) \
+        and (folder / "version.json").is_file()
 
 
 def verify_cloud_version(store: ObjectStore, data_root: Path, dataset_id: str, version: str):

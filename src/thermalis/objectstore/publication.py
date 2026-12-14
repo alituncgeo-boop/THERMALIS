@@ -174,6 +174,13 @@ def _validate_commit(prefix: str, data: object) -> dict:
     return data
 
 
+class CommitDoc(dict):
+    """Doğrulanmış işaret içeriği + okunduğu BAYTLARIN SHA-256'sı (``raw_sha256``). Sözlük eşitliği değişmez; kimlik,
+    keşif ile yansıtma arasında işaretin baytça değişip değişmediğini (boşluk/satır sonu dahil) yakalamak içindir."""
+
+    raw_sha256: str | None = None
+
+
 def read_commit_raw(store: ObjectStore, prefix: str) -> tuple[bytes, dict] | None:
     """İşaretin yetkili BAYTLARI ve doğrulanmış içeriği (işaret yoksa None). Yansılar bu baytları aynen saklar."""
     try:
@@ -185,7 +192,11 @@ def read_commit_raw(store: ObjectStore, prefix: str) -> tuple[bytes, dict] | Non
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise PublicationError("commit_not_json", key=prefix + COMMIT_NAME) from None
-    return raw, _validate_commit(prefix, data)
+    import hashlib
+
+    doc = CommitDoc(_validate_commit(prefix, data))
+    doc.raw_sha256 = hashlib.sha256(raw).hexdigest()
+    return raw, doc
 
 
 def read_commit(store: ObjectStore, prefix: str) -> dict | None:
@@ -195,13 +206,15 @@ def read_commit(store: ObjectStore, prefix: str) -> dict | None:
 
 def commit_bytes_for_mirror(store: ObjectStore, prefix: str, commit: dict) -> bytes:
     """Yansıya yazılacak işaret baytları: R2'deki nesnenin AYNI baytları (yeniden serileştirme yok — boşluk, anahtar
-    sırası, satır sonu, kodlama korunur; SHA-256 kimliği bozulmaz). Eşitleme sırasında işaret içeriği değişmişse ya da
-    kaybolmuşsa kapalı-başarısız (``commit_changed_during_sync`` / ``release_not_committed``)."""
+    sırası, satır sonu, kodlama korunur; SHA-256 kimliği bozulmaz). Eşitleme sırasında işaret içeriği VEYA baytları
+    değişmişse (``commit`` keşifte ``read_commit`` ile okunduysa bayt kimliği ``raw_sha256`` ile karşılaştırılır) ya da
+    işaret kaybolmuşsa kapalı-başarısız (``commit_changed_during_sync`` / ``release_not_committed``)."""
     r = read_commit_raw(store, prefix)
     if r is None:
         raise PublicationError("release_not_committed", key=prefix + COMMIT_NAME)
     raw, parsed = r
-    if parsed != commit:
+    expected = getattr(commit, "raw_sha256", None)
+    if parsed != commit or (expected is not None and parsed.raw_sha256 != expected):
         raise PublicationError("commit_changed_during_sync", key=prefix + COMMIT_NAME)
     return raw
 

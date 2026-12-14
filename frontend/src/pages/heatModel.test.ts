@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  checkpointState, codeKey, currentStale, labSummary, progressFraction, PUBLICATION_STATES, publicationTone, STALE_CODES, staleProducts,
+  checkpointState, codeKey, currentStale, labSummary, presentationMatches, presentationOutOfDate, progressFraction, PUBLICATION_STATES, publicationTone, STALE_CODES, staleProducts,
   type HeatCheckpoint, type PublicationState, type StaleReport,
 } from "./heatModel";
 
@@ -77,5 +77,23 @@ describe("heatModel", () => {
     expect(progressFraction(null)).toBeNull();
     expect(progressFraction({ job_id: "j", checkpoint: "CP01", kind: "k", state: "running", created_at: "", started_at: null,
       finished_at: null, error: null, progress: { done: 40, total: 80 } })).toBe(0.5);
+  });
+});
+
+describe("presentation binding (Codex PR #35)", () => {
+  const cp = { checkpoint: "CP02", current_entry: "CP02:run-b" };
+  const pres = (entry: string) => ({ state: "present" as const, checkpoint: "CP02", entry_id: entry, run_id: "run", presentation_id: "p" });
+  it("shows a presentation only for the displayed acceptance entry", () => {
+    expect(presentationMatches(pres("CP02:run-b"), cp)).toBe(true);
+    expect(presentationMatches(pres("CP02:run-a"), cp)).toBe(false);
+    expect(presentationMatches(pres("CP02:run-b"), { checkpoint: "CP01", current_entry: "CP02:run-b" })).toBe(false);
+    expect(presentationMatches(pres("CP02:run-b"), { checkpoint: "CP02", current_entry: null })).toBe(false);
+    expect(presentationMatches({ state: "none" }, cp)).toBe(false);
+    expect(presentationMatches(null, cp)).toBe(false);
+  });
+  it("flags a mismatched presentation for one overview reconciliation", () => {
+    expect(presentationOutOfDate(pres("CP02:run-a"), cp)).toBe(true);
+    expect(presentationOutOfDate(pres("CP02:run-b"), cp)).toBe(false);
+    expect(presentationOutOfDate({ state: "none" }, cp)).toBe(false);
   });
 });

@@ -178,6 +178,17 @@ export function labSummary(o: HeatOverview | null | undefined): { accepted: numb
   return { accepted, total: o.checkpoints.length };
 }
 
+/** Sunum yalnız EKRANDA gösterilen kabul girdisine aitse gösterilir (Codex PR #35): checkpoint + girdi + çalıştırma eşleşmeli. */
+export function presentationMatches(p: HeatPresentation | null, cp: Pick<HeatCheckpoint, "checkpoint" | "current_entry"> | undefined): boolean {
+  return !!p && !!cp && p.state === "present" && p.checkpoint === cp.checkpoint && !!p.run_id
+    && !!cp.current_entry && p.entry_id === cp.current_entry;
+}
+
+/** Sunum yanıtı ekrandaki girdiden farklı bir girdiye bağlıysa genel bakış yeniden okunmalıdır (yarış/eski genel bakış). */
+export function presentationOutOfDate(p: HeatPresentation | null, cp: Pick<HeatCheckpoint, "checkpoint" | "current_entry"> | undefined): boolean {
+  return !!p && !!cp && p.state === "present" && p.checkpoint === cp.checkpoint && p.entry_id !== (cp.current_entry ?? undefined);
+}
+
 export function progressFraction(job: HeatJob | null): number | null {
   const p = job?.progress;
   if (!p || p.done == null || !p.total) return null;

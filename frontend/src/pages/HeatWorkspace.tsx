@@ -1,10 +1,11 @@
 import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Flame, Lock, Map as MapIcon, PlayCircle, RefreshCw, XCircle } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, ApiError, errorKey } from "../api";
 import { EmptyState, StatusPill } from "../components/common";
 import {
-  checkpointState, codeKey, currentStale, ENTRY_STATES, JOB_STATES, LIMITATION_VERIFICATIONS, progressFraction, PUBLICATION_MISMATCHES,
+  checkpointState, codeKey, currentStale, ENTRY_STATES, JOB_STATES, LIMITATION_VERIFICATIONS, presentationMatches, presentationOutOfDate,
+  progressFraction, PUBLICATION_MISMATCHES,
   PUBLICATION_STATES, publicationTone, STALE_CODES, type PublicationState,
   type HeatCheckpoint, type HeatJob, type HeatOverview, type HeatPlan, type HeatPresentation, type StaleReport,
 } from "./heatModel";
@@ -47,13 +48,26 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   // Sunum, seçili checkpoint'in GÜNCEL kabul girdisine bağlı kayıttan gelir (son üretim adayından değil; D-06).
   const selCp = overview?.checkpoints.find((c) => c.checkpoint === selected);
   const presKey = selCp?.capabilities?.presentation ? `${selected}:${selCp.current_entry ?? ""}` : null;
+  const reconciled = useRef<string | null>(null);
   useEffect(() => {
-    if (!presKey) { setPresentation(null); return undefined; }
+    setPresentation(null);  // önceki girdinin sunumu yeni girdi altında bir an bile gösterilmez
+    if (!presKey) return undefined;
     let live = true;
     api.heatCheckpointPresentation(CITY, selected)
-      .then((p) => { if (live) setPresentation(p); })
+      .then((p) => {
+        if (!live) return;
+        setPresentation(p);
+        // Sunum farklı bir kabul girdisine bağlıysa genel bakış eskidir: bir kez yeniden oku (sonsuz döngü yok).
+        const mark = `${presKey}>${p.entry_id ?? ""}`;
+        if (presentationOutOfDate(p, selCp) && reconciled.current !== mark) {
+          reconciled.current = mark;
+          void load();
+        }
+      })
       .catch(() => { if (live) setPresentation(null); });
     return () => { live = false; };
+    // selCp/load bilinçli olarak bağımlılık değil: yeniden okuma yalnız girdi anahtarı değişince tetiklenir.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [presKey, selected]);
   const active = overview?.active_job ?? null;
   useEffect(() => {
@@ -256,7 +270,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       {cp.status === "implemented" && cp.capabilities?.presentation && (
         <div className="panel">
           <h3 className="panel-title"><MapIcon size={18} aria-hidden /> {t("heat.maps_title")}</h3>
-          {!presentation || presentation.state !== "present" || presentation.checkpoint !== cp.checkpoint || !presentation.run_id ? (
+          {!presentation || !presentationMatches(presentation, cp) ? (
             <EmptyState icon={MapIcon} accent={accent} title={t("heat.maps_empty_title")} body={t("heat.maps_empty_body")} />
           ) : (
             <>

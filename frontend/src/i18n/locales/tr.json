@@ -1382,6 +1382,9 @@
       "unknown": "Bilinmeyen durum"
     },
     "maps_title": "Son atlas paftaları",
+    "maps_filter": "Paftaları süz",
+    "maps_showing": "{{matched}} eşleşenden {{shown}} gösteriliyor (toplam {{total}})",
+    "maps_show_more": "{{count}} tane daha göster",
     "maps_empty_title": "Üretim paftası yok",
     "maps_empty_body": "Paftalar yalnız tamamlanmış bir üretim yürütmesinin ayrı sunum kaydından gösterilir. Henüz yetkilendirilmiş bir üretim yürütmesi yapılmadı.",
     "maps_bound_to": "Güncel kabule bağlı: {{entry}} · sunum {{presentation}}",

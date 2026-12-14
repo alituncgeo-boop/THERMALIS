@@ -655,3 +655,23 @@ def test_run_pilot_g1_accounting_with_native_overlap(tmp_path):
     assert (g["listed_cells"], g["scenes_with_listed_cells"]) == (3, 3)
     assert (g["listed_on_native_invalid"], g["newly_excluded_valid_cells"]) == (1, 2)
     assert out["reader_verification"]["tile_digest_matches"] == 42
+
+# --- R2 kararı: tanımsız rejim bitleri; OD-C9/OD-C10 kayıtlı sahip kararı yok (yetki çıkarılmaz) ------------------
+
+def test_undefined_regime_bits_rejected_even_with_pass_records():
+    full_pass = {"A-B": "PASS", "A-C": "PASS", "B-C": "PASS"}
+    undefined = np.uint32(1 << len(ORDER))                       # order dışında bit
+    bits = np.array([_bit("A") | undefined, undefined, np.uint32(1 << 31), _bit("A")], dtype=np.uint32)
+    assert T.regime_set_permitted(bits, ORDER, full_pass).tolist() == [False, False, False, True]
+    with pytest.raises(T.CP03Error):
+        T.regime_set_permitted(bits, ["A", "A", "unknown"], {})
+
+
+def test_od_c9_c10_have_no_recorded_owner_decision_and_block_publication():
+    for k, blocked in (("OD-C9", "anomaly publication"), ("OD-C10", "temporal P90 publication")):
+        d = PROTO["decisions"][k]
+        assert d["status"] == "PENDING" and d["recorded_owner_decision"] is None and blocked in d["blocks"]
+        assert any("not an authorization" in b for b in d["basis"]) or k == "OD-C10"
+    assert all(v["status"] in ("PENDING", "DECIDED_CONDITIONAL") for v in PROTO["decisions"].values())
+    assert not any(v["status"].startswith("DECIDED") and v.get("recorded_owner_decision", "x") is None
+                   for v in PROTO["decisions"].values())

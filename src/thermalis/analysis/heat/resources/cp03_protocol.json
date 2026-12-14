@@ -34,8 +34,19 @@
   "OD-C6": {"status": "PENDING", "value": "anomaly palette requires SCE palette QA; no anomaly map is rendered while anomalies are withheld"},
   "OD-C7": {"status": "DECIDED_CONDITIONAL", "value": "CP03-D stays open (NOT_RUN, BLOCKED_BY_DEPENDENCY) until CP06 is accepted"},
   "OD-C8": {"status": "DECIDED_CONDITIONAL", "value": "code-only implementation PR and a private pilot are authorized; full production, publication and CP04 are not"},
-  "OD-C9": {"status": "PENDING", "value": "monthly anomaly reference support: the implemented reference is the median of valid M(y',m) over the fixed-reference years, gated by the period K03 complete-summer count; the master leaves month-level support to pilot evaluation, so no month-specific minimum is defined here; contributing-year counts are reported; owner review required before any anomaly publication"},
-  "OD-C10": {"status": "PENDING", "value": "temporal P90 estimand: observation-date weighted distribution of valid clear-sky observations (not year-balanced); contributing-year count and dominant-year share are reported; owner review required before scientific publication"}
+  "OD-C9": {"status": "PENDING", "recorded_owner_decision": null,
+            "blocks": ["anomaly publication"],
+            "basis": ["master CP03 algorithm: A(y,m)=M(y,m)-median_ref(M(y',m)), common-month anomalies",
+                      "master K03: month/area support is to be evaluated in the pilot",
+                      "CP03-METHOD-01 handoff: reconcile and owner-review before scientific publication",
+                      "CP02-METHOD-01 D7/D9 (related precedent only, not an authorization for CP03): K03 support candidates as pre-registered operational criteria; retain observed-count, month, year and regime support"],
+            "value": "monthly anomaly reference support: the implemented reference is the median of valid M(y',m) over the fixed-reference years, gated by the period K03 complete-summer count; the master leaves month-level support to pilot evaluation, so no month-specific minimum is defined here; contributing-year counts are reported; owner review required before any anomaly publication"},
+  "OD-C10": {"status": "PENDING", "recorded_owner_decision": null,
+             "blocks": ["temporal P90 publication"],
+             "basis": ["master CP03 algorithm: temporal P90 from the observed distribution only, with sample and year support",
+                       "master K03: historical P90 >= 30 observations as a diagnostic starting point; no annual temporal P90",
+                       "CP03-METHOD-01 handoff: distinguish spatial and temporal P90; owner-review before scientific publication"],
+             "value": "temporal P90 estimand: observation-date weighted distribution of valid clear-sky observations (not year-balanced); contributing-year count and dominant-year share are reported; owner review required before scientific publication"}
  },
  "status_vocabulary": {
   "K03_ELIGIBLE_DESCRIPTIVE": "a period value whose pixel support meets the K03 count; descriptive and support-limited; mixes processing regimes unless stated; not a publication authorization",

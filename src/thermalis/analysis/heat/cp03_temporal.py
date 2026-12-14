@@ -157,13 +157,18 @@ def regime_set_permitted(bits: np.ndarray, order: Sequence[str], homogeneity: Ma
 
     * katkı veren rejim yoksa (geçerli gözlem/rejim kanıtı yok) → False;
     * ``unknown`` biti varsa — tek başına da olsa — → False (üst veri kanıtı yok; türdeşlik kaydıyla da açılmaz);
+    * ``order`` dışında kalan (tanımsız) bir bit varsa → False;
     * aksi halde tek bilinen rejim → True; birden çok bilinen rejim → yalnız tüm çiftlerin türdeşlik kaydı ``PASS``.
 
     Betimsel aylık/dönem ürünleri bu kapıya bağlı değildir; rejim etiketlerini ayrıca taşır."""
     bits = np.asarray(bits, dtype=np.uint32)
     if "unknown" not in order:
         raise CP03Error("regime_order_missing_unknown")
+    if len(order) > 31 or len(set(order)) != len(order):
+        raise CP03Error("regime_order_invalid")
+    defined = np.uint32((1 << len(order)) - 1)
     ok = bits != 0
+    ok &= (bits & ~defined) == 0                       # tanımsız rejim biti → kanıt yok → ret
     ok &= ((bits >> order.index("unknown")) & 1) == 0
     for i, a in enumerate(order):
         for j in range(i + 1, len(order)):

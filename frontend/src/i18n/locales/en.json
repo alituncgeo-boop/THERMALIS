@@ -1410,6 +1410,7 @@
       "release_bound_to_other_entry": "The release is bound to a different accepted entry.",
       "record_release_identity_mismatch": "Registry record and release disagree on dataset or version.",
       "release_without_registry_record": "DATA lists a release for this entry that the registry does not record.",
+      "release_problem_unscoped": "An unreadable DATA release cannot be attributed to a dataset, so absence of publication cannot be confirmed",
       "unknown": "The publication evidence is inconsistent."
     },
     "owner_limitations_title": "Owner limitations ({{count}})",

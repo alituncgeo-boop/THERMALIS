@@ -78,6 +78,26 @@ def test_rt_h03_conflicting_or_missing_evidence_is_unverified(releases, code: st
 def test_rt_h03_other_checkpoint_releases_are_ignored() -> None:
     other = _release(checkpoint="CP02", rid="c" * 64)
     assert _d(_entry(pubs=[]), [other])["state"] == "not_published"
+    other_problem = {"problem": "derived_mirror_tampered", "release_ref": "THERMALIS_DERIVED/HEAT_CP02/ISTANBUL@1.0.0"}
+    assert _d(_entry(pubs=[]), [other_problem])["state"] == "not_published"  # başka checkpoint'in sorunu
+
+
+# ---- Codex PR #31 R1: doğrulanamayan yansı "yayımlanmadı" kanıtı değildir ------------------------------------------
+@pytest.mark.parametrize(("problem", "code"), [
+    ({"problem": "derived_mirror_tampered", "release_ref": f"{DS}@1.0.0"}, "release_unverifiable"),   # kanonik kimlik
+    ({"problem": "derived_release_not_synced", "release_ref": None}, "release_problem_unscoped"),      # işaret okunamadı
+    ({"problem": "JSONDecodeError"}, "release_problem_unscoped"),
+    ({"location": "HEAT_CP01\\ISTANBUL\\1.0.0", "problem": "x", "release_ref": None}, "release_unverifiable"),
+])
+def test_unreadable_mirror_without_records_is_unverified_not_unpublished(problem: dict, code: str) -> None:
+    out = _d(_entry(pubs=[]), [problem])
+    assert out["state"] == "unverified" and code in out["mismatches"]
+
+
+def test_canonical_dataset_id_matches_published_naming() -> None:
+    from thermalis.analysis.publication_state import canonical_dataset_id
+
+    assert canonical_dataset_id("HEAT", "CP01", CITY) == DS
 
 
 def test_rt_h06_no_storage_identifiers_in_state() -> None:

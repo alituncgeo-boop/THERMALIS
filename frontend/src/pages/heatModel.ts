@@ -178,7 +178,7 @@ export const PUBLICATION_STATES = [
 
 export const PUBLICATION_MISMATCHES = [
   "data_authority_unavailable", "release_unverifiable", "record_without_release", "release_bound_to_other_entry",
-  "record_release_identity_mismatch", "release_without_registry_record",
+  "record_release_identity_mismatch", "release_without_registry_record", "release_problem_unscoped",
 ] as const;
 
 export const LIMITATION_VERIFICATIONS = ["verified", "sha_mismatch", "record_missing", "unresolvable_ref", "no_decision"] as const;

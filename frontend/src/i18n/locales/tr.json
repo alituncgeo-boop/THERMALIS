@@ -1410,6 +1410,7 @@
       "release_bound_to_other_entry": "Sürüm başka bir kabul girdisine bağlı.",
       "record_release_identity_mismatch": "Kayıt ve sürüm veri kümesi ya da sürüm numarasında uyuşmuyor.",
       "release_without_registry_record": "DATA bu girdi için kayıtta olmayan bir sürüm listeliyor.",
+      "release_problem_unscoped": "Okunamayan bir DATA sürümü hiçbir veri kümesine bağlanamıyor; yayın olmadığı doğrulanamaz",
       "unknown": "Yayın kanıtı tutarsız."
     },
     "owner_limitations_title": "Sahip sınırlılıkları ({{count}})",

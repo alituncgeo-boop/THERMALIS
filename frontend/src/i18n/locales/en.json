@@ -1269,15 +1269,16 @@
     "loading": "Loading the HEAT workspace…",
     "title": "HEAT · {{city}}",
     "refresh": "Refresh",
-    "lead": "Checkpoint status, accepted-result registry, staleness reasons and production jobs. Everything shown is read from recorded run evidence; no results are generated here. Publication is not authorized.",
+    "lead": "Checkpoint status, accepted-result registry, publication state, staleness reasons and production jobs. Everything shown is read from recorded run evidence and the DATA release ledger; no results are generated here.",
     "registry_version": "Registry version {{version}}",
-    "publication_not_authorized": "Publication: not authorized",
+    "publication_authority": "Publication state: {{state}}",
     "stale_offline": "STALE: offline evaluation (DATA sources not verified)",
     "stale_online": "STALE: verified against DATA",
     "checkpoints": "Checkpoints",
     "col_checkpoint": "Checkpoint",
     "col_state": "State",
     "col_stale": "Staleness",
+    "col_publication": "Publication",
     "col_run": "Run",
     "col_mode": "Mode",
     "col_decision": "Owner decision",
@@ -1378,6 +1379,47 @@
     "maps_empty_title": "No production sheets",
     "maps_empty_body": "Sheets are shown only from the separate presentation record of a completed production run. No authorized production run has been made yet.",
     "normalization_status": "Normalization: {{status}}",
-    "compositions": "{{count}} principal compositions"
+    "compositions": "{{count}} principal compositions",
+    "publication_authority_state": {
+      "available": "read from the DATA release ledger",
+      "unavailable": "DATA ledger unavailable — not verified"
+    },
+    "publication_state": {
+      "published_current": "Published (current)",
+      "published_superseded": "Published (superseded)",
+      "published_stale": "Published (stale)",
+      "revoked": "Release revoked",
+      "not_published": "Not published",
+      "unverified": "Not verified",
+      "no_accepted_result": "—",
+      "unknown": "Unknown state"
+    },
+    "publication_title": "Publication",
+    "publication_release": "Release {{version}}",
+    "publication_published_at": "Published at",
+    "publication_access_class": "Access class",
+    "publication_input": "Analysis input",
+    "publication_input_yes": "Authorized (with {{count}} restriction gates)",
+    "publication_input_no": "Not authorized as input",
+    "publication_at_registration": "Registry field at registration (historical, frozen)",
+    "publication_mismatches": "Why not verified",
+    "publication_mismatch": {
+      "data_authority_unavailable": "The DATA release ledger could not be read.",
+      "release_unverifiable": "A release of this checkpoint failed local mirror verification.",
+      "record_without_release": "The registry records a publication that DATA does not list.",
+      "release_bound_to_other_entry": "The release is bound to a different accepted entry.",
+      "record_release_identity_mismatch": "Registry record and release disagree on dataset or version.",
+      "release_without_registry_record": "DATA lists a release for this entry that the registry does not record.",
+      "unknown": "The publication evidence is inconsistent."
+    },
+    "owner_limitations_title": "Owner limitations ({{count}})",
+    "owner_limitations_verification": {
+      "verified": "Decision record verified (SHA-256)",
+      "sha_mismatch": "Decision record does not match its SHA-256",
+      "record_missing": "Decision record not found locally",
+      "unresolvable_ref": "Decision reference cannot be verified",
+      "no_decision": "No owner decision",
+      "unknown": "Verification state unknown"
+    }
   }
 }

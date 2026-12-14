@@ -1269,15 +1269,16 @@
     "loading": "HEAT çalışma alanı yükleniyor…",
     "title": "HEAT · {{city}}",
     "refresh": "Yenile",
-    "lead": "Checkpoint durumu, kabul kaydı, bayatlık gerekçeleri ve üretim işleri. Gösterilen her bilgi kayıtlı yürütme kanıtından okunur; sonuç üretilmez. Yayın yetkisi yoktur.",
+    "lead": "Checkpoint durumu, kabul kaydı, yayın durumu, bayatlık gerekçeleri ve üretim işleri. Gösterilen her bilgi kayıtlı yürütme kanıtından ve DATA sürüm defterinden okunur; sonuç üretilmez.",
     "registry_version": "Kayıt sürümü {{version}}",
-    "publication_not_authorized": "Yayın: yetkilendirilmedi",
+    "publication_authority": "Yayın durumu: {{state}}",
     "stale_offline": "STALE: çevrimdışı değerlendirme (DATA kaynakları doğrulanmadı)",
     "stale_online": "STALE: DATA ile doğrulandı",
     "checkpoints": "Checkpoint'ler",
     "col_checkpoint": "Checkpoint",
     "col_state": "Durum",
     "col_stale": "Bayatlık",
+    "col_publication": "Yayın",
     "col_run": "Yürütme",
     "col_mode": "Kip",
     "col_decision": "Sahip kararı",
@@ -1378,6 +1379,47 @@
     "maps_empty_title": "Üretim paftası yok",
     "maps_empty_body": "Paftalar yalnız tamamlanmış bir üretim yürütmesinin ayrı sunum kaydından gösterilir. Henüz yetkilendirilmiş bir üretim yürütmesi yapılmadı.",
     "normalization_status": "Normalizasyon: {{status}}",
-    "compositions": "{{count}} ana kompozisyon"
+    "compositions": "{{count}} ana kompozisyon",
+    "publication_authority_state": {
+      "available": "DATA sürüm defterinden okunuyor",
+      "unavailable": "DATA defteri okunamadı — doğrulanmadı"
+    },
+    "publication_state": {
+      "published_current": "Yayımlandı (güncel)",
+      "published_superseded": "Yayımlandı (yerini aldı)",
+      "published_stale": "Yayımlandı (bayat)",
+      "revoked": "Sürüm iptal edildi",
+      "not_published": "Yayımlanmadı",
+      "unverified": "Doğrulanmadı",
+      "no_accepted_result": "—",
+      "unknown": "Bilinmeyen durum"
+    },
+    "publication_title": "Yayın",
+    "publication_release": "Sürüm {{version}}",
+    "publication_published_at": "Yayın zamanı",
+    "publication_access_class": "Erişim sınıfı",
+    "publication_input": "Analiz girdisi",
+    "publication_input_yes": "Yetkili ({{count}} kısıt kapısıyla)",
+    "publication_input_no": "Girdi olarak yetkili değil",
+    "publication_at_registration": "Kayıt anındaki alan (tarihsel, dondurulmuş)",
+    "publication_mismatches": "Neden doğrulanmadı",
+    "publication_mismatch": {
+      "data_authority_unavailable": "DATA sürüm defteri okunamadı.",
+      "release_unverifiable": "Bu checkpoint'in bir sürümü yerel yansı doğrulamasından geçmedi.",
+      "record_without_release": "Kayıt bir yayın kaydediyor ancak DATA bu sürümü listelemiyor.",
+      "release_bound_to_other_entry": "Sürüm başka bir kabul girdisine bağlı.",
+      "record_release_identity_mismatch": "Kayıt ve sürüm veri kümesi ya da sürüm numarasında uyuşmuyor.",
+      "release_without_registry_record": "DATA bu girdi için kayıtta olmayan bir sürüm listeliyor.",
+      "unknown": "Yayın kanıtı tutarsız."
+    },
+    "owner_limitations_title": "Sahip sınırlılıkları ({{count}})",
+    "owner_limitations_verification": {
+      "verified": "Karar kaydı doğrulandı (SHA-256)",
+      "sha_mismatch": "Karar kaydı SHA-256 ile uyuşmuyor",
+      "record_missing": "Karar kaydı yerelde bulunamadı",
+      "unresolvable_ref": "Karar başvurusu doğrulanamıyor",
+      "no_decision": "Sahip kararı yok",
+      "unknown": "Doğrulama durumu bilinmiyor"
+    }
   }
 }

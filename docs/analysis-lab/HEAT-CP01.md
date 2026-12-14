@@ -2,7 +2,9 @@
 
 > Sahibi: ANALYSIS LAB. Durum: **sahip tarafından sınırlılıklarla kabul edildi (2026-12-09)** — güncel kayıt
 > `CP01:cp01-20261208T131212Z-b94a6d` (`accepted_with_limitations`, 79 sahne), kapı CP01-G1 ve sınırlılıklar §11'de.
-> Yayın yok (`NOT_PUBLISHED`); R2 yayını, CP02 ve yayın figürleri ayrı sahip yetkisi gerektirir.
+> Yayın: ayrı sahip yetkisiyle RESTRICTED türetilmiş sürüm 1.0.0 olarak yayımlandı (2026-12-12). Kayıttaki
+> `publication_status` alanı kayıt anında dondurulmuş tarihsel değerdir (`NOT_PUBLISHED`); güncel yayın durumu okuma anında
+> türetilir ([EXECUTION.md](EXECUTION.md) §9). Yayın figürleri ayrı sahip yetkisi gerektirir.
 > Otorite: *THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY* CP01 + Ek A (K01) + Ek B. §1–§9 tarihsel karar sırasını korur.
 
 ## 1. Kapsam

@@ -1,7 +1,8 @@
 # THERMALIS DATA — mimari ve güncel işletim durumu
 
 > Yaşayan belge; ayrıntılar konu belgelerindedir ([README.md](README.md)). Bu sayfa "ne uygulanmış, nerede, nasıl
-> doğrulanır" haritasıdır. Sayısal anlık görüntü: **2026-11-30, `main` @ 00520ab** (analiz etiketleri, PR #19).
+> doğrulanır" haritasıdır. Sayısal anlık görüntü: **2026-11-30, `main` @ 00520ab** (analiz etiketleri, PR #19); durum bölümleri (§4 notu, §8a, §10, §11)
+> 2026-12-14'te `main` @ 8b5ec75 ile güncellendi.
 > Güncel değerler için canlı API'yi kullanın.
 
 ## 1. Sorumluluk
@@ -55,7 +56,9 @@ geçmişini ve analiz etiketlerini aynen kurar (test: `tests/test_analysis_tags.
 ## 4. Güncel koleksiyonlar (anlık görüntü, 2026-11-30)
 
 Hepsi İstanbul, sürüm `1.0.0-rc1`, R2'de commit'li, bütünlük PASS, erişim doğrulanmış (`VERIFIED_RETRIEVABLE`),
-kalite `QA_CONDITIONAL`, HEAT ile ilişkili. **Yetkili liste canlı katalogdur.**
+kalite `QA_CONDITIONAL`, HEAT ile ilişkili. **Yetkili liste canlı katalogdur.** 2026-12-14 itibarıyla bulutta 13 commit'li
+kaynak sürüm ve 3 türetilmiş sürüm (§8a) vardır; aşağıdaki tablo 2026-11-30 anlık görüntüsüdür ve güncel listeyi
+yerine geçmez — koleksiyonlar canlı API'den keşfedilir.
 
 | Aile | Tür / biçim | Bileşen | Erişim sınıfı | Paket hazırlık beyanı | Öne çıkan sınırlamalar |
 | --- | --- | --- | --- | --- | --- |
@@ -121,7 +124,7 @@ başına zincir başı; içerik özeti tutmayan girdi uygulanmaz. Fonksiyonlar: 
 `collections_by_analysis`, `history`, `push`. Tanımlı analiz: **HEAT** ("Kentsel Isı Analizi" / "Urban Heat Analysis",
 üst modül `ANALYSIS_LAB`) — 10/10 koleksiyon. Sözleşme: [analysis-lab-integration.md](analysis-lab-integration.md).
 
-## 8a. Türetilmiş bilimsel veri sürümleri (P1: altyapı uygulandı; canlı yayın yok)
+## 8a. Türetilmiş bilimsel veri sürümleri (uygulandı; canlı yayın: HEAT CP00–CP02)
 
 `src/thermalis/cloud/derived.py` + `objectstore/publication.py`. Kabul edilmiş analiz çıktıları için kalıcı, değişmez
 sürüm sözleşmesi; tüm analizler, checkpoint'ler ve şehirler için ortak.
@@ -141,7 +144,11 @@ sürüm sözleşmesi; tüm analizler, checkpoint'ler ve şehirler için ortak.
 | Arayüz (P3) | DATA → Veri kataloğu: **Kaynak Veri / Türetilmiş Veri** bölümlü denetimi (`?view=catalog&kind=derived`; anahtarlar `data.catalog.tabs.*`, `data.derived.*`). Türetilmiş liste yalnız yukarıdaki iki okuma ucunu kullanır: koleksiyon, checkpoint, sürüm (SemVer + kabul sırası `a<N>`), durum rozeti, erişim sınıfı, kapı sayısı, kabul tarihi; doğrulanamayan yansılar gizlenmez, sorun koduyla listelenir. Sürüm ayrıntısı **Genel / Köken / Kapılar / Kabul** sekmeleri ve bileşen sınıfı (bilimsel ürün / arşiv figürü) gösterir. Ayrıntı kaynak `DatasetMetadata` sayfasına değil türetilmiş sekmenin ayrıntı panosuna konur (o sayfa kaynak sürüm modeline bağlıdır). Arayüzde yayın, durum değişikliği veya silme yoktur; bilinmeyen durum `unverified` gösterilir. |
 
 ANALYSIS paket planlayıcı ve `accepted_product` çözücüsü P2'de uygulanmıştır ([analysis-lab-integration.md](analysis-lab-integration.md)).
-Uygulanmadı (ayrı yetki): canlı CP00/CP01 yayını.
+Canlı yayın: HEAT CP00 ve CP01 (2026-12-12) ile CP02 (2026-12-13) RESTRICTED türetilmiş sürüm 1.0.0 olarak, her biri
+ayrı sahip yetkisiyle yayımlandı (durum `authorized_current`). Kabul kaydındaki yayın kayıtları ile bu defter ANALYSIS
+tarafında okuma anında birleştirilir ([analysis-lab/EXECUTION.md](analysis-lab/EXECUTION.md) §9); kimlikler, yetki ve
+depolama ayrıntıları özel kayıtlardadır.
+
 ## 9. Kod haritası
 
 | Yol | İçerik |
@@ -167,11 +174,14 @@ Uygulanmadı (ayrı yetki): canlı CP00/CP01 yayını.
 - Paket hazırlık beyanları `NOT_READY`/`NOT_DECLARED`; THERMALIS bunları yükseltmez.
 - HD08 düşey doğruluğu bağımsız doğrulanmadı; birçok vektör koleksiyonunda zaman kapsamı bilinmiyor.
 - Ortak mekânsal uyumlaştırma (ortak ızgara/CRS) **yok** ve ayrı proje olarak yapılmayacak.
-- Uygulanmadı: Metric Catalog (`contracts/`), türetilmiş ürünlerin canlı yayını (altyapı §8a), RISK ENGINE, 3D CITY ENGINE, INTELLIGENCE.
-  Analiz yürütme kaydı yalnız yerel olarak HEAT CP00 ile uygulandı ([analysis-lab-integration.md](analysis-lab-integration.md) §4).
+- Uygulanmadı: Metric Catalog (`contracts/`), RISK ENGINE, 3D CITY ENGINE, INTELLIGENCE.
+  Analiz yürütme ve kabul kaydı HEAT CP00–CP02 ile uygulandı ([analysis-lab-integration.md](analysis-lab-integration.md) §4); CP03–CP23 çalıştırılmadı.
+- DATA genel bakış toplamları (doğrulanmış yayın sayısı, bayt/nesne) yalnız kaynak sürümleri kapsar; türetilmiş sürümler
+  Veri kataloğunun Türetilmiş Veri bölümündedir.
 
-## 11. Test ve CI taban çizgisi (00520ab)
+## 11. Test ve CI taban çizgisi (8b5ec75, 2026-12-14)
 
-`pixi run test`: 316 geçti, 2 atlandı. `pixi run test-ui`: 21 geçti (çeviri anahtarı eşitliği dahil). CI (`ci.yml`)
+`pixi run test`: 979 geçti, 3 atlandı (Windows; atlananlar ortamsal: iki sembolik bağlantı yetkisi, bir PROJ ızgarası
+kurulu olduğu için eksik-ızgara bayrağı). `pixi run test-ui`: 33 geçti (çeviri anahtarı eşitliği dahil). CI (`ci.yml`)
 Windows + Ubuntu'da test, arayüz testi ve derleme; `main` üzerinde ikisi de başarılı. Canlı R2 testleri (`r2-smoke`,
 `r2-intake-e2e`, `r2-migration-rehearsal`) yalnız elle ve sentetik veriyle çalışır.

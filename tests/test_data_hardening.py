@@ -291,7 +291,16 @@ def test_temporal_model_keeps_meaning_and_unknowns() -> None:
     legacy = {"source": {"temporal_coverage": {"semantics": "observation_period", "start": "1991-01-01", "end": "2020-12-31",
                                                "basis": "data:time"}}}
     e = temporal.entries(legacy)
-    assert e[0]["kind"] == "observation_period" and e[0]["continuity"] == "continuous" and e[0]["status"] == "SOURCE_DATA"
+    # PKG-11 (D1): sınırlar sürekliliği kanıtlamaz — beyan yoksa ``unknown`` (önceden "continuous" çıkarılıyordu)
+    assert e[0]["kind"] == "observation_period" and e[0]["continuity"] == "unknown" and e[0]["status"] == "SOURCE_DATA"
+    declared = {"source": {"temporal_coverage": {**legacy["source"]["temporal_coverage"], "continuity": "discontinuous"}}}
+    assert temporal.entries(declared)[0]["continuity"] == "discontinuous"
+    bogus = {"source": {"temporal_coverage": {**legacy["source"]["temporal_coverage"], "continuity": "mostly"}}}
+    assert temporal.entries(bogus)[0]["continuity"] == "unknown"  # sözlük dışı değer kabul edilmez
+    hd21_like = {"source": {"temporal_coverage": {"semantics": "observation_period", "start": "2017-05-31T22:00:00Z",
+                                                  "end": "2026-08-31T21:00:00Z", "basis": "package record: inventory",
+                                                  "note": "intervening coverage are not inferred"}}}
+    assert temporal.entries(hd21_like)[0]["continuity"] == "unknown"
     assert temporal.entries({"source": {}}) == []
 
 

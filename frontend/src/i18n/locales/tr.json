@@ -27,7 +27,10 @@
   },
   "status": {
     "not_started": "Henüz başlamadı",
-    "no_results": "Analiz sonucu yok"
+    "no_results": "Analiz sonucu yok",
+    "loading": "Yükleniyor…",
+    "unavailable": "Durum alınamadı",
+    "checkpoints_accepted": "{{accepted}}/{{total}} checkpoint kabul edildi"
   },
   "common": {
     "open_workspace": "Çalışma alanını aç",
@@ -1285,6 +1288,7 @@
     "col_job": "İş",
     "col_progress": "İlerleme",
     "stale_count": "Ürün: {{count}}",
+    "stale_not_evaluable": "Değerlendirilemez",
     "cp_state": {
       "unimplemented": "Uygulanmadı",
       "accepted": "Kabul edildi",
@@ -1296,6 +1300,7 @@
     "unimplemented_body": "Yöntem kaydında tanımlı, ancak çalıştırılabilir bir uygulaması yok; sonuç gösterilmez. Önkoşullar: {{prereq}}",
     "prerequisites": "Önkoşullar",
     "execution_modes": "Yürütme kipleri",
+    "execution_none": "LAB'dan çalıştırılamaz",
     "current_acceptance": "Güncel kabul",
     "none": "Yok",
     "entries": "Kayıt girdileri",
@@ -1317,6 +1322,7 @@
     },
     "stale_reasons": "Bayatlık gerekçeleri",
     "stale_note": "Bayatlık kabulü kendiliğinden değiştirmez; yalnız etkilenen ürünler yeniden üretim gerektirir.",
+    "stale_not_evaluable_note": "Bu checkpoint'in sonuç temeli için bayatlık değerlendiricisi yok. Bu, bayatlığın bilinmediği anlamına gelir — sonucun güncel olduğu anlamına gelmez.",
     "stale_code": {
       "method_implementation_changed": "yöntem uygulaması değişti",
       "owner_decision_changed": "sahip kararı değişti",
@@ -1378,6 +1384,9 @@
     "maps_title": "Son atlas paftaları",
     "maps_empty_title": "Üretim paftası yok",
     "maps_empty_body": "Paftalar yalnız tamamlanmış bir üretim yürütmesinin ayrı sunum kaydından gösterilir. Henüz yetkilendirilmiş bir üretim yürütmesi yapılmadı.",
+    "maps_bound_to": "Güncel kabule bağlı: {{entry}} · sunum {{presentation}}",
+    "map_count": "{{count}} harita",
+    "map_qa": "Kartografik QA: {{status}}",
     "normalization_status": "Normalizasyon: {{status}}",
     "compositions": "{{count}} ana kompozisyon",
     "publication_authority_state": {

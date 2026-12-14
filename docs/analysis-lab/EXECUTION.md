@@ -11,7 +11,7 @@ iş deseni DATA'nınkiyle aynıdır (aynı süreçte `threading.Thread` + diske 
 
 | Modül | Görev |
 | --- | --- |
-| `analysis/checkpoints.py` + `heat/resources/checkpoint_implementations.json` | 24 checkpoint'in yöntem kaydı + yalnız **uygulanmış** olanların bildirimi (CP00, CP01): çalıştırıcı, hesap/normalizasyon/paylaşılan modüller, şehir yapılandırma bölümleri, ürünler, ürün başına sahip kararları ve üst ürünler, yürütme kipleri. Önkoşullar yöntem grafiğinin zorunlu kenarlarından türetilir (elle yazılmaz). |
+| `analysis/checkpoints.py` + `heat/resources/checkpoint_implementations.json` | 24 checkpoint'in yöntem kaydı + yalnız **uygulanmış** olanların bildirimi (CP00, CP01; CP02 yalnız okuma tarafı — PKG-02): çalıştırıcı, hesap/normalizasyon/paylaşılan modüller, şehir yapılandırma bölümleri, ürünler, ürün başına sahip kararları ve üst ürünler, yürütme kipleri. Önkoşullar yöntem grafiğinin zorunlu kenarlarından türetilir (elle yazılmaz). |
 | `analysis/accepted.py` | Kabul edilmiş sonuç kaydı (§3). |
 | `analysis/stale.py` + `heat/basis.py` | Ürün düzeyinde bayatlık (§4). |
 | `heat/lifecycle.py` | Initial / Update / Full / Resume, kilit, önkoşul, aday kaydı (§5). |
@@ -204,6 +204,21 @@ verilir (OD-H1; kayıt dosyası değişmez), `publications[]` hedef bilgisi olma
 görünümünde ham `limitations` alanı `registration_notes` adını alır — sahip sınırlılıkları `owner_decision.limitations`
 içindedir ve overview `owner_limitations` ile karar kaydının SHA-256 doğrulamasıyla (`verified` | `sha_mismatch` |
 `record_missing` | `unresolvable_ref` | `no_decision`) gösterilir.
+
+**Veri güdümlü checkpoint yetenekleri (PKG-02).** `overview` her checkpoint için `capabilities`
+(`runs`, `presentation`, `jobs`, `stale_evaluation`) döndürür; bunlar `checkpoint_implementations.json` bildiriminden
+türetilir (sırasıyla `result_discovery`, `presentation.policy`, iş API'sinin kabul ettiği checkpoint + yürütme kipi,
+bildirilmiş `products`). Arayüz checkpoint adına göre dallanmaz. `/runs/{CP}` bildirimdeki `result_discovery.runs_root`
+kökünü okur (bildirimi olmayan → 404). Yeni okumalar:
+`GET /heat/{şehir}/checkpoints/{CP}/presentation` — GÜNCEL kabul girdisinin `origin.presentation_id` kaydı
+(dosya zamanına göre seçim yok; durum `present` | `none` | `missing` | `no_accepted_result` | `not_supported`; harita
+başına `qa_status`, `scientific_acceptance_status`, `publication_eligibility_status` — kartografik QA FAIL gizlenmez) ve
+`GET /heat/{şehir}/presentations/{CP}/{run_id}/{pres_id}/preview/{map_id}?locale=` (aynı manifest/SHA-256 kuralı).
+CP01'e özgü eski yollar geriye uyumluluk için korunur. CP02 okuma tarafında bildirilir: `execution_modes` boştur
+(LAB'dan çalıştırılamaz; iş API'si yalnız `JOB_CHECKPOINTS = ("CP01",)`), `products` yoktur — `cp02_run` temeli için
+ürün düzeyinde bayatlık değerlendiricisi bulunmadığından bayatlık **değerlendirilemez** gösterilir (bayat da güncel de
+sayılmaz). Bildirim CP00/CP01 uygulama kimliğini değiştirmez (test). STALE rozeti yalnız güncel kabul girdisinin
+değerlendirmesini gösterir (aday/eski girdilerin gerekçeleri karışmaz).
 
 ## 10. Depolama tahmini (CP01 İstanbul, 80 sahne)
 

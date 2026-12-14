@@ -620,7 +620,8 @@ def test_v24_api_write_requires_local_channel_and_ids_are_validated(tmp_path, mo
     c = TestClient(A.create_app(watch=False), base_url="http://127.0.0.1")
     r = c.get("/api/analysis/v1/heat/checkpoints")
     cps = {x["id"]: x["status"] for x in r.json()["checkpoints"]}
-    assert cps["CP00"] == cps["CP01"] == "implemented" and cps["CP02"] == "unimplemented"
+    # PKG-02: CP02 okuma tarafında bildirildi (kabul edilmiş sonucu görünür); CP03 ve sonrası uygulanmamış
+    assert cps["CP00"] == cps["CP01"] == cps["CP02"] == "implemented" and cps["CP03"] == "unimplemented"
     assert c.post("/api/analysis/v1/heat/istanbul/jobs", json={"checkpoint": "CP01", "execution": "initial",
                                                                "confirm_production": True}).status_code == 403
     assert c.post("/api/analysis/v1/heat/istanbul/registry/CP01:cp01-20260101T000000Z-abcdef/decision",
@@ -628,12 +629,22 @@ def test_v24_api_write_requires_local_channel_and_ids_are_validated(tmp_path, mo
     assert c.get("/api/analysis/v1/heat/istanbul/runs/CP01/not-a-run").status_code == 400
     assert c.get("/api/analysis/v1/heat/Ist..anbul/overview").status_code == 400
     assert c.get("/api/analysis/v1/heat/istanbul/presentations/cp01-20260101T000000Z-abcdef/pres-zz/preview/m").status_code == 400
-    assert c.get("/api/analysis/v1/heat/istanbul/runs/CP02").status_code == 404
+    assert c.get("/api/analysis/v1/heat/istanbul/runs/CP02").status_code == 200  # veri güdümlü keşif
+    assert c.get("/api/analysis/v1/heat/istanbul/runs/CP03").status_code == 404
+    assert c.get("/api/analysis/v1/heat/istanbul/runs/XX99").status_code == 400
+    # CP02 LAB'dan çalıştırılamaz (iş API'si yalnız CP01)
+    assert c.post("/api/analysis/v1/heat/istanbul/jobs", json={"checkpoint": "CP02", "execution": "initial",
+                                                               "confirm_production": True}).status_code in (403, 422)
     ov = c.get("/api/analysis/v1/heat/istanbul/overview").json()
     # PKG-01: yayın durumu sabit değil, kabul kaydı + DATA defterinden türetilir; kabulsüz checkpoint'te yayın yok
     assert ov["publication"] == {"model": "derived_per_checkpoint", "data_authority": "available"}
     assert ov["active_job"] is None
     assert all(c["publication"]["state"] == "no_accepted_result" for c in ov["checkpoints"])
+    caps = {x["checkpoint"]: x["capabilities"] for x in ov["checkpoints"]}
+    assert caps["CP01"] == {"runs": True, "presentation": True, "jobs": True, "stale_evaluation": True}
+    assert caps["CP02"] == {"runs": True, "presentation": True, "jobs": False, "stale_evaluation": False}
+    assert caps["CP03"] == {"runs": False, "presentation": False, "jobs": False, "stale_evaluation": False}
+    assert c.get("/api/analysis/v1/heat/istanbul/checkpoints/CP02/presentation").json()["state"] == "no_accepted_result"
 
 
 # ---- V25: checkpoint kaydı ------------------------------------------------------------------------------------------
@@ -641,10 +652,10 @@ def test_v24_api_write_requires_local_channel_and_ids_are_validated(tmp_path, mo
 def test_v25_checkpoint_registry_declares_only_implemented_runners():
     r = CheckpointRegistry()
     cps = r.checkpoints()
-    assert len(cps) == 24 and {c["id"] for c in cps if c["status"] == "implemented"} == {"CP00", "CP01"}
+    assert len(cps) == 24 and {c["id"] for c in cps if c["status"] == "implemented"} == {"CP00", "CP01", "CP02"}
     assert r.prerequisites("CP01") == ["CP00"]
     with pytest.raises(CheckpointError) as e:
-        r.require_implemented("CP02")
+        r.require_implemented("CP03")
     assert e.value.code == "checkpoint_not_implemented"
     assert set(r.products("CP01")) == {"CP01.scene_lst", "CP01.observation_support", "CP01.display_normalization",
                                        "CP01.maps"}

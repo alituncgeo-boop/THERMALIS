@@ -583,6 +583,10 @@ export const api = {
     request<HeatJob>(`/analysis/v1/heat/${encodeURIComponent(city)}/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" }),
   heatPresentation: (city: string, runId: string) =>
     request<HeatPresentation>(`/analysis/v1/heat/${encodeURIComponent(city)}/runs/CP01/${encodeURIComponent(runId)}/presentation`),
+  heatCheckpointPresentation: (city: string, cp: string) =>
+    request<HeatPresentation>(`/analysis/v1/heat/${encodeURIComponent(city)}/checkpoints/${encodeURIComponent(cp)}/presentation`),
+  heatCheckpointPreviewUrl: (city: string, cp: string, runId: string, presId: string, mapId: string, locale: string) =>
+    `/api/analysis/v1/heat/${encodeURIComponent(city)}/presentations/${encodeURIComponent(cp)}/${encodeURIComponent(runId)}/${encodeURIComponent(presId)}/preview/${encodeURIComponent(mapId)}?locale=${locale}`,
   heatPreviewUrl: (city: string, runId: string, presId: string, mapId: string, locale: string) =>
     `/api/analysis/v1/heat/${encodeURIComponent(city)}/presentations/${encodeURIComponent(runId)}/${encodeURIComponent(presId)}/preview/${encodeURIComponent(mapId)}?locale=${locale}`,
 };

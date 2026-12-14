@@ -21,6 +21,8 @@ export interface HeatCheckpoint {
   line: string | null;
   prerequisites: string[];
   execution_modes: string[];
+  /** Veri güdümlü yetenekler (bildirimden türetilir; checkpoint adına göre sabit kodlama yok). */
+  capabilities?: CheckpointCapabilities;
   current_entry: string | null;
   entries: HeatEntry[];
   publication: PublicationState;
@@ -57,7 +59,7 @@ export interface StaleEval {
 
 export interface StaleReport {
   offline: boolean;
-  checkpoints: { CP00?: StaleEval; CP01?: StaleEval[] };
+  checkpoints: Record<string, StaleEval | StaleEval[] | undefined>;
 }
 
 export interface HeatPlan {
@@ -87,13 +89,25 @@ export interface HeatJob {
 export interface HeatMapItem {
   map_id: string;
   item: string;
-  validation_status: string;
+  validation_status: string | null;
   qa_status: string | null;
-  locales: string[];
+  scientific_acceptance_status?: string | null;
+  publication_eligibility_status?: string | null;
+  locales: string[] | null;
+}
+
+export interface CheckpointCapabilities {
+  runs: boolean;
+  presentation: boolean;
+  jobs: boolean;
+  stale_evaluation: boolean;
 }
 
 export interface HeatPresentation {
-  state: "none" | "present";
+  state: "none" | "present" | "missing" | "no_accepted_result" | "not_supported";
+  checkpoint?: string;
+  entry_id?: string;
+  run_id?: string;
   presentation_id?: string;
   maps?: HeatMapItem[];
   record?: { normalization?: { status: string; approved_range_degC: number[] }; compositions?: { principal_compositions: number } };
@@ -137,6 +151,31 @@ export function staleProducts(ev: StaleEval | undefined): { product: string; cod
     .filter(([, p]) => p.reasons.length > 0)
     .map(([product, p]) => ({ product, codes: [...new Set(p.reasons.map((r) => r.code))].sort() }))
     .sort((a, b) => a.product.localeCompare(b.product));
+}
+
+/**
+ * Yalnız GÜNCEL kabul girdisinin STALE ürünleri (D-13: eski/aday girdilerin gerekçeleri karıştırılmaz).
+ * Değerlendiricisi olmayan checkpoint ``evaluable: false`` döner (bayat değil, değerlendirilemez).
+ */
+export function currentStale(
+  cp: HeatCheckpoint,
+  report: StaleReport | null | undefined,
+): { evaluable: boolean; products: { product: string; codes: string[] }[] } {
+  if (cp.capabilities && !cp.capabilities.stale_evaluation) return { evaluable: false, products: [] };
+  const raw = report?.checkpoints[cp.checkpoint];
+  const list = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+  const ev = cp.current_entry ? list.find((x) => x.entry_id === cp.current_entry) : undefined;
+  return { evaluable: true, products: staleProducts(ev) };
+}
+
+/** LAB açılış kartı özeti: güncel kabulü olan checkpoint sayısı / toplam (D-07; kayıttan türetilir). */
+export function labSummary(o: HeatOverview | null | undefined): { accepted: number; total: number } | null {
+  if (!o) return null;
+  const accepted = o.checkpoints.filter((c) => {
+    const s = checkpointState(c);
+    return s === "accepted" || s === "accepted_with_limitations";
+  }).length;
+  return { accepted, total: o.checkpoints.length };
 }
 
 export function progressFraction(job: HeatJob | null): number | null {

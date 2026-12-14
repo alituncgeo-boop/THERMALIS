@@ -1,4 +1,5 @@
 import { ArrowLeft, ArrowRight, Box, Layers, MessageSquare, Send, Sparkle } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { EmptyState, StatusPill } from "../components/common";
@@ -6,6 +7,8 @@ import { PageHeader } from "../components/Layout";
 import { RequireProject } from "../components/projects";
 import { DOMAINS } from "../modules";
 import { HeatWorkspace } from "./HeatWorkspace";
+import { labSummary } from "./heatModel";
+import { api } from "../api";
 import { useApp } from "../state";
 
 function useProjectName(): string {
@@ -15,6 +18,21 @@ function useProjectName(): string {
 export function LabPage() {
   const { t } = useTranslation();
   const project = useProjectName();
+  // HEAT kartının durumu kabul kaydından türetilir; okunamazsa "doğrulanamadı" (sahte "başlamadı" yok).
+  const [heat, setHeat] = useState<{ accepted: number; total: number } | "unavailable" | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.heatOverview("istanbul")
+      .then((o) => { if (live) setHeat(labSummary(o)); })
+      .catch(() => { if (live) setHeat("unavailable"); });
+    return () => { live = false; };
+  }, []);
+  const statusOf = (key: string) => {
+    if (key !== "heat") return t("status.not_started");
+    if (heat === null) return t("status.loading");
+    if (heat === "unavailable") return t("status.unavailable");
+    return heat.accepted > 0 ? t("status.checkpoints_accepted", { accepted: heat.accepted, total: heat.total }) : t("status.not_started");
+  };
   return (
     <RequireProject>
       <PageHeader lead="THERMALIS" accent="ANALYSIS LAB" subtitle={t("pages.lab.subtitle", { project })} />
@@ -25,7 +43,7 @@ export function LabPage() {
             <span className="domain-name">{d.label}</span>
             <span className="domain-desc">{t(`domains.${d.key}`)}</span>
             <span className="domain-footer">
-              <StatusPill label={t("status.not_started")} />
+              <StatusPill label={statusOf(d.key)} />
               <span className="open-link">
                 {t("common.open_workspace")} <ArrowRight size={16} aria-hidden />
               </span>

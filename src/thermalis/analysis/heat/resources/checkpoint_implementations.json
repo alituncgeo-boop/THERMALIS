@@ -47,6 +47,25 @@
     "CP01.display_normalization": {"decisions": ["{city}/OD-2", "{city}_cp01/CP01-D2", "{city}_cp01/CP01-D4"], "upstream": ["CP00.domain", "CP01.scene_lst"], "sources": "scene_set"},
     "CP01.maps": {"decisions": ["{city}/OD-2", "{city}_cp01/CP01-D1", "{city}_cp01/CP01-D4"], "upstream": ["CP00.admin_units", "CP00.domain", "CP01.scene_lst", "CP01.observation_support", "CP01.display_normalization"], "sources": "none", "presentation": true}
    }
+  },
+  "CP02": {
+   "implementation_version": "1",
+   "note": "Read-side declaration (PKG-02): makes the accepted CP02 result discoverable in the LAB. No execution from the LAB (execution_modes empty; CP02 production runs through its own CLI under owner decisions). No product-level staleness evaluator exists for the cp02_run basis, so staleness is reported as not evaluable (no products declared here).",
+   "runner": {"module": "thermalis.analysis.heat.cp02", "class": "CP02Run"},
+   "computation_modules": ["cp02.py", "cp02_temporal.py", "cp02_acceptance.py", "spectral_composite.py", "spectral_l2.py", "spectral_validation.py", "pixel_quality.py"],
+   "city_config": "resources/cp02/{city}.json",
+   "city_config_sections": {"include": []},
+   "shared_modules": ["acceptance.py", "data_client.py", "cli.py"],
+   "inputs": {"kind": "data_collection", "roles": ["landsat_l2sp_sr", "landsat_l2sp_st"], "contract": "DATA collection members verified against collection SHA-256; no direct R2 access"},
+   "outputs": {"contract": "thermalis.analysis.heat.result/1", "families": ["CP02.landsat_spectral"], "not_accepted_families": ["CP02.s2_spectral"], "files": ["evidence/", "manifest.json", "run_summary.json"]},
+   "execution_modes": [],
+   "production_modes": ["production"],
+   "validation": {"kind": "acceptance_checks", "file": "evidence/checks.json"},
+   "result_discovery": {"runs_root": "HEAT/{city}/CP02/runs", "index": "runs_index.json", "summary": "run_summary.json"},
+   "presentation": {"capabilities": ["period_support_maps_tr_en", "spectral_period_maps_tr_en"], "policy": "presentation/resources/heat_cp02_presentation.json"},
+   "owner_acceptance": {"source": "accepted_result_registry"},
+   "publication": {"policy": "explicit_owner_authorization_per_release", "state_source": "derived at read time from accepted_result_registry publications[] and the DATA derived-release ledger; never declared here", "restrictions": ["RESTRICTED access class", "no publication without a separate owner authorization per release"]},
+   "staleness": {"evaluator": null, "status": "not_evaluable", "reason": "no product-level basis evaluator for the cp02_run basis kind"}
   }
  }
 }

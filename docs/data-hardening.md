@@ -94,3 +94,14 @@ olarak doğrulanmış anlam değildir. HD01 tipi paket beyanları (`CODED_DOMAIN
   tutulur. Varsayılan datum atanmaz.
 - Katmanlarda `data_availability`: referans coğrafya, birleştirme anahtarı, kapsam sayımları, `missing_semantics =
   NULL_NO_DATA_NOT_ZERO`, `zero_semantics = REAL_OBSERVED_ZERO` ve kapsam sınırlaması. Eksik gözlem sıfır değildir.
+
+## 8. Arşiv üyesi okuyucuları (`thermalis.data.archive_readers`, PKG-10)
+
+`directory_source` sürümlerinin üyeleri (HD04 MODIS/Sentinel-3, HD06 ERA5-HEAT, HD06 ERA5 radyasyonu) biçimlerine göre
+sınıflanır ve gereken çözücü adlandırılır (`geotiff`, `netcdf`). Çözücünün varlığı **yoklanır** (GDAL `GTiff`/`netCDF`/`HDF5`
+sürücüleri, `netCDF4`/`h5netcdf`/`h5py` paketleri), varsayılmaz. `readiness(...)` manifestten aile başına `readable`,
+`requires_decoder:<ad>`, `container_unknown` sayar. ZIP içeriği yalnız paketin kendi belgesiyle bildirilir
+(ör. `SPATIAL_PARTS.json`). AppEEARS MODIS GeoTIFF'leri `read_modis_appeears` ile okunur: değerler kaynak DN'dir; ölçek ve
+ofset uygulanmaz. Bayt getirme `materialize_member` (SHA-256 doğrulamalı) ile yapılır.
+Güncel ortamda NetCDF/HDF5 çözücüsü yoktur. Bu nedenle Sentinel-3, ERA5-HEAT ve ERA5 radyasyonu `requires_decoder:netcdf`
+durumundadır. Bağımlılık ekleme kararı sahiptedir.

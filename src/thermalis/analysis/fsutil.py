@@ -28,20 +28,42 @@ def now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+# Windows: hedef dosya başka bir tanıtıcıda kısa süre açıkken (okuyucu, virüs tarayıcı, dizinleyici) ``os.replace`` ve
+# okuma geçici paylaşım ihlaliyle (PermissionError) başarısız olabilir. Bu geçici durum sınırlı kez yeniden denenir;
+# kalıcı hata yine yükseltilir (sessiz yutma yok).
+SHARING_RETRIES = 8
+SHARING_BACKOFF_S = 0.01
+
+
+def _retry_sharing(fn, *args):
+    for attempt in range(SHARING_RETRIES):
+        try:
+            return fn(*args)
+        except PermissionError:
+            if attempt == SHARING_RETRIES - 1:
+                raise
+            time.sleep(SHARING_BACKOFF_S * (attempt + 1))
+    return None  # pragma: no cover
+
+
 def atomic_write_json(path: Path, data: Any, *, sort_keys: bool = False) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False, sort_keys=sort_keys) + "\n",
                    encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    try:
+        _retry_sharing(os.replace, tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # kalıcı hata: yarım geçici dosya bırakılmaz
+        raise
 
 
 def read_json(path: Path, default: Any = None) -> Any:
     path = Path(path)
     if not path.is_file():
         return default
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(_retry_sharing(path.read_text, "utf-8"))
 
 
 def pid_alive(pid: int) -> bool:

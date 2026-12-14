@@ -19,6 +19,11 @@ thermalis-upload upload <paket>  ──►  incoming/<paket>/...           ◄�
 
 - **Yetkili kayıtlar:** bulut sürümleri için `releases/.../_COMMIT.json` ve `records/*.json`. Yerel yansı ve SQLite
   türetilmiştir; silinirse `pixi run storage cloud-scan` (artımlı) veya tam yeniden kurulum ile geri gelir.
+  Yansıdaki `_COMMIT.json` R2 nesnesinin **aynı baytlarıdır** (yeniden serileştirme yok; satır sonu, boşluk, anahtar
+  sırası ve kodlama korunur); konum kaydı bu baytların `commit_sha256` değerini taşır ve türetilmiş yansı okumasında
+  doğrulanır. Eşitleme sırasında işaret değişirse/kaybolursa yansıtma kapalı-başarısızdır (`commit_changed_during_sync`
+  / `release_not_committed`). PKG-07 öncesi yansılar yeniden serileştirilmiş bayt taşıyabilir (içerik aynı, SHA farklı);
+  bir sonraki tam eşitlemede yeniden yazılırlar — bulut nesneleri değişmez.
 - **Görünürlük:** yalnız commit işareti doğrulanmış sürümler katalogda görünür. Yarım, reddedilmiş veya işaretsiz
   yayınlar hiçbir koşulda "analize hazır" gösterilmez.
 - **Yineleme yok:** aynı sürüm hem yerelde hem bulutta kaydedilmez. Yerel kabul, bulutta işaretli sürümü

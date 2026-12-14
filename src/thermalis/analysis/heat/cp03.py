@@ -58,6 +58,59 @@ def _member(run: Path, manifest: dict[str, Any], rel: str) -> Path:
     return p
 
 
+def listed_gate_cells(analysis_root: Path, entry: dict[str, Any], manifest: dict[str, Any],
+                      products: list[str]) -> dict[str, np.ndarray]:
+    """Kabul kaydındaki SHA bağlı ``exclude_cells`` kapı kayıtlarından ürün başına LİSTELENEN (satır, sütun) hücreleri.
+
+    Kapı etkisi maskeden türetilemez (maske yerel geçersizliği de içerir); bu yüzden doğrudan kayıtlardan okunur —
+    kabul edilmiş raster okuyucusunun uyguladığı aynı kayıtlar ve aynı kapsam kuralı."""
+    import csv
+    import io
+
+    from ...cloud import derived as DD
+    from .. import derived_package as DP
+
+    gates, records, _ = DP.gates_for_entry(Path(analysis_root), entry,
+                                           manifest_paths={f["path"] for f in manifest["files"]})
+    out: dict[str, list[tuple[int, int]]] = {p: [] for p in products}
+    for p in products:
+        for g in DD.gates_for(gates, f"scientific/lst_scene/{p}.tif"):
+            if g["enforcement"] != "exclude_cells":
+                continue
+            raw = records.get(g["cells"]["path"][len("records/"):])
+            if raw is None:
+                raise CP03InputError("gate_record_missing", g.get("id"))
+            out[p] += [(int(r["row"]), int(r["col"])) for r in csv.DictReader(io.StringIO(raw.decode("utf-8")))
+                       if r["product_id"] == p]
+    return {p: np.array(sorted(set(v)), dtype=np.int64).reshape(-1, 2) for p, v in out.items()}
+
+
+def scene_preflight(accepted: np.ma.MaskedArray, path: Path, listed: np.ndarray, tile_rows: int) -> dict[str, Any]:
+    """Kabul edilmiş okuyucu çıktısını yerel geçerlilik + listelenen kapı hücreleriyle uzlaştırır (kapalı başarısızlık).
+
+    Kabul edilmiş geçerlilik TAM OLARAK ``yerel geçerli ∧ ¬listelenen`` olmalıdır; aksi → ret. Kapı muhasebesi ayrı:
+    listelenen hücre, yerel olarak zaten geçersiz listelenen hücre, kapının yeni dışladığı (yerel geçerli) hücre."""
+    data = np.asarray(accepted.data)
+    H, W = data.shape
+    amask = np.ma.getmaskarray(accepted)
+    raw, own_valid = read_valid_window(path, 0, H, W)
+    own_valid = own_valid.reshape(H, W)
+    if not np.array_equal(raw.reshape(H, W), data, equal_nan=np.issubdtype(data.dtype, np.floating)):
+        raise CP03InputError("accepted_reader_values_differ", Path(path).name)
+    lm = np.zeros((H, W), dtype=bool)
+    if len(listed):
+        if (listed[:, 0] < 0).any() or (listed[:, 0] >= H).any() or (listed[:, 1] < 0).any() or (listed[:, 1] >= W).any():
+            raise CP03InputError("gate_cells_out_of_bounds", Path(path).name)
+        lm[listed[:, 0], listed[:, 1]] = True
+    if not np.array_equal(~amask, own_valid & ~lm):
+        raise CP03InputError("accepted_mask_not_native_plus_listed_gate", Path(path).name)
+    digests = [tile_digest(data[r0:min(H, r0 + int(tile_rows))].reshape(-1), ~amask[r0:min(H, r0 + int(tile_rows))].reshape(-1))
+               for r0 in range(0, H, int(tile_rows))]
+    return {"digests": digests, "accepted_valid": int((~amask).sum()),
+            "gate": {"listed": int(lm.sum()), "listed_on_native_invalid": int((lm & ~own_valid).sum()),
+                     "newly_excluded_valid": int((lm & own_valid).sum()), "native_valid": int(own_valid.sum())}}
+
+
 def resolve_inputs(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS,
                    log: Callable[[str], None] = lambda m: None) -> dict[str, Any]:
     """G-IN-1…4 ve alan maskesi. Döner: gözlemler, sahne yolları, kapı hücreleri, alan maskesi, ızgara, kimlikler."""
@@ -86,27 +139,23 @@ def resolve_inputs(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_R
                     "fields": lab["fields"], "issues": list(r.get("issues") or [])})
         regimes.setdefault(lab["regime"], 0)
         regimes[lab["regime"]] += 1
-    lst, q1, q2, gate_cells, digests, valid_counts = {}, {}, {}, {}, {}, {}
+    listed = listed_gate_cells(root, cp01["entry"], cp01["manifest"], [o["product_id"] for o in obs])
+    lst, q1, q2, gate_cells, digests, valid_counts, gate_acct = {}, {}, {}, {}, {}, {}, {}
     for o in obs:
         pid = o["product_id"]
         arr, meta = DP.accepted_raster(root, city_id, "CP01", f"lst_scene/{pid}.tif", analysis_id=ANALYSIS_ID)
         if meta.get("source") != "local":
             raise CP03InputError("upstream_not_local", pid)
-        data = np.asarray(arr.data)
-        amask = np.ma.getmaskarray(arr)
-        # kapı hücreleri: kabul edilmiş okuyucunun maskelediği ama kendi geçerlilik kurallarına göre geçerli hücreler
-        own_invalid = ~np.isfinite(data) if np.issubdtype(data.dtype, np.floating) else np.zeros(data.shape, bool)
-        gm = amask & ~own_invalid
-        gate_cells[pid] = np.argwhere(gm)
-        H = data.shape[0]
-        digests[pid] = [tile_digest(data[r0:min(H, r0 + int(tile_rows))].reshape(-1),
-                                    ~amask[r0:min(H, r0 + int(tile_rows))].reshape(-1))
-                        for r0 in range(0, H, int(tile_rows))]
-        valid_counts[pid] = int((~amask).sum())
         lst[pid] = _member(cp01["run"], cp01["manifest"], f"lst_scene/{pid}.tif")
+        applied = sum(int(g.get("cells", 0)) for g in meta.get("gates_applied") or [])
+        if applied != len(listed[pid]):
+            raise CP03InputError("gate_record_count_mismatch", {"product": pid, "reader": applied, "records": len(listed[pid])})
+        pre = scene_preflight(arr, lst[pid], listed[pid], tile_rows)
+        gate_cells[pid], digests[pid] = listed[pid], pre["digests"]
+        valid_counts[pid], gate_acct[pid] = pre["accepted_valid"], pre["gate"]
         q1[pid] = _member(cp01["run"], cp01["manifest"], f"qa_scene/{pid}_q1_exclusion.tif")
         q2[pid] = _member(cp01["run"], cp01["manifest"], f"qa_scene/{pid}_q2_exclusion.tif")
-        del arr, data, gm, amask, own_invalid
+        del arr
     log(f"[CP03] inputs verified: {len(obs)} scenes")
     cfg = load_city(city_id)["cp01"]
     g = C1.load_cp00_grid(root, city_id, cfg["grid_alias"], run_id=cp00["entry"]["run_id"])
@@ -114,7 +163,7 @@ def resolve_inputs(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_R
     sref = _member(cp00["run"], cp00["manifest"], "spatial_reference.gpkg")
     domain = D.domain_mask(sref, g["grid"], pipeline=D.authorized_pipeline(od2), target_epsg=int(cfg["native_crs_epsg"]))
     return {"obs": obs, "lst": lst, "q1": q1, "q2": q2, "gate_cells": gate_cells, "domain": domain, "grid": g["grid"],
-            "digests": digests, "valid_counts": valid_counts, "tile_rows": int(tile_rows),
+            "digests": digests, "valid_counts": valid_counts, "gate_accounting": gate_acct, "tile_rows": int(tile_rows),
             "regime_counts": regimes, "unknown_regime_products": unknown,
             "identities": {"CP01": {"entry_id": cp01["entry"]["entry_id"], "manifest_sha256": cp01["entry"]["manifest_sha256"],
                                     "state": cp01["entry"]["state"]},
@@ -226,9 +275,21 @@ def _exclusion_window(path: Path, r0: int, h: int, W: int, q0_valid: np.ndarray)
 
 def pilot(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS, homogeneity: dict[str, str] | None = None,
           log: Callable[[str], None] = lambda m: None, max_tiles: int | None = None) -> dict[str, Any]:
-    """Salt okuma pilot: sayımlar ve dağılımlar (dosya yazmaz)."""
-    homogeneity = dict(homogeneity or {})
+    """Salt okuma pilot: sayımlar ve dağılımlar (dosya yazmaz).
+
+    Gerçek girdi sınırında türdeşlik kanıtı YOKTUR: yetkili, sürüme bağlı bir türdeşlik kanıt kaydı tanımlanana kadar
+    çağıranın verdiği her pozitif geçersiz kılma (``homogeneity``) reddedilir — girdiler okunmadan önce. Pozitif
+    kontroller yalnız saf sentetik hesaplarda (:mod:`cp03_temporal`) kullanılır."""
+    if homogeneity:
+        raise CP03InputError("homogeneity_override_not_authorized", sorted(homogeneity))
     inp = resolve_inputs(analysis_root, city_id, tile_rows=tile_rows, log=log)
+    return run_pilot(inp, tile_rows=tile_rows, log=log, max_tiles=max_tiles)
+
+
+def run_pilot(inp: dict[str, Any], *, tile_rows: int = TILE_ROWS, log: Callable[[str], None] = lambda m: None,
+              max_tiles: int | None = None) -> dict[str, Any]:
+    """Doğrulanmış girdilerle pilot hesap. Türdeşlik kanıtı daima boştur (rejimler arası değişim alıkonur)."""
+    homogeneity: dict[str, str] = {}
     obs, grid, domain = inp["obs"], inp["grid"], inp["domain"]
     k03 = R.protocol()["k03"]
     latest = max(o["year"] for o in obs)
@@ -346,7 +407,13 @@ def pilot(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS, homo
                     s["hist"] += np.bincount(idx, minlength=len(DIFF_BINS))
         log(f"[CP03] pilot tile {ti + 1}/{len(tiles)}")
         del q0, ex1, ex2, stacks, per_q
-    gates_total = sum(len(v) for v in inp["gate_cells"].values())
+    ga = inp["gate_accounting"]
+    g1 = {"listed_cells": sum(v["listed"] for v in ga.values()),
+          "scenes_with_listed_cells": sum(1 for v in ga.values() if v["listed"]),
+          "listed_on_native_invalid": sum(v["listed_on_native_invalid"] for v in ga.values()),
+          "newly_excluded_valid_cells": sum(v["newly_excluded_valid"] for v in ga.values()),
+          "scenes_with_newly_excluded": sum(1 for v in ga.values() if v["newly_excluded_valid"]),
+          "source": "SHA-bound gate records of the accepted CP01 entry (not inferred from masks)"}
     return {"schema": "thermalis.analysis.heat.cp03.pilot/1", "identities": inp["identities"],
             "scenes": len(obs), "observations_after_same_date": len(cobs),
             "regime_scene_counts": inp["regime_counts"], "unknown_regime_products": inp["unknown_regime_products"],
@@ -354,7 +421,7 @@ def pilot(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS, homo
             "spacecraft_counts": {s: sum(1 for o in obs if o["spacecraft"] == s) for s in sorted({o["spacecraft"] for o in obs})},
             "aux_period_consistency": {"scenes_with_issues": sum(1 for o in obs if o["issues"]),
                                        "by_regime_aux": sorted({(o["regime"], o["aux_period_by_date"]) for o in obs})},
-            "cp01_g1": {"cells": gates_total, "scenes": sum(1 for v in inp["gate_cells"].values() if len(v))},
+            "cp01_g1": g1, "gate_accounting_by_scene": ga,
             "periods": {pid: {"years": list(d["years"]), "min_complete_seasons": d["min_complete_seasons"]} for pid, d in defs.items()},
             "homogeneity_evidence": homogeneity, "grid": {"width": W, "height": H, "grid_id": grid.grid_id},
             "cell_area_m2": abs(float(grid.cell_width) * float(grid.cell_height)),

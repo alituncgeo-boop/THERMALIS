@@ -538,3 +538,120 @@ def test_f03_reference_month_reports_contributing_years_and_no_month_threshold()
     ref = T.reference_months(T.monthly(st, ob), per["fixed_reference"], regime_order=ORDER)
     assert ref[7]["n_years"][0] == 4 and ref[6]["n_years"][0] == 5 and np.isfinite(ref[7]["value"][0])
     assert PROTO["decisions"]["OD-C9"]["status"] == "PENDING" and PROTO["decisions"]["OD-C10"]["status"] == "PENDING"
+
+# --- R1 ek bulgular: G1 muhasebesi kayıtlardan; gerçek girdi sınırında türdeşlik geçersiz kılma yok --------------
+
+def _accepted_like(path, listed):
+    """Kabul edilmiş okuyucunun çıktısının bağımsız kopyası: yerel geçersizlik ∪ listelenen kapı hücreleri."""
+    a, valid = _accepted_semantics(path)
+    m = ~valid
+    for r, c in listed:
+        m[r, c] = True
+    return np.ma.MaskedArray(a, mask=m)
+
+
+def test_g1_counts_come_from_listed_records_not_masks(tmp_path):
+    from thermalis.analysis.heat import cp03
+    acct = []
+    for k in range(15):
+        a = np.array([[30.0, -9999.0, 31.0, 32.0]], dtype=np.float32)   # sonlu NoData + ayrı sonlu maskeli değer
+        m = np.array([[True, True, False, True]])
+        p = tmp_path / f"s{k}.tif"
+        _tif(p, a, nodata=-9999.0, mask=m)
+        listed = np.array([[0, 3]]) if k == 7 else np.zeros((0, 2), dtype=np.int64)
+        pre = cp03.scene_preflight(_accepted_like(p, listed), p, listed, 128)
+        acct.append(pre["gate"])
+    assert sum(g["listed"] for g in acct) == 1 and sum(1 for g in acct if g["listed"]) == 1
+    assert sum(g["newly_excluded_valid"] for g in acct) == 1 and sum(g["listed_on_native_invalid"] for g in acct) == 0
+
+
+def test_g1_listed_cell_overlapping_native_invalidity_is_distinct(tmp_path):
+    from thermalis.analysis.heat import cp03
+    a = np.array([[30.0, np.nan, 31.0, -9999.0, 33.0]], dtype=np.float32)
+    m = np.array([[True, True, False, True, True]])
+    p = tmp_path / "s.tif"
+    _tif(p, a, nodata=-9999.0, mask=m)
+    listed = np.array([[0, 1], [0, 2], [0, 3], [0, 4]])          # NaN, maskeli, NoData, geçerli
+    g = cp03.scene_preflight(_accepted_like(p, listed), p, listed, 128)["gate"]
+    assert g == {"listed": 4, "listed_on_native_invalid": 3, "newly_excluded_valid": 1, "native_valid": 2}
+
+
+def test_g1_unexplained_accepted_mask_fails_closed(tmp_path):
+    from thermalis.analysis.heat import cp03
+    a = np.array([[30.0, 31.0, 32.0]], dtype=np.float32)
+    p = tmp_path / "s.tif"
+    _tif(p, a, nodata=float("nan"))
+    acc = np.ma.MaskedArray(a, mask=np.array([[False, True, False]]))   # kayıtta olmayan dışlama
+    with pytest.raises(cp03.CP03InputError) as e:
+        cp03.scene_preflight(acc, p, np.zeros((0, 2), dtype=np.int64), 128)
+    assert e.value.code == "accepted_mask_not_native_plus_listed_gate"
+    with pytest.raises(cp03.CP03InputError):
+        cp03.scene_preflight(np.ma.MaskedArray(a, mask=np.zeros(a.shape, bool)), p, np.array([[0, 9]]), 128)
+
+
+def test_pilot_entry_point_refuses_homogeneity_override_before_reading(tmp_path):
+    from thermalis.analysis.heat import cp03
+    with pytest.raises(cp03.CP03InputError) as e:
+        cp03.pilot(tmp_path, "istanbul", homogeneity={"A-B": "PASS", "A-C": "PASS", "B-C": "PASS"})
+    assert e.value.code == "homogeneity_override_not_authorized"
+
+
+def _synthetic_inputs(tmp_path, gate=None):
+    """14 tam JJA yılı (2013–2026), rejim A ≤2022, B 2023, C ≥2024; 1×4 ızgara; isteğe bağlı kapı hücreleri."""
+    from types import SimpleNamespace
+    from thermalis.analysis.heat import cp03
+    gate = gate or {}
+    obs, lst, q1, q2, dig, vc, acct, gc = [], {}, {}, {}, {}, {}, {}, {}
+    for y in range(2013, 2027):
+        for mth in (6, 7, 8):
+            pid = f"P{y}{mth:02d}"
+            reg = "A" if y <= 2022 else ("B" if y == 2023 else "C")
+            a = np.array([[30.0 + 0.3 * (y - 2013), 31.0, 32.0 + 0.1 * mth, 33.0]], dtype=np.float32)
+            p = tmp_path / f"{pid}.tif"
+            _tif(p, a, nodata=float("nan"))
+            e = tmp_path / f"{pid}_x.tif"
+            _tif(e, np.zeros((1, 4), dtype=np.uint8), nodata=255)
+            listed = np.array(gate.get(pid, []), dtype=np.int64).reshape(-1, 2)
+            pre = cp03.scene_preflight(_accepted_like(p, listed), p, listed, 128)
+            obs.append({"product_id": pid, "observation_id": f"L8|{pid}", "date": f"{y}-{mth:02d}-10", "year": y,
+                        "month": mth, "regime": reg, "spacecraft": "LANDSAT_8", "aux_period_by_date": "X",
+                        "fields": {}, "issues": []})
+            lst[pid], q1[pid], q2[pid] = p, e, e
+            dig[pid], vc[pid], acct[pid], gc[pid] = pre["digests"], pre["accepted_valid"], pre["gate"], listed
+    grid = SimpleNamespace(width=4, height=1, grid_id="grid:test", cell_width=30.0, cell_height=-30.0)
+    return {"obs": obs, "lst": lst, "q1": q1, "q2": q2, "gate_cells": gc, "domain": np.ones((1, 4), bool), "grid": grid,
+            "digests": dig, "valid_counts": vc, "gate_accounting": acct, "tile_rows": 128,
+            "regime_counts": {"A": 30, "B": 3, "C": 9}, "unknown_regime_products": [], "identities": {}}
+
+
+def test_run_pilot_withholds_cross_regime_anomaly_and_trend_without_verified_evidence(tmp_path):
+    from thermalis.analysis.heat import cp03
+    out = cp03.run_pilot(_synthetic_inputs(tmp_path))
+    a = out["accumulators"]
+    anom = np.array(list(a["anomaly_reason_counts_Q0"].values())).sum(axis=0)
+    assert anom[T.ANOM_PUBLISHED] == 0 and anom[T.ANOM_CROSS_REGIME_WITHHELD] > 0
+    tr = a["trend_gate_reason_counts_Q0"]
+    assert tr[T.TREND_ELIGIBLE] == 0 and tr[T.TREND_HOMOGENEITY_NOT_DEMONSTRATED] == 4
+    assert out["homogeneity_evidence"] == {}
+    # pozitif kontrol yalnız saf sentetik hesapta: aynı veride çift PASS uygunluğu açar (sınırın işe yaradığının kanıtı)
+    import inspect
+    assert "homogeneity" not in inspect.signature(cp03.run_pilot).parameters
+
+
+def test_run_pilot_g1_accounting_with_native_overlap(tmp_path):
+    from thermalis.analysis.heat import cp03
+    gate = {"P201306": [[0, 1]], "P201507": [[0, 2]], "P202608": [[0, 3]]}
+    inp = _synthetic_inputs(tmp_path, gate)
+    # bir kapı hücresini yerel olarak geçersiz yap (NaN) ve ön uçuşu yeniden kur
+    p = inp["lst"]["P201507"]
+    a = np.array([[30.6, 31.0, np.nan, 33.0]], dtype=np.float32)
+    _tif(p, a, nodata=float("nan"))
+    listed = np.array([[0, 2]])
+    pre = cp03.scene_preflight(_accepted_like(p, listed), p, listed, 128)
+    inp["digests"]["P201507"], inp["gate_accounting"]["P201507"] = pre["digests"], pre["gate"]
+    inp["valid_counts"]["P201507"] = pre["accepted_valid"]
+    out = cp03.run_pilot(inp)
+    g = out["cp01_g1"]
+    assert (g["listed_cells"], g["scenes_with_listed_cells"]) == (3, 3)
+    assert (g["listed_on_native_invalid"], g["newly_excluded_valid_cells"]) == (1, 2)
+    assert out["reader_verification"]["tile_digest_matches"] == 42

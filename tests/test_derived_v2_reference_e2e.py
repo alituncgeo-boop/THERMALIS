@@ -119,6 +119,9 @@ def test_v2_reference_target_corruption_fails_closed(tmp_path: Path) -> None:
              records=_records("1.1.0"))
     target = tmp_path / "bucket" / Path(*fig["key"].split("/"))
     target.chmod(0o600)
-    target.write_bytes(b"tampered")  # yalnız sentetik yerel kova
-    with pytest.raises((D.DerivedError, ChecksumMismatch)):  # SHA doğrulamalı getirme: bozuk hedef asla verilmez
+    original = target.read_bytes()
+    tampered = bytes(b ^ 0xFF for b in original)  # AYNI uzunluk: boyut denetimi değil, yalnız SHA-256 yakalayabilir
+    assert len(tampered) == len(original) == fig["size"] and tampered != original
+    target.write_bytes(tampered)  # yalnız sentetik yerel kova
+    with pytest.raises(ChecksumMismatch):  # SHA doğrulamalı getirme: bozuk hedef asla verilmez (yetki/çözüm hatası sayılmaz)
         D.materialize(author, store, _cache(tmp_path / "c2"), DS, "1.1.0", FIGURE)

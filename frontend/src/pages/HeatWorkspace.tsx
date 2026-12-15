@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { api, ApiError, errorKey } from "../api";
 import { EmptyState, StatusPill } from "../components/common";
 import {
-  checkpointState, codeKey, ENTRY_STATES, JOB_STATES, progressFraction, STALE_CODES, staleProducts,
+  checkpointState, codeKey, ENTRY_STATES, JOB_STATES, LIMITATION_VERIFICATIONS, progressFraction, PUBLICATION_MISMATCHES,
+  PUBLICATION_STATES, publicationTone, STALE_CODES, staleProducts, type PublicationState,
   type HeatCheckpoint, type HeatJob, type HeatOverview, type HeatPlan, type HeatPresentation, type StaleReport,
 } from "./heatModel";
 
@@ -93,7 +94,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         <p className="panel-lead">{t("heat.lead")}</p>
         <div className="chip-row">
           <span className="chip">{t("heat.registry_version", { version: overview.registry_version })}</span>
-          <span className="chip">{t("heat.publication_not_authorized")}</span>
+          <span className="chip">{t("heat.publication_authority", { state: t(`heat.publication_authority_state.${overview.publication.data_authority === "available" ? "available" : "unavailable"}`) })}</span>
           <span className="chip">{t(stale?.offline ? "heat.stale_offline" : "heat.stale_online")}</span>
         </div>
       </div>
@@ -103,7 +104,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
           <h3 className="panel-title">{t("heat.checkpoints")}</h3>
           <div className="table-scroll">
             <table className="data-table compact">
-              <thead><tr><th>{t("heat.col_checkpoint")}</th><th>{t("heat.col_state")}</th><th>{t("heat.col_stale")}</th></tr></thead>
+              <thead><tr><th>{t("heat.col_checkpoint")}</th><th>{t("heat.col_state")}</th><th>{t("heat.col_stale")}</th><th>{t("heat.col_publication")}</th></tr></thead>
               <tbody>
                 {overview.checkpoints.map((c) => {
                   const st = checkpointState(c);
@@ -114,6 +115,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                       <td><strong>{c.checkpoint}</strong> <span className="muted small">{c.title}</span></td>
                       <td><span className="status-pill"><StateIcon state={st} /> {t(`heat.cp_state.${st}`)}</span></td>
                       <td>{sp.length ? <span className="badge badge-warn"><AlertTriangle size={12} aria-hidden /> {t("heat.stale_count", { count: sp.length })}</span> : <span className="muted">—</span>}</td>
+                      <td><PublicationBadge p={c.publication} /></td>
                     </tr>
                   );
                 })}
@@ -133,6 +135,15 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                 <div className="kv-row"><dt>{t("heat.execution_modes")}</dt><dd>{cp.execution_modes.map((m) => t(`heat.execution.${m}`)).join(" · ")}</dd></div>
                 <div className="kv-row"><dt>{t("heat.current_acceptance")}</dt><dd>{cp.current_entry ?? t("heat.none")}</dd></div>
               </dl>
+              <PublicationDetail p={cp.publication} />
+              {cp.owner_limitations && cp.owner_limitations.verification !== "no_decision" && (
+                <details className="heat-limitations" style={{ marginTop: 14 }}>
+                  <summary className="small">{t("heat.owner_limitations_title", { count: cp.owner_limitations.limitations.length })}
+                    {" · "}<span className={cp.owner_limitations.verification === "verified" ? "muted" : "badge badge-warn"}>
+                      {t(codeKey("heat.owner_limitations_verification", cp.owner_limitations.verification, LIMITATION_VERIFICATIONS))}</span></summary>
+                  <ol className="small">{cp.owner_limitations.limitations.map((l, i) => <li key={i}>{l}</li>)}</ol>
+                </details>
+              )}
               <h4 className="small muted" style={{ marginTop: 18 }}>{t("heat.entries")}</h4>
               {cp.entries.length === 0 ? <p className="muted">{t("heat.no_entries")}</p> : (
                 <table className="data-table compact">
@@ -257,5 +268,43 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         </div>
       )}
     </div>
+  );
+}
+
+function PublicationBadge({ p }: { p: PublicationState | undefined }) {
+  const { t } = useTranslation();
+  if (!p || p.state === "no_accepted_result") return <span className="muted">—</span>;
+  const tone = publicationTone(p);
+  const label = t(codeKey("heat.publication_state", p.state, PUBLICATION_STATES));
+  const ver = p.release?.version ? ` · ${p.release.version}` : "";
+  return tone === "warn"
+    ? <span className="badge badge-warn"><AlertTriangle size={12} aria-hidden /> {label}{ver}</span>
+    : <span className={tone === "ok" ? "badge" : "muted"}>{label}{ver}</span>;
+}
+
+/** Yayın ayrıntısı: bilimsel kabul ≠ yayın kaydı ≠ sürüm durumu; çelişkiler gerekçeleriyle gösterilir. */
+function PublicationDetail({ p }: { p: PublicationState | undefined }) {
+  const { t, i18n } = useTranslation();
+  if (!p || p.state === "no_accepted_result") return null;
+  const when = p.release?.committed_at ?? p.records[0]?.published_at ?? null;
+  return (
+    <>
+      <h4 className="small muted" style={{ marginTop: 18 }}>{t("heat.publication_title")}</h4>
+      <dl className="kv">
+        <div className="kv-row"><dt>{t("heat.col_state")}</dt><dd><PublicationBadge p={p} /></dd></div>
+        {p.release && <div className="kv-row"><dt>{t("heat.publication_release", { version: p.release.version })}</dt><dd><code>{p.release.dataset_id}</code></dd></div>}
+        {when && <div className="kv-row"><dt>{t("heat.publication_published_at")}</dt><dd>{new Date(when).toLocaleString(i18n.language === "tr" ? "tr-TR" : "en-GB")}</dd></div>}
+        {p.release?.access_class && <div className="kv-row"><dt>{t("heat.publication_access_class")}</dt><dd>{p.release.access_class}</dd></div>}
+        {p.release && <div className="kv-row"><dt>{t("heat.publication_input")}</dt><dd>{p.release.authorized_input
+          ? t("heat.publication_input_yes", { count: p.release.restriction_gates }) : t("heat.publication_input_no")}</dd></div>}
+        {p.publication_status_at_registration && <div className="kv-row"><dt>{t("heat.publication_at_registration")}</dt><dd><code>{p.publication_status_at_registration}</code></dd></div>}
+      </dl>
+      {p.mismatches.length > 0 && (
+        <>
+          <p className="small muted">{t("heat.publication_mismatches")}</p>
+          <ul className="heat-reasons">{p.mismatches.map((m) => <li key={m}>{t(codeKey("heat.publication_mismatch", m, PUBLICATION_MISMATCHES))}</li>)}</ul>
+        </>
+      )}
+    </>
   );
 }

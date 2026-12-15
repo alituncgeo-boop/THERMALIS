@@ -8,7 +8,8 @@ export interface HeatEntry {
   production_mode: string | null;
   created_at: string;
   owner_decision: { decision: string; decided_by: string; decided_at: string; status?: string } | null;
-  publication_status: string;
+  publication_status_at_registration: string | null;
+  publications: PublicationRecord[];
   stale_flags: unknown[];
   origin: { kind: string; presentation_id?: string } | null;
 }
@@ -22,6 +23,8 @@ export interface HeatCheckpoint {
   execution_modes: string[];
   current_entry: string | null;
   entries: HeatEntry[];
+  publication: PublicationState;
+  owner_limitations: OwnerLimitations | null;
 }
 
 export interface HeatOverview {
@@ -29,7 +32,7 @@ export interface HeatOverview {
   registry_version: number;
   checkpoints: HeatCheckpoint[];
   active_job: HeatJob | null;
-  publication: string;
+  publication: { model: string; data_authority: "available" | "unavailable" };
 }
 
 export interface StaleReason {
@@ -140,4 +143,50 @@ export function progressFraction(job: HeatJob | null): number | null {
   const p = job?.progress;
   if (!p || p.done == null || !p.total) return null;
   return Math.max(0, Math.min(1, p.done / p.total));
+}
+
+/** Yayın kaydı (kabul kaydı ``publications[]``; depolama hedefi API'de yoktur). */
+export interface PublicationRecord {
+  dataset_id: string | null;
+  version: string | null;
+  release_id: string | null;
+  published_at: string | null;
+}
+
+/** Okuma anında türetilen yayın durumu (kabul kaydı + DATA sürüm defteri); sunucu hesaplar, arayüz yalnız gösterir. */
+export interface PublicationState {
+  state: string;
+  records: PublicationRecord[];
+  release: {
+    dataset_id: string; version: string; release_id: string; status: string; committed_at: string | null;
+    access_class: string | null; authorized_input: boolean; restriction_gates: number;
+  } | null;
+  mismatches: string[];
+  authority: "data_ledger" | "unavailable";
+  publication_status_at_registration: string | null;
+}
+
+export interface OwnerLimitations {
+  limitations: string[];
+  verification: string;
+}
+
+export const PUBLICATION_STATES = [
+  "published_current", "published_superseded", "published_stale", "revoked", "not_published", "unverified",
+  "no_accepted_result",
+] as const;
+
+export const PUBLICATION_MISMATCHES = [
+  "data_authority_unavailable", "release_unverifiable", "record_without_release", "release_bound_to_other_entry",
+  "record_release_identity_mismatch", "release_without_registry_record", "release_problem_unscoped",
+] as const;
+
+export const LIMITATION_VERIFICATIONS = ["verified", "sha_mismatch", "record_missing", "unresolvable_ref", "no_decision"] as const;
+
+/** Yayın rozeti tonu: yalnız doğrulanmış güncel yayın "ok"; çelişki/doğrulanamama "warn"; diğerleri nötr. */
+export function publicationTone(p: PublicationState | undefined | null): "ok" | "warn" | "muted" {
+  if (!p) return "warn";
+  if (p.state === "published_current") return "ok";
+  if (p.state === "unverified" || p.state === "revoked" || p.state === "published_stale") return "warn";
+  return "muted";
 }

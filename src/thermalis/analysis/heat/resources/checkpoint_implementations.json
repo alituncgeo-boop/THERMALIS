@@ -17,7 +17,7 @@
    "result_discovery": {"runs_root": "HEAT/{city}/CP00/runs", "index": "runs_index.json", "summary": "run_summary.json"},
    "presentation": {"capabilities": []},
    "owner_acceptance": {"source": "closure_record", "closure_dir": "HEAT/{city}/CP00/closure"},
-   "publication": {"status": "NOT_AUTHORIZED", "restrictions": ["RESTRICTED-derived outputs stay local", "no R2 publication without a separate owner authorization"]},
+   "publication": {"policy": "explicit_owner_authorization_per_release", "state_source": "derived at read time from accepted_result_registry publications[] and the DATA derived-release ledger; never declared here", "restrictions": ["RESTRICTED access class", "no publication without a separate owner authorization per release"]},
    "products": {
     "CP00.admin_units": {"decisions": ["{city}/OD-5", "{city}/OD-6", "{city}/OD-7", "{city}/OD-8", "{city}/OD-9"], "upstream": [], "sources": "all"},
     "CP00.domain": {"decisions": ["{city}/OD-4", "{city}/OD-5", "{city}/OD-6", "{city}/OD-8", "{city}/OD-9"], "upstream": [], "sources": "all"},
@@ -40,7 +40,7 @@
    "result_discovery": {"runs_root": "HEAT/{city}/CP01/runs", "index": "runs_index.json", "summary": "run_summary.json"},
    "presentation": {"capabilities": ["lst_scene_map_tr_en", "valid_observation_ratio_map_tr_en"], "policy": "presentation/resources/heat_cp01_presentation.json"},
    "owner_acceptance": {"source": "accepted_result_registry"},
-   "publication": {"status": "NOT_AUTHORIZED", "restrictions": ["RESTRICTED-derived outputs stay local", "no R2 publication without a separate owner authorization"]},
+   "publication": {"policy": "explicit_owner_authorization_per_release", "state_source": "derived at read time from accepted_result_registry publications[] and the DATA derived-release ledger; never declared here", "restrictions": ["RESTRICTED access class", "no publication without a separate owner authorization per release"]},
    "products": {
     "CP01.scene_lst": {"decisions": ["{city}/OD-1", "{city}/OD-3", "{city}_cp01/CP01-D1", "{city}_cp01/CP01-D3", "{city}_cp01/CP01-D5"], "upstream": ["CP00.grids"], "sources": "scenes"},
     "CP01.observation_support": {"decisions": ["{city}/OD-1", "{city}/OD-3", "{city}_cp01/CP01-D2", "{city}_cp01/CP01-D3", "{city}_cp01/CP01-D5"], "upstream": ["CP00.grids", "CP01.scene_lst"], "sources": "scene_set"},

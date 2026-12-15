@@ -1,13 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { checkpointState, codeKey, progressFraction, STALE_CODES, staleProducts, type HeatCheckpoint } from "./heatModel";
+import {
+  checkpointState, codeKey, progressFraction, PUBLICATION_STATES, publicationTone, STALE_CODES, staleProducts,
+  type HeatCheckpoint, type PublicationState,
+} from "./heatModel";
 
 const base: HeatCheckpoint = {
   checkpoint: "CP01", status: "implemented", title: "t", line: "main", prerequisites: ["CP00"],
   execution_modes: [], current_entry: null, entries: [],
+  publication: { state: "no_accepted_result", records: [], release: null, mismatches: [], authority: "data_ledger",
+    publication_status_at_registration: null },
+  owner_limitations: null,
 };
 const entry = (id: string, state: string) => ({
   entry_id: id, checkpoint: "CP01", run_id: "r", state, production_mode: "production", created_at: "",
-  owner_decision: null, publication_status: "NOT_PUBLISHED", stale_flags: [], origin: null,
+  owner_decision: null, publication_status_at_registration: "NOT_PUBLISHED", publications: [], stale_flags: [], origin: null,
 });
 
 describe("heatModel", () => {
@@ -33,6 +39,17 @@ describe("heatModel", () => {
   it("bilinmeyen kod genel anahtara düşer", () => {
     expect(codeKey("heat.stale_code", "owner_decision_changed", STALE_CODES)).toBe("heat.stale_code.owner_decision_changed");
     expect(codeKey("heat.stale_code", "nope", STALE_CODES)).toBe("heat.stale_code.unknown");
+  });
+  it("RT-H04: yayın tonu yalnız doğrulanmış güncel yayında olumlu; çelişki uyarı verir", () => {
+    const p = (state: string): PublicationState => ({ state, records: [], release: null, mismatches: [], authority: "data_ledger",
+      publication_status_at_registration: "NOT_PUBLISHED" });
+    expect(publicationTone(p("published_current"))).toBe("ok");
+    expect(publicationTone(p("unverified"))).toBe("warn");
+    expect(publicationTone(p("revoked"))).toBe("warn");
+    expect(publicationTone(p("not_published"))).toBe("muted");
+    expect(publicationTone(null)).toBe("warn");
+    expect(codeKey("heat.publication_state", "published_current", PUBLICATION_STATES)).toBe("heat.publication_state.published_current");
+    expect(codeKey("heat.publication_state", "NOT_AUTHORIZED", PUBLICATION_STATES)).toBe("heat.publication_state.unknown");
   });
   it("ilerleme oranı yalnız bilinen toplamla", () => {
     expect(progressFraction(null)).toBeNull();

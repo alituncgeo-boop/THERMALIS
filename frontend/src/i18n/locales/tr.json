@@ -424,9 +424,9 @@
         "assets_sub": "+ {{scenes}} uydu sahnesi ({{bands}} sahne varlığı)",
         "temporal": "Belgelenmiş tarih aralığı",
         "verified": "Doğrulanmış yayın",
-        "verified_sub": "bulutta yayımlandı ve SHA-256 ile doğrulandı",
+        "verified_sub": "bulutta yayımlanıp SHA-256 ile doğrulanan kaynak sürümler; türetilmiş sürümler ayrıca listelenir",
         "cloud": "Kalıcı bulut verisi",
-        "cloud_sub": "{{objects}} nesne · {{iec}} · katalogdan türetilmiş",
+        "cloud_sub": "{{objects}} nesne · {{iec}} · yalnız kaynak sürümler",
         "temporal_sub_one": "{{count}} koleksiyonda tarih bilinmiyor",
         "temporal_sub_other": "{{count}} koleksiyonda tarih bilinmiyor",
         "temporal_note": "en erken ve en geç belgelenmiş tarih; sürekli kapsam değildir"

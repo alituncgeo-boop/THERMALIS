@@ -1,0 +1,90 @@
+{
+ "schema": "thermalis.analysis.heat.cp03-protocol/1",
+ "checkpoint": "CP03",
+ "title": "Thermal Time Series",
+ "source": {
+  "master_methodology": "THERMALIS_HEAT_MASTER_SCIENTIFIC_METHODOLOGY (CP03 section: algorithm, K03, T03.1-T03.6)",
+  "specification": "OVERNIGHT-01 report 05 (CP03 implementation specification)",
+  "handoff": "CP03-METHOD-01 (independent reviewer METHOD_CONDITIONAL_PASS for controlled implementation and pilot only)"
+ },
+ "k03": {
+  "note": "Read-only copies of the master methodology K03 candidate criteria. No code path lowers them; data loss never lowers a threshold automatically.",
+  "season_months": [6, 7, 8],
+  "complete_month_rule": "a full summer requires a valid monthly median in each of June, July and August",
+  "periods": {
+   "fixed_reference": {"years": [2022, 2026], "min_complete_seasons": 4, "immutable": true,
+                       "sensitivity": {"min_complete_seasons": 5}},
+   "historical": {"years": [2013, 2026], "min_complete_seasons": 8},
+   "protect_baseline": {"years": [2015, 2024], "min_complete_seasons": 6}
+  },
+  "rolling_reference": {"length_years": 5, "min_complete_seasons": 4,
+                        "note": "separate product identity carrying its own years; never replaces the fixed reference"},
+  "trend": {"min_distinct_years": 10, "endpoint_window_years": 3, "min_valid_years_per_endpoint_window": 1,
+            "scale_per": "decade", "scale_factor": 10},
+  "temporal_p90_min_observations": 30,
+  "unit_min_coverage": 0.8,
+  "automatic_threshold_lowering": false
+ },
+ "decisions": {
+  "OD-C1": {"status": "DECIDED_CONDITIONAL", "value": "Q0 primary; Q1 and Q2 as pre-registered sensitivity products with distinct identities"},
+  "OD-C2": {"status": "DECIDED_CONDITIONAL", "value": "conservative: trend year count and endpoint support count complete-summer years only"},
+  "OD-C3": {"status": "DECIDED_CONDITIONAL", "value": "cross-regime physical anomalies and trends are withheld unless homogeneity between every regime pair involved is demonstrated by a recorded PASS; no such evidence exists by default"},
+  "OD-C4": {"status": "DECIDED_CONDITIONAL", "value": "fixed reference 2022-2026 is immutable and descriptive; its regime mix is recorded; rolling reference is a separate product"},
+  "OD-C5": {"status": "PENDING", "value": "display range for CP03 absolute LST maps follows recorded SCE display decisions; display normalization never clips scientific values"},
+  "OD-C6": {"status": "PENDING", "value": "anomaly palette requires SCE palette QA; no anomaly map is rendered while anomalies are withheld"},
+  "OD-C7": {"status": "DECIDED_CONDITIONAL", "value": "CP03-D stays open (NOT_RUN, BLOCKED_BY_DEPENDENCY) until CP06 is accepted"},
+  "OD-C8": {"status": "DECIDED_CONDITIONAL", "value": "code-only implementation PR and a private pilot are authorized; full production, publication and CP04 are not"},
+  "OD-C9": {"status": "CONDITIONAL_PENDING_FINAL_REVIEW",
+            "conditional_method_response": {"state": "CONDITIONAL_OWNER_AGREEMENT", "source": "Owner response, CP03 OD-C9/C10, 2026-12-14, privately recorded, confirmed in PR #43 comment 7714270909",
+                                            "scope": "same-month reference including valid months of partial summers, under the existing fixed-reference full-summer (K03) gate",
+                                            "condition": "subject to independent final review; not a final or publication authorization"},
+            "final_authorization": null,
+            "blocks": ["anomaly publication"],
+            "basis": ["master CP03 algorithm: A(y,m)=M(y,m)-median_ref(M(y',m)), common-month anomalies",
+                      "master K03: month/area support is to be evaluated in the pilot",
+                      "CP03-METHOD-01 handoff: reconcile and owner-review before scientific publication",
+                      "CP02-METHOD-01 D7/D9 (related precedent only, not an authorization for CP03): K03 support candidates as pre-registered operational criteria; retain observed-count, month, year and regime support"],
+            "value": "monthly anomaly reference support: the implemented reference is the median of valid M(y',m) over the fixed-reference years, gated by the period K03 complete-summer count; the master leaves month-level support to pilot evaluation, so no month-specific minimum is defined here; contributing-year counts are reported; owner review required before any anomaly publication"},
+  "OD-C10": {"status": "CONDITIONAL_PENDING_FINAL_REVIEW",
+             "conditional_method_response": {"state": "CONDITIONAL_OWNER_AGREEMENT", "source": "Owner response, CP03 OD-C9/C10, 2026-12-14, privately recorded, confirmed in PR #43 comment 7714270909",
+                                             "scope": "diagnostic, observation-date weighted temporal P90 with sample and year support reporting",
+                                             "condition": "subject to independent final review; not a final or publication authorization"},
+             "final_authorization": null,
+             "blocks": ["temporal P90 publication"],
+             "basis": ["master CP03 algorithm: temporal P90 from the observed distribution only, with sample and year support",
+                       "master K03: historical P90 >= 30 observations as a diagnostic starting point; no annual temporal P90",
+                       "CP03-METHOD-01 handoff: distinguish spatial and temporal P90; owner-review before scientific publication"],
+             "value": "temporal P90 estimand: observation-date weighted distribution of valid clear-sky observations (not year-balanced); contributing-year count and dominant-year share are reported; owner review required before scientific publication"}
+ },
+ "status_vocabulary": {
+  "K03_ELIGIBLE_DESCRIPTIVE": "a period value whose pixel support meets the K03 count; descriptive and support-limited; mixes processing regimes unless stated; not a publication authorization",
+  "WITHHELD_CROSS_REGIME": "change quantity (anomaly/trend) not released because regime homogeneity is not demonstrated or regime metadata is unknown",
+  "NOT_AUTHORIZED": "no publication or production authorization exists for this product"
+ },
+ "st_regimes": {
+  "fields": ["algorithm_surface_temperature", "mtl_data_source_reanalysis"],
+  "definitions": {
+   "A": {"algorithm_surface_temperature": "st_1.3.0", "mtl_data_source_reanalysis": "GEOS-5 FP-IT"},
+   "B": {"algorithm_surface_temperature": "st_1.5.0", "mtl_data_source_reanalysis": "GEOS-5 FP-IT"},
+   "C": {"algorithm_surface_temperature": "st_1.5.0", "mtl_data_source_reanalysis": "GEOS-5 IT"}
+  },
+  "aliases": {
+   "mtl_data_source_reanalysis": {"GEOS-5FP-IT": "GEOS-5 FP-IT"}
+  },
+  "rule": "exact string match after whitespace trimming and the explicit alias table only; a missing field or no unique match is 'unknown' and is never defaulted"
+ },
+ "observations": {
+  "identity": "CP01 observation identity (spacecraft + WRS path/row + acquisition date + scene-centre time); a repeated identity is refused",
+  "same_date": "valid values of one pixel from scenes acquired on the same date are one observation (pixel median of those values)"
+ },
+ "outputs": {
+  "monthly": "M(y,m) = per-pixel median of valid observations in calendar month m of year y (reused CP02 aggregation)",
+  "annual": "M(y) = median of M(y,6), M(y,7), M(y,8) only where all three exist; partial seasons are support evidence with a separate identity, never a full-season value",
+  "period": "median of the complete-season values in the period, one value per year (equal-year representation); NoData with a reason code below the K03 count",
+  "anomaly": "A(y,m) = M(y,m) - median over fixed-reference years of M(y',m) (same calendar month); computed only where the fixed reference passes K03 and withheld across unvalidated regimes",
+  "temporal_p90": "observed per-pixel distribution of valid observations only where at least 30 valid observations exist; no annual temporal P90",
+  "spatial_p90": "overlap-area weighted P90 over the unit; reported separately from temporal P90",
+  "retrieval_uncertainty": "CP01 ST_QA references are carried; no propagation model is approved, so retrieval uncertainty is reported as NOT_PROPAGATED and is not merged with sampling variability",
+  "native_resolution": "Landsat TIRS thermal data are acquired at 100 m and distributed on a 30 m grid; 30 m cells are not independent thermal measurements"
+ }
+}

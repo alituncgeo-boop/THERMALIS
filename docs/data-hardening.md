@@ -77,7 +77,10 @@ Her tarih anlamıyla ayrı bir girdidir (`temporal_entries`): `observation_perio
 `product_generation_date`, `publication_date`, `validity_period`. Süreklilik: `continuous`, `discontinuous`,
 `selected_acquisitions`, `single_date`, `unknown`. Durum: `SOURCE_DATA`, `SOURCE_DECLARED`, `INFERRED_CORROBORATED`, `UNKNOWN`.
 Kayıt tarihi asla kaynak tarihi yerine konmaz. Eski `temporal_coverage` beyanları ve HD02 koleksiyonları (`first_acquisition`
-→ `acquisition_date`, `selected_acquisitions`) otomatik eşlenir. Katalog kartı, ayrıntı görünümü, `descriptor.temporal.entries`
+→ `acquisition_date`, `selected_acquisitions`) otomatik eşlenir. Süreklilik **çıkarılmaz**: eski beyanda başlangıç–bitiş
+bulunması aradaki kapsamı kanıtlamaz; beyan açık bir `continuity` taşımıyorsa değer `unknown` olur (PKG-11; önceden
+`observation_period` için `continuous` çıkarılıyordu — HD05, HD06 ERA5 meteoroloji ve HD21 bundan etkilenmişti).
+Sürekli/süreksiz kararı yalnız doğrulanmış açık girdi veya metadata düzeltmesiyle (`metadata_revisions`) verilir. Katalog kartı, ayrıntı görünümü, `descriptor.temporal.entries`
 ve `access.temporal` bunları gösterir.
 
 ## 6. GDB domainleri

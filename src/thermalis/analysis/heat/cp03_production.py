@@ -688,13 +688,32 @@ class CP03ProductionRun:
         write_json(self.work / "evidence" / "unit_weights.json", ev)
 
     # ---------------------------------------------------------------------------------------------------------------
+    def _input_binding(self) -> dict[str, Any]:
+        """Sonuç kimliğine bağlanan kabul edilmiş girdi kanıtı (CP03-PROD-AUTH-01 D2 P1).
+
+        Kabul edilmiş CP00/CP01 kayıt kimlikleri (giriş + manifest SHA-256), CP00 sonuç kimlikleri, hesapta kullanılan
+        alan maskesinin parmak izi ve CP01-G1 kapı kayıtlarından listelenen hücrelerin parmak izi. Bunlardan herhangi
+        biri değişirse CP03 sonuç kimliği değişir; aynı girdiler aynı kimliği verir."""
+        dom = np.ascontiguousarray(np.asarray(self.inp["domain"], dtype=bool))
+        gate = {str(p): np.asarray(v, dtype=np.int64).reshape(-1, 2).tolist()
+                for p, v in sorted(self.inp["gate_cells"].items())}
+        ids = self.inp["identities"]
+        return {"accepted_entries": {cp: {"entry_id": ids[cp]["entry_id"], "manifest_sha256": ids[cp]["manifest_sha256"]}
+                                     for cp in ("CP00", "CP01")},
+                "cp00_result_ids": dict(sorted(self.cp00_results.items())),
+                "domain_mask_sha256": fingerprint({"shape": list(dom.shape),
+                                                   "packed": np.packbits(dom.reshape(-1)).tobytes().hex()}),
+                "cp01_g1_listed_cells_sha256": fingerprint(gate)}
+
     def _spec(self, subtask: str, metric: str, params: dict[str, Any], temporal: dict[str, Any]) -> ResultSpec:
+        binding = self._input_binding()
         return ResultSpec(analysis_id=ANALYSIS_ID, checkpoint_id=CHECKPOINT, subtask_id=subtask, metric_id=metric,
                           city_id=self.city_id, quantity="land_surface_temperature", unit="degC",
                           spatial_support="landsat_30m_delivered_grid_cell (nominal TIRS support ~100 m)",
-                          evidence_kind="derived", upstream_result_ids=tuple(self.cp01_scene_results["ids"]),
+                          evidence_kind="derived",
+                          upstream_result_ids=tuple(self.cp01_scene_results["ids"]) + tuple(binding["cp00_result_ids"].values()),
                           method={"protocol_sha256": sha256_file(PROTOCOL_FILE), "production_sha256": sha256_file(PRODUCTION_FILE),
-                                  "homogeneity_evidence": {}},
+                                  "homogeneity_evidence": {}, "accepted_inputs": binding},
                           parameters=params, grid_ref=self.grid.grid_id, crs_ref=self.grid.crs_ref, temporal=temporal,
                           code=self.code, environment=self.env)
 
@@ -804,11 +823,17 @@ class CP03ProductionRun:
             if (ds.RasterXSize, ds.RasterYSize) != (self.grid.width, self.grid.height) or \
                     [float(v) for v in ds.GetGeoTransform()] != [float(v) for v in self.grid.geotransform] or not s.IsSame(gs):
                 geo_bad.append(rel)
-            nd = ds.GetRasterBand(1).GetNoDataValue()
-            if nd is None:
-                geo_bad.append(f"{rel}:nodata")
+            want_nan = self.outputs[rel].get("nodata") == "NaN"
+            for b in range(1, ds.RasterCount + 1):
+                band = ds.GetRasterBand(b)
+                nd = band.GetNoDataValue()
+                ok_nd = nd is not None and (math.isnan(nd) if want_nan else (not math.isnan(nd) and nd == U16_NODATA))
+                if not ok_nd:
+                    geo_bad.append(f"{rel}:nodata:band{b}")
+                    break
+            ovr = any(ds.GetRasterBand(b).GetOverviewCount() for b in range(1, ds.RasterCount + 1))
             ds = None
-            if cog_layout(self.work / rel) != "COG":
+            if cog_layout(self.work / rel) != "COG" or ovr:
                 cog_bad.append(rel)
         add("R01", "every output raster is on the registered grid (size, geotransform, CRS) with declared NoData", not geo_bad, geo_bad)
         add("R02", "every output raster is a lossless COG without overviews", not cog_bad, cog_bad)
@@ -839,14 +864,16 @@ class CP03ProductionRun:
             v = self._read_band("monthly/Q0/monthly_median.tif", i)
             c = self._read_band("monthly/Q0/monthly_obs_count.tif", i)
             if int(np.isfinite(v).sum()) != mon[k]["valid"] or int((c[dom] == 1).sum()) != mon[k]["low_support"] \
-                    or not np.array_equal(np.isfinite(v)[dom], c[dom] > 0) or (np.isfinite(v) & ~dom).any():
+                    or not np.array_equal(np.isfinite(v)[dom], c[dom] > 0) or (np.isfinite(v) & ~dom).any() \
+                    or (c[~dom] != U16_NODATA).any() or (c[dom] == U16_NODATA).any():
                 bad.append(f"monthly:{k}")
         ann = acc["quality"]["Q0"]["annual"]
         for i, y in enumerate(self.years, start=1):
             v = self._read_band("annual/Q0/complete_summer_median.tif", i)
             s = self._read_band("annual/Q0/summer_status.tif", i)
             if int((s[dom] == 2).sum()) != ann[str(y)]["complete"] or int((s[dom] == 1).sum()) != ann[str(y)]["partial"] \
-                    or not np.array_equal(np.isfinite(v), s == 2):
+                    or not np.array_equal(np.isfinite(v), s == 2) or (s[~dom] != U16_NODATA).any() \
+                    or (s[dom] == U16_NODATA).any():
                 bad.append(f"annual:{y}")
         p90 = self._read_band("diagnostics/temporal_p90_historical_Q0.tif", 1)
         if int(np.isfinite(p90).sum()) != acc["temporal_p90_historical_Q0"]["eligible"]:
@@ -966,15 +993,75 @@ class CP03ProductionRun:
 
 
 def verify_run(run: Path) -> dict[str, Any]:
-    """Tamamlanmış yürütmenin manifest bütünlüğü (her dosyanın SHA-256'sı)."""
+    """Tamamlanmış yürütmenin bütünlüğü ve TAMLIĞI (CP03-PROD-AUTH-01 D2 P2).
+
+    Geçerli manifest (şema, yürütme kimliği, boş olmayan dosya listesi, güvenli göreli yollar, her dosyanın SHA-256'sı),
+    listelenmiş ve tutarlı ``run_summary.json``, zorunlu kanıt dosyaları, her sonuç kaydının çıktıları, özetteki her
+    dönem ürünü ile sabit A6/tanı rasterları ve kayıtlı birim ağırlık katmanları manifestte bulunmalıdır. Eksik veya
+    boş envanter, listelenmemiş dosya ya da okunamayan manifest ``ok=False`` verir (kapalı başarısızlık)."""
     run = Path(run)
-    man = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
-    bad = [f["path"] for f in man["files"] if not (run / f["path"]).is_file() or sha256_file(run / f["path"]) != f["sha256"]]
-    listed = {f["path"] for f in man["files"]} | set(FINALIZATION_FILES) - {"run_summary.json"}
-    extra = [p.relative_to(run).as_posix() for p in run.rglob("*") if p.is_file()
-             and p.relative_to(run).as_posix() not in listed]
-    return {"files": len(man["files"]), "integrity_failures": bad, "unlisted_files": extra,
-            "ok": not bad and not extra}
+    problems: list[str] = []
+    res: dict[str, Any] = {"files": 0, "integrity_failures": [], "unlisted_files": [], "missing_expected": [],
+                           "problems": problems, "ok": False}
+
+    def _load(rel: str) -> Any:
+        try:
+            return json.loads((run / rel).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            problems.append(f"unreadable:{rel}")
+            return None
+
+    man = _load("manifest.json")
+    files = man.get("files") if isinstance(man, dict) else None
+    if not isinstance(man, dict) or man.get("schema") != MANIFEST_SCHEMA or man.get("run_id") != run.name:
+        problems.append("manifest_schema_or_run_id")
+    if not isinstance(files, list) or not files:
+        problems.append("manifest_files_empty")
+        files = []
+    entries: dict[str, dict[str, Any]] = {}
+    for f in files:
+        rel = f.get("path") if isinstance(f, dict) else None
+        if not isinstance(rel, str) or not rel or rel.startswith(("/", "\\")) or ".." in Path(rel).parts \
+                or ":" in rel or not isinstance(f.get("sha256"), str) or rel in entries:
+            problems.append(f"manifest_entry_invalid:{rel}")
+            continue
+        entries[rel] = f
+    res["files"] = len(entries)
+    res["integrity_failures"] = bad = [rel for rel, f in entries.items()
+                                       if not (run / rel).is_file() or sha256_file(run / rel) != f["sha256"]]
+    listed = set(entries) | {"manifest.json"}
+    res["unlisted_files"] = [p.relative_to(run).as_posix() for p in run.rglob("*") if p.is_file()
+                             and p.relative_to(run).as_posix() not in listed]
+    expected = {"run_summary.json", "evidence/results.json", "evidence/checks.json", "evidence/aggregate_counts.json",
+                "evidence/inputs.json", "evidence/unit_weights.json", "evidence/value_ranges.json",
+                "monthly/Q0/monthly_median.tif", "monthly/Q0/monthly_obs_count.tif",
+                "annual/Q0/complete_summer_median.tif", "annual/Q0/summer_status.tif",
+                "diagnostics/temporal_p90_historical_Q0.tif"}
+    ok_files = set(entries) - set(bad)
+    summary = _load("run_summary.json") if "run_summary.json" in ok_files else None
+    if not isinstance(summary, dict) or summary.get("schema") != SUMMARY_SCHEMA or summary.get("run_id") != run.name \
+            or not summary.get("products") or not summary.get("result_ids"):
+        problems.append("run_summary_missing_or_invalid")
+        summary = {}
+    for p in summary.get("products") or []:
+        expected |= {f"period/{p.get('quality')}/{p.get('period')}.tif", f"period/{p.get('quality')}/{p.get('period')}_support.tif"}
+    results = _load("evidence/results.json") if "evidence/results.json" in ok_files else None
+    recs = results.get("records") if isinstance(results, dict) and results.get("schema") == RESULTS_SCHEMA else None
+    if not recs:
+        problems.append("results_missing_or_empty")
+        recs = []
+    expected |= {o.get("path") for r in recs for o in (r.get("outputs") or [])}
+    if summary and sorted(r.get("result_id") for r in recs) != sorted(summary.get("result_ids") or []):
+        problems.append("summary_result_ids_differ_from_records")
+    weights = _load("evidence/unit_weights.json") if "evidence/unit_weights.json" in ok_files else None
+    layers = (weights or {}).get("layers") if isinstance(weights, dict) else None
+    if not layers:
+        problems.append("unit_weight_layers_missing")
+    expected |= {v.get("file") for v in (layers or {}).values()}
+    res["missing_expected"] = missing = sorted(str(x) for x in expected if x not in entries)
+    res["implementation_acceptance"] = summary.get("implementation_acceptance")
+    res["ok"] = not problems and not bad and not res["unlisted_files"] and not missing
+    return res
 
 
 __all__ = ["CP03ProductionRun", "CP03ProductionError", "BandWriter", "cell_overlaps", "unit_weights", "verify_accumulators",

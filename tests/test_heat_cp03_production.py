@@ -279,6 +279,181 @@ def test_tampered_output_fails_manifest_verification(produced, tmp_path):
     assert not r["ok"] and r["integrity_failures"] == ["period/Q0/fixed_reference.tif"] and r["unlisted_files"] == ["unlisted.txt"]
 
 
+def _identity_run(**over) -> P.CP03ProductionRun:
+    """Yalnız kimlik malzemesi için hafif yürütme nesnesi (girdi dosyası okunmaz)."""
+    import copy
+    dom = np.zeros((H, W), bool)
+    dom[:2, :] = True
+    inp = {"domain": dom, "grid": _grid(),
+           "gate_cells": {"P201406": np.array([[0, 3]], np.int64), "P201407": np.empty((0, 2), np.int64)},
+           "identities": {"CP01": {"entry_id": "CP01:test", "manifest_sha256": "1" * 64, "state": "accepted"},
+                          "CP00": {"entry_id": "CP00:test", "manifest_sha256": "2" * 64, "state": "accepted"}}}
+    inp = copy.deepcopy({**inp, **{k: v for k, v in over.items() if k in inp}})
+    run = P.CP03ProductionRun(city_id="istanbul", analysis_root=Path("unused"), log=lambda m: None,
+                              inputs_provider=lambda: inp, allow_dirty_tree=True)
+    run.inp, run.grid = inp, inp["grid"]
+    run.cp01_scene_results = {"ids": list(over.get("scene_ids", ["s:1", "s:2"])), "access": "RESTRICTED"}
+    run.cp00_results = dict(over.get("cp00_results", {"CP00.grid": "cp00:grid:1", "CP00.domain": "cp00:domain:1"}))
+    run.code, run.env = {"sha256": "c" * 64}, {"sha256": "e" * 64}
+    return run
+
+
+def _rid(run: P.CP03ProductionRun) -> str:
+    return run._spec("period_composite", "lst_q0_complete_summer_period_median",
+                     {"product": "A1", "quality": "Q0", "period": "historical", "min_complete_seasons": 8},
+                     {"years": [2013, 2026], "season_months": [6, 7, 8]}).result_id()
+
+
+def test_result_identity_binds_cp00_domain_and_cp01_g1_inputs():
+    """D2 P1: sahne kimlikleri, ızgara, kod, ortam ve parametreler sabitken her bağımsız girdi değişikliği kimliği değiştirir."""
+    base = _rid(_identity_run())
+    assert _rid(_identity_run()) == base                          # aynı girdiler → aynı kimlik
+    dom = np.zeros((H, W), bool); dom[:2, :] = True; dom[1, 5] = False
+    g1 = {"P201406": np.array([[0, 3], [1, 1]], np.int64), "P201407": np.empty((0, 2), np.int64)}
+    ids0 = {"CP01": {"entry_id": "CP01:test", "manifest_sha256": "1" * 64, "state": "accepted"}}
+    variants = {
+        "cp00_domain": _identity_run(domain=dom),
+        "cp00_manifest": _identity_run(identities={**ids0, "CP00": {"entry_id": "CP00:test", "manifest_sha256": "3" * 64,
+                                                                    "state": "accepted"}}),
+        "cp00_entry": _identity_run(identities={**ids0, "CP00": {"entry_id": "CP00:other", "manifest_sha256": "2" * 64,
+                                                                 "state": "accepted"}}),
+        "cp00_result": _identity_run(cp00_results={"CP00.grid": "cp00:grid:1", "CP00.domain": "cp00:domain:2"}),
+        "cp01_g1_gate": _identity_run(gate_cells=g1),
+        "cp01_manifest": _identity_run(identities={"CP00": {"entry_id": "CP00:test", "manifest_sha256": "2" * 64,
+                                                            "state": "accepted"},
+                                                   "CP01": {"entry_id": "CP01:test", "manifest_sha256": "4" * 64,
+                                                            "state": "accepted"}}),
+        "scene_ids": _identity_run(scene_ids=["s:1", "s:3"]),
+    }
+    got = {k: _rid(r) for k, r in variants.items()}
+    assert all(v != base for v in got.values()), got
+    assert len(set(got.values())) == len(got)
+    # registry state label alone is not part of the computation
+    st = _identity_run(identities={"CP00": {"entry_id": "CP00:test", "manifest_sha256": "2" * 64, "state": "accepted_with_limitations"},
+                                   "CP01": {"entry_id": "CP01:test", "manifest_sha256": "1" * 64, "state": "accepted"}})
+    assert _rid(st) == base
+
+
+def test_produced_records_carry_accepted_input_binding(produced):
+    recs = json.loads((produced["dir"] / "evidence/results.json").read_text("utf-8"))["records"]
+    for r in recs:
+        b = r["identity"]["method"]["accepted_inputs"]
+        assert set(b) == {"accepted_entries", "cp00_result_ids", "domain_mask_sha256", "cp01_g1_listed_cells_sha256"}
+        assert b["accepted_entries"]["CP00"]["entry_id"] == "CP00:test"
+
+
+def test_verify_run_rejects_empty_and_incomplete_inventories(produced, tmp_path):
+    import shutil
+    # empty inventory: only manifest.json with no files
+    e = tmp_path / "empty"; e.mkdir()
+    (e / "manifest.json").write_text(json.dumps({"files": []}), encoding="utf-8")
+    r = P.verify_run(e)
+    assert not r["ok"] and "manifest_files_empty" in r["problems"] and "run_summary_missing_or_invalid" in r["problems"]
+    # unreadable manifest
+    u = tmp_path / "unreadable"; u.mkdir()
+    (u / "manifest.json").write_text("{", encoding="utf-8")
+    assert not P.verify_run(u)["ok"]
+    # incomplete inventory: an expected output removed from both disk and manifest (integrity alone would pass)
+    d = tmp_path / "inc" / produced["dir"].name
+    shutil.copytree(produced["dir"], d)
+    assert P.verify_run(d)["ok"]                                  # valid synthetic control
+    man = json.loads((d / "manifest.json").read_text("utf-8"))
+    for rel in ("period/Q0/historical_support.tif", "unit_weights/admin_districts.parquet"):
+        (d / rel).unlink()
+        man["files"] = [f for f in man["files"] if f["path"] != rel]
+    (d / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    r = P.verify_run(d)
+    assert not r["ok"] and not r["integrity_failures"] and not r["unlisted_files"]
+    assert r["missing_expected"] == ["period/Q0/historical_support.tif", "unit_weights/admin_districts.parquet"]
+    # summary removed from the inventory
+    d2 = tmp_path / "nosum" / produced["dir"].name
+    shutil.copytree(produced["dir"], d2)
+    man = json.loads((d2 / "manifest.json").read_text("utf-8"))
+    man["files"] = [f for f in man["files"] if f["path"] != "run_summary.json"]
+    (d2 / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    (d2 / "run_summary.json").unlink()
+    r = P.verify_run(d2)
+    assert not r["ok"] and "run_summary_missing_or_invalid" in r["problems"]
+    # path escaping the run directory
+    d3 = tmp_path / "esc" / produced["dir"].name
+    shutil.copytree(produced["dir"], d3)
+    man = json.loads((d3 / "manifest.json").read_text("utf-8"))
+    man["files"].append({"path": "../outside.txt", "sha256": "0" * 64, "bytes": 0})
+    (d3 / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    assert not P.verify_run(d3)["ok"]
+
+
+@pytest.fixture()
+def readback_copy(produced, tmp_path, monkeypatch):
+    import shutil
+    d = tmp_path / "rb"
+    shutil.copytree(produced["dir"], d)
+    run = produced["run"]
+    monkeypatch.setattr(run, "work", d)
+    base = {c["test_id"]: c["result"] for c in run.readback_checks()}
+    assert base == {"R01": "PASS", "R02": "PASS", "R03": "PASS"}
+    return run, d
+
+
+def _checks(run) -> dict:
+    return {c["test_id"]: c for c in run.readback_checks()}
+
+
+def _recog(path: Path, mutate) -> None:
+    """Dosyayı bellekte değiştirip yeniden kayıpsız COG (genel bakışsız) olarak yazar: yalnız istenen kusur eklenir."""
+    import os
+    from osgeo import gdal
+    gdal.UseExceptions()
+    mem = gdal.Translate("", str(path), format="MEM")
+    mutate(mem)
+    tmp = path.with_name(path.stem + ".rewrite.tif")
+    gdal.Translate(str(tmp), mem, format="COG", creationOptions=["COMPRESS=DEFLATE", "OVERVIEWS=NONE"])
+    mem = None
+    os.replace(tmp, path)
+
+
+def test_r01_rejects_wrong_declared_nodata(readback_copy):
+    run, d = readback_copy
+
+    def wrong(value):
+        def f(ds):
+            for b in range(1, ds.RasterCount + 1):
+                ds.GetRasterBand(b).SetNoDataValue(value)
+        return f
+    _recog(d / "monthly/Q0/monthly_obs_count.tif", wrong(0.0))
+    _recog(d / "period/Q0/historical.tif", wrong(-9999.0))
+    c = _checks(run)
+    assert c["R01"]["result"] == "FAIL" and c["R02"]["result"] == "PASS"
+    assert any(x.startswith("monthly/Q0/monthly_obs_count.tif:nodata") for x in c["R01"]["actual"])
+    assert any(x.startswith("period/Q0/historical.tif:nodata") for x in c["R01"]["actual"])
+
+
+def test_r02_rejects_unexpected_overviews(readback_copy):
+    from osgeo import gdal
+    run, d = readback_copy
+    rel = "annual/Q0/summer_status.tif"
+    ds = gdal.OpenEx(str(d / rel), gdal.OF_UPDATE, open_options=["IGNORE_COG_LAYOUT_BREAK=YES"])
+    ds.BuildOverviews("NEAREST", [2])
+    ds = None
+    c = _checks(run)
+    assert c["R02"]["result"] == "FAIL" and rel in c["R02"]["actual"]
+
+
+def test_r03_rejects_out_of_domain_monthly_count_of_one(readback_copy):
+    run, d = readback_copy
+
+    def f(ds):
+        b = ds.GetRasterBand(1)
+        a = b.ReadAsArray()
+        assert a[2, 0] == P.U16_NODATA                            # son satır alan dışı
+        a[2, 0] = 1
+        b.WriteArray(a)
+    _recog(d / "monthly/Q0/monthly_obs_count.tif", f)
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL" and any(x.startswith("monthly:") for x in c["R03"]["actual"])
+
+
 def test_thresholds_come_from_protocol_only():
     prod = P.load_production()
     k03 = C3.R.protocol()["k03"]

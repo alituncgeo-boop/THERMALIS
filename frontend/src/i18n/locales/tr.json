@@ -943,6 +943,7 @@
       },
       "result": {
         "busy": "başka bir entegrasyon sürüyor",
+        "stale_lock": "bayat kilit nedeniyle durdu (kilidi alan süreç artık çalışmıyor)",
         "not_configured": "klasör ayarlı değil",
         "incoming_missing": "klasör bulunamadı",
         "error": "tarama hatası"
@@ -962,7 +963,9 @@
         "AWAITING_DIRECT_PUBLICATION": "Doğrudan yayın bekliyor"
       },
       "awaiting_direct_hint": "Bu paket türü klasör izleyicisiyle değil, doğrudan yayınla kaydedilir (thermalis storage publish-collection). Bağdaştırıcı eksik değildir.",
-      "registered_line": "Katalogda {{count}} kayıtlı katman/bileşen"
+      "registered_line": "Katalogda {{count}} kayıtlı katman/bileşen",
+      "stale_lock_detail": "Kilit {{at}} tarihinde {{pid}} numaralı süreç tarafından alındı. Kilit kaldırılana kadar entegrasyon yapılmaz. Kaldırma, operatörün açık kararıdır: önce “thermalis data ingest --lock-status” ile denetleyin, sonra “thermalis data ingest --release-stale-lock” çalıştırın. Kilit asla kendiliğinden kaldırılmaz.",
+      "busy_detail": "Kilit başka bir entegrasyonda (süreç {{pid}}, {{at}} tarihinden beri); sonraki tarama yeniden dener."
     },
     "detail": {
       "record_issues": "Bu sürümde {{count}} eski kayıt sorunu var (tam metadata'da gösterilir; kayıtlar değiştirilmez).",

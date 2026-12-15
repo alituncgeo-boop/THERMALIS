@@ -287,8 +287,12 @@ def pilot(analysis_root: Path, city_id: str, *, tile_rows: int = TILE_ROWS, homo
 
 
 def run_pilot(inp: dict[str, Any], *, tile_rows: int = TILE_ROWS, log: Callable[[str], None] = lambda m: None,
-              max_tiles: int | None = None) -> dict[str, Any]:
-    """Doğrulanmış girdilerle pilot hesap. Türdeşlik kanıtı daima boştur (rejimler arası değişim alıkonur)."""
+              max_tiles: int | None = None, tile_sink: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    """Doğrulanmış girdilerle pilot hesap. Türdeşlik kanıtı daima boştur (rejimler arası değişim alıkonur).
+
+    ``tile_sink`` (üretim yürütücüsü): her karo için, toplayıcıyı besleyen AYNI ara sonuçlarla çağrılır
+    (``r0``, ``h``, alan içi sütunlar ``cols``; alan dışı karoda ``periods`` None). Hesap yolu değişmez; üretim
+    çıktıları ve pilot sayımları tek geçişte aynı dizilerden gelir."""
     homogeneity: dict[str, str] = {}
     obs, grid, domain = inp["obs"], inp["grid"], inp["domain"]
     k03 = R.protocol()["k03"]
@@ -336,6 +340,8 @@ def run_pilot(inp: dict[str, Any], *, tile_rows: int = TILE_ROWS, log: Callable[
         dm = domain[r0:r1].reshape(-1)
         cols = np.flatnonzero(dm)
         if cols.size == 0:
+            if tile_sink is not None:
+                tile_sink({"r0": r0, "h": h, "cols": cols, "periods": None, "caches": None, "p90": None})
             continue
         acc.domain_cells += int(cols.size)
         q0 = full[:, cols]
@@ -343,12 +349,15 @@ def run_pilot(inp: dict[str, Any], *, tile_rows: int = TILE_ROWS, log: Callable[
         del full, ex1f, ex2f
         stacks = {"Q0": q0, "Q1": T.quality_stack(q0, ex1), "Q2": T.quality_stack(q0, ex2)}
         per_q: dict[str, Any] = {}
+        caches: dict[str, Any] = {}
+        p90 = None
         for q, st in stacks.items():
             cst, cob = T.collapse_same_date(st, obs)
             cache: dict[str, Any] = {}
             per = T.periods(cst, cob, defs, cache)
             mm, ss = cache["mm"], cache["ss"]
             per_q[q] = per
+            caches[q] = cache
             a = acc.q[q]
             for pid, r in per.items():
                 e = a["periods"][pid]
@@ -405,8 +414,10 @@ def run_pilot(inp: dict[str, Any], *, tile_rows: int = TILE_ROWS, log: Callable[
                     s["max_abs"] = max(s["max_abs"], float(d.max()))
                     idx = np.minimum(np.floor(d / 0.05).astype(np.int64), len(DIFF_BINS) - 1)
                     s["hist"] += np.bincount(idx, minlength=len(DIFF_BINS))
+        if tile_sink is not None:
+            tile_sink({"r0": r0, "h": h, "cols": cols, "periods": per_q, "caches": caches, "p90": p90})
         log(f"[CP03] pilot tile {ti + 1}/{len(tiles)}")
-        del q0, ex1, ex2, stacks, per_q
+        del q0, ex1, ex2, stacks, per_q, caches
     ga = inp["gate_accounting"]
     g1 = {"listed_cells": sum(v["listed"] for v in ga.values()),
           "scenes_with_listed_cells": sum(1 for v in ga.values() if v["listed"]),

@@ -393,10 +393,62 @@ def verify_accumulators(pilot: Mapping[str, Any], scene_quality: Sequence[Mappin
     defined = sorted(R.protocol()["st_regimes"]["definitions"])
     add("V09", "only defined ST regimes, no unknown", set(regs) <= set(defined) and not pilot["unknown_regime_products"],
         {"regimes": regs})
-    pub_single = sum(v["n_regimes_published"].get("1", 0) for k, v in per.items() if k.startswith("Q0:"))
-    add("V10", "no Q0 published period value comes from a single regime", pub_single == 0,
-        {"single_regime_published": pub_single})
+    v10 = regime_consistency(pilot)
+    add("V10", "regime information of every published period value is valid (at least one defined regime, no unknown-regime "
+               "observation), consistent with the source scenes of the period, and usage restrictions are preserved "
+               "(no homogeneity evidence, so cross-regime anomaly/trend stay withheld); single- and multi-regime "
+               "K03-eligible descriptive values are both valid", v10["ok"], v10)
     return {"all_pass": all(c["status"] == "PASS" for c in checks), "checks": checks, "periods": per}
+
+
+def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
+    """V10 (sahip kararı 2026-12-16): rejim bilgisinin geçerliliği, kaynakla tutarlılığı ve kullanım kısıtlarının korunması.
+
+    Çok rejimlilik ZORUNLU DEĞİLDİR: K03'ü karşılayan tek rejimli betimsel değer geçerlidir; rejim bileşimi yalnız
+    tanısal olarak raporlanır. Her nitelik düzeyi ve dönem için reddedilenler: rejimsiz yayımlanan değer, tanımlı rejim
+    sayısını aşan rejim sayısı, histogram toplamı ≠ yayımlanan, ``unknown`` rejimden gözlem, dönemin kaynak sahnelerinde
+    bulunmayan bir rejimden gözlem veya dönem kaynağındaki rejim sayısını aşan rejim sayısı, gözlemsiz yayımlanan
+    değer. Kısıt: türdeşlik kanıtı boş olmalıdır (rejimler arası anomali/eğilim alıkonur); tanımsız rejim → ret."""
+    defined = set(R.protocol()["st_regimes"]["definitions"])
+    a = pilot["accumulators"]
+    rby = {int(y): set(rs) for y, rs in (pilot.get("regime_by_year") or {}).items()}
+    problems: list[str] = []
+    composition: dict[str, Any] = {}
+    undefined = sorted({r for rs in rby.values() for r in rs} - defined)
+    if undefined or pilot.get("unknown_regime_products"):
+        problems.append(f"source:undefined_or_unknown_regime:{undefined}")
+    if pilot.get("homogeneity_evidence"):
+        problems.append("restriction:homogeneity_evidence_present (cross-regime anomaly/trend would not stay withheld)")
+    for q in C3.QUALITY_LEVELS:
+        for pid, e in a["quality"][q]["periods"].items():
+            key = f"{q}:{pid}"
+            yrs = (pilot.get("periods") or {}).get(pid, {}).get("years")
+            if not yrs:
+                problems.append(f"{key}:period_years_missing")
+                continue
+            src = set().union(*[rby.get(y, set()) for y in range(int(yrs[0]), int(yrs[1]) + 1)])
+            hist = [int(x) for x in e["n_regimes_published_hist"]]
+            obs = {r: int(n) for r, n in e["regime_obs_published"].items()}
+            pub = int(e["published"])
+            if sum(hist) != pub:
+                problems.append(f"{key}:regime_histogram_sum_differs_from_published")
+            if hist and hist[0]:
+                problems.append(f"{key}:published_without_regime")
+            if any(hist[i] for i in range(len(defined) + 1, len(hist))):
+                problems.append(f"{key}:more_regimes_than_defined")
+            if any(hist[i] for i in range(len(src) + 1, len(hist))):
+                problems.append(f"{key}:more_regimes_than_period_source")
+            if obs.get(R.UNKNOWN, 0):
+                problems.append(f"{key}:unknown_regime_observations_on_published")
+            foreign = sorted(r for r, n in obs.items() if n and r != R.UNKNOWN and r not in src)
+            if foreign:
+                problems.append(f"{key}:observations_from_regime_absent_in_period_source:{foreign}")
+            if pub and sum(n for r, n in obs.items() if r != R.UNKNOWN) < pub:
+                problems.append(f"{key}:published_values_without_observations")
+            composition[key] = {"published": pub, "single_regime": hist[1] if len(hist) > 1 else 0,
+                                "multi_regime": sum(hist[2:]), "source_regimes": sorted(src)}
+    return {"ok": not problems, "problems": problems, "composition_diagnostic": composition,
+            "rule": "multi-regime support is not required; composition is diagnostic only"}
 
 
 def compare_with_reference(prod: Mapping[str, Any], ref: Mapping[str, Any]) -> dict[str, Any]:

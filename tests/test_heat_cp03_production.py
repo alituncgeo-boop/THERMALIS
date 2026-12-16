@@ -64,7 +64,8 @@ def _value(y: int, m: int, r: int, c: int) -> float:
     return 30.0 + 0.3 * (y - 2013) + 0.5 * c + 0.1 * m + r
 
 
-def _inputs(tmp: Path, tile_rows: int = 2) -> dict:
+def _inputs(tmp: Path, tile_rows: int = 2, blank_from: dict | None = None) -> dict:
+    """``blank_from``: {(satır, sütun): yıl} — o yıldan itibaren hücre geçersiz (ör. yalnız A rejimi yılları kalır)."""
     obs, lst, q1, q2, dig, vc, acct, gc = [], {}, {}, {}, {}, {}, {}, {}
     for y in range(2013, 2027):
         for mth in (6, 7, 8):
@@ -73,6 +74,9 @@ def _inputs(tmp: Path, tile_rows: int = 2) -> dict:
             a = np.array([[_value(y, mth, r, c) for c in range(W)] for r in range(H)], dtype=np.float32)
             if y in (2015, 2016) and mth == 7:
                 a[1, 2] = np.nan                    # eksik ay → o yıllar bu hücrede kısmi yaz
+            for (br, bc), by in (blank_from or {}).items():
+                if y >= by:
+                    a[br, bc] = np.nan
             p = tmp / f"{pid}.tif"
             _tif(p, a, float("nan"))
             ex1 = np.zeros((H, W), np.uint8)
@@ -452,6 +456,96 @@ def test_r03_rejects_out_of_domain_monthly_count_of_one(readback_copy):
     c = _checks(run)
     assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
     assert c["R03"]["result"] == "FAIL" and any(x.startswith("monthly:") for x in c["R03"]["actual"])
+
+
+def _comp(v10: dict, quality: str = "Q0") -> tuple[int, int]:
+    c = [x for k, x in v10["composition_diagnostic"].items() if k.startswith(f"{quality}:")]
+    return sum(x["single_regime"] for x in c), sum(x["multi_regime"] for x in c)
+
+
+@pytest.fixture(scope="module")
+def mixed_pilot(tmp_path_factory):
+    """Hücre (0,0) 2023'ten itibaren gözlemsiz: tarihsel (10 tam A yazı ≥ 8) ve PROTECT (8 tam A yazı ≥ 6) K03'ü
+    YALNIZ A rejimiyle karşılar; diğer hücreler çok rejimli. Codex bulgusu 4937462528'in senaryosu."""
+    inp = _inputs(tmp_path_factory.mktemp("mixed"), blank_from={(0, 0): 2023})
+    return C3.run_pilot(inp, tile_rows=2)
+
+
+@pytest.fixture(scope="module")
+def single_pilot(tmp_path_factory):
+    inp = _inputs(tmp_path_factory.mktemp("single"))
+    for o in inp["obs"]:
+        o["regime"] = "A"
+    inp["regime_counts"] = {"A": len(inp["obs"])}
+    return C3.run_pilot(inp, tile_rows=2)
+
+
+def test_v10_accepts_multi_regime_descriptive_values(produced):
+    v = P.regime_consistency(produced["run"].pilot)
+    assert v["ok"], v["problems"]
+    assert _comp(v)[1] > 0
+    assert v["composition_diagnostic"]["Q0:fixed_reference"]["source_regimes"] == ["A", "B", "C"]
+
+
+def test_v10_accepts_k03_eligible_single_regime_values_among_multi_regime(mixed_pilot, produced):
+    """Sahip kararı 2026-12-16: V10 zorunlu kalır ama çok rejimlilik istemez; K03'ü tek rejimle karşılayan betimsel
+    değer yalnız tek rejimli olduğu için reddedilmez. K03 eşikleri ve türdeşlik/anomali/eğilim kısıtları değişmez."""
+    v = P.regime_consistency(mixed_pilot)
+    assert v["ok"], v["problems"]
+    comp = v["composition_diagnostic"]
+    for pid in ("historical", "protect_baseline"):
+        assert comp[f"Q0:{pid}"]["single_regime"] == 1 and comp[f"Q0:{pid}"]["multi_regime"] > 0
+    assert comp["Q0:fixed_reference"]["single_regime"] == 0      # 2022 tek yaz < 4 → K03 sağlanmaz, yayımlanmaz
+    assert mixed_pilot["periods"]["historical"]["min_complete_seasons"] == 8
+    assert mixed_pilot["periods"]["protect_baseline"]["min_complete_seasons"] == 6
+    assert mixed_pilot["homogeneity_evidence"] == {}
+    recs = json.loads((produced["dir"] / "evidence/results.json").read_text("utf-8"))["records"]
+    for r in recs:
+        dr = r["downstream_restrictions"]
+        assert dr["anomaly_permitted"] is False and dr["trend_permitted"] is False
+        assert dr["physical_change_inference_permitted"] is False and dr["homogeneity_evidence"] == {}
+
+
+def test_v10_accepts_single_regime_only_descriptive_values(single_pilot):
+    v = P.regime_consistency(single_pilot)
+    assert v["ok"], v["problems"]
+    single, multi = _comp(v)
+    assert single > 0 and multi == 0
+    assert all(x["published"] == x["single_regime"] for x in v["composition_diagnostic"].values())
+
+
+@pytest.mark.parametrize("mutate, problem", [
+    (lambda p: p["accumulators"]["quality"]["Q0"]["periods"]["historical"]["n_regimes_published_hist"].__setitem__(0, 1)
+     or p["accumulators"]["quality"]["Q0"]["periods"]["historical"]["n_regimes_published_hist"].__setitem__(
+         3, p["accumulators"]["quality"]["Q0"]["periods"]["historical"]["n_regimes_published_hist"][3] - 1),
+     "Q0:historical:published_without_regime"),
+    (lambda p: p["accumulators"]["quality"]["Q0"]["periods"]["historical"]["n_regimes_published_hist"].__setitem__(1, 5),
+     "Q0:historical:regime_histogram_sum_differs_from_published"),
+    (lambda p: p["accumulators"]["quality"]["Q0"]["periods"]["historical"]["regime_obs_published"].__setitem__("unknown", 2),
+     "Q0:historical:unknown_regime_observations_on_published"),
+    (lambda p: p["accumulators"]["quality"]["Q0"]["periods"]["protect_baseline"]["regime_obs_published"].__setitem__("C", 4),
+     "single:Q0:protect_baseline:observations_from_regime_absent_in_period_source:['C']"),
+    (lambda p: p["accumulators"]["quality"]["Q0"]["periods"]["protect_baseline"]["n_regimes_published_hist"].__setitem__(2, 1)
+     or p["accumulators"]["quality"]["Q0"]["periods"]["protect_baseline"]["n_regimes_published_hist"].__setitem__(
+         1, p["accumulators"]["quality"]["Q0"]["periods"]["protect_baseline"]["n_regimes_published_hist"][1] - 1),
+     "single:Q0:protect_baseline:more_regimes_than_period_source"),
+    (lambda p: p["accumulators"]["quality"]["Q0"]["periods"]["historical"]["regime_obs_published"].update(
+        {"A": 0, "B": 0, "C": 0}), "Q0:historical:published_values_without_observations"),
+    (lambda p: p["regime_by_year"].__setitem__("2014", ["A", "Z"]), "source:undefined_or_unknown_regime:['Z']"),
+    (lambda p: p.__setitem__("unknown_regime_products", ["P201306"]), "source:undefined_or_unknown_regime:[]"),
+    (lambda p: p.__setitem__("homogeneity_evidence", {"A|B": "accepted"}),
+     "restriction:homogeneity_evidence_present (cross-regime anomaly/trend would not stay withheld)"),
+])
+def test_v10_rejects_invalid_regime_information(produced, single_pilot, mutate, problem):
+    import copy
+    base = produced["run"].pilot
+    if problem.startswith("single:"):
+        base, problem = single_pilot, problem[len("single:"):]
+    pil = copy.deepcopy(base)
+    assert P.regime_consistency(pil)["ok"]
+    mutate(pil)
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and problem in v["problems"], v["problems"]
 
 
 def test_thresholds_come_from_protocol_only():

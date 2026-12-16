@@ -92,6 +92,12 @@ bağımsız teknik kabulüne ve tüm önkoşullara bağlı (D3). Kayıt girdisi,
   P04 kayıtlı pilotla birebir toplu sayım karşılaştırması (`--reference-pilot`), R01 ızgara/CRS/NoData, R02 COG, R03
   raster geri okuma = toplu sayımlar ve alan dışı tam NoData, P05 eşikler = protokol, P06 engelli ürün yok, P07 git,
   P08 ağırlıklar, P09 yayın/kayıt yok.
+- V10 (sahip kararı 2026-12-16, zorunlu): yayımlanan her dönem değerinin rejim bilgisi geçerli (en az bir tanımlı
+  rejim, `unknown` gözlem yok, histogram = yayımlanan), dönemin kaynak sahneleriyle tutarlı (kaynakta olmayan rejim veya
+  kaynaktan fazla rejim yok) ve kısıtlar korunmuş (türdeşlik kanıtı boş → rejimler arası anomali/eğilim alıkonur).
+  Çok rejimlilik ZORUNLU DEĞİLDİR: K03'ü tek rejimle karşılayan betimsel değer geçerlidir; bileşim yalnız tanısaldır.
+  `verify` eksik/boş envanteri reddeder; sonuç kimliği kabul edilmiş CP00/CP01 girdilerine, alan maskesine ve
+  CP01-G1 hücrelerine bağlıdır.
 - Komutlar: `pixi run analysis heat cp03 run --reference-pilot <json>`, `pixi run analysis heat cp03 present --run
   <RUN_ID>`, `pixi run analysis heat cp03 verify --run <RUN_ID>`.
 

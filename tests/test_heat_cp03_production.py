@@ -587,3 +587,93 @@ def test_presentation_specs_fixed_display_range_and_validate(produced, tmp_path)
     assert built["out_of_display_range"]["Q0:historical"]["above_display_max"] == 1
     for s in specs:
         validate_map_spec(s)
+
+
+def _refresh_manifest(d: Path, rels) -> None:
+    man = json.loads((d / "manifest.json").read_text("utf-8"))
+    for f in man["files"]:
+        if f["path"] in rels:
+            f["sha256"] = sha256_file(d / f["path"])
+            f["bytes"] = (d / f["path"]).stat().st_size
+    (d / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+
+
+def test_input_identity_drift_is_rejected(monkeypatch):
+    run = _identity_run()
+    good = {"entry": {"entry_id": "CP01:test", "manifest_sha256": "1" * 64}}
+    monkeypatch.setattr(C3, "_entry", lambda *a, **k: good)
+    assert run._pinned_entry("CP01") is good
+    for bad in ({"entry": {"entry_id": "CP01:other", "manifest_sha256": "1" * 64}},
+                {"entry": {"entry_id": "CP01:test", "manifest_sha256": "9" * 64}}, {"entry": None}):
+        monkeypatch.setattr(C3, "_entry", lambda *a, _b=bad, **k: _b)
+        with pytest.raises(P.CP03ProductionError) as e:
+            run._pinned_entry("CP01")
+        assert e.value.code == "input_identity_drift"
+
+
+def test_r03_rejects_out_of_domain_count_in_any_support_band(readback_copy):
+    run, d = readback_copy
+    idx = P.SUPPORT_LAYERS.index("n_obs") + 1
+
+    def f(ds):
+        b = ds.GetRasterBand(idx)
+        a = b.ReadAsArray()
+        assert a[2, 0] == P.U16_NODATA
+        a[2, 0] = 1
+        b.WriteArray(a)
+    _recog(d / "period/Q0/historical_support.tif", f)
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL" and "Q0:historical:support:n_obs" in c["R03"]["actual"]
+
+
+def test_p08_rejects_undefined_closure_of_empty_unit(readback_copy, monkeypatch):
+    import copy
+    run, d = readback_copy
+    monkeypatch.setattr(run, "checks", run.checks)
+    monkeypatch.setattr(run, "value_ranges", run.value_ranges)
+    ev = copy.deepcopy(run.weights_ev)
+    ev["layers"]["admin_districts"]["units"].append(
+        {"unit_id": "EMPTY", "polygon_area_m2": 0.0, "weight_sum_m2": 0.0, "outside_grid_m2": 0.0, "n_cells": 0,
+         "n_interior_cells": 0, "closure_rel_error": None, "max_cell_weight_m2": None})
+    monkeypatch.setattr(run, "weights_ev", ev)
+    run.stage_validation()
+    p08 = next(c for c in run.checks if c["test_id"] == "P08")
+    assert p08["result"] == "FAIL" and p08["actual"]["undefined_closure_units"]["admin_districts"] == ["EMPTY"]
+
+
+def test_verify_run_rejects_joint_removal_of_a4(produced, tmp_path):
+    import shutil
+    d = tmp_path / "a4" / produced["dir"].name
+    shutil.copytree(produced["dir"], d)
+    s = json.loads((d / "run_summary.json").read_text("utf-8"))
+    res = json.loads((d / "evidence/results.json").read_text("utf-8"))
+    a4 = [r for r in res["records"] if r["identity"]["parameters"].get("product") == "A4"]
+    assert len(a4) == 1
+    res["records"] = [r for r in res["records"] if r not in a4]
+    s["products"] = [p for p in s["products"] if p["product"] != "A4"]
+    s["result_ids"] = [i for i in s["result_ids"] if i != a4[0]["result_id"]]
+    (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
+    (d / "evidence/results.json").write_text(json.dumps(res), encoding="utf-8")
+    gone = ("period/Q0/historical.tif", "period/Q0/historical_support.tif")
+    for rel in gone:
+        (d / rel).unlink()
+    man = json.loads((d / "manifest.json").read_text("utf-8"))
+    man["files"] = [f for f in man["files"] if f["path"] not in gone]
+    (d / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    _refresh_manifest(d, {"run_summary.json", "evidence/results.json"})
+    r = P.verify_run(d)
+    assert not r["ok"] and not r["integrity_failures"] and "required_products_mismatch" in r["problems"]
+    assert set(gone) <= set(r["missing_expected"])
+
+
+def test_verify_run_malformed_products_do_not_raise(produced, tmp_path):
+    import shutil
+    d = tmp_path / "null-products" / produced["dir"].name
+    shutil.copytree(produced["dir"], d)
+    s = json.loads((d / "run_summary.json").read_text("utf-8"))
+    s["products"] = [None]
+    (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
+    _refresh_manifest(d, {"run_summary.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "products_malformed" in r["problems"]

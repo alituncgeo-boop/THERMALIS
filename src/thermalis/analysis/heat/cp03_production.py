@@ -511,6 +511,17 @@ class CP03ProductionRun:
         self.writers: dict[str, BandWriter] = {}
         self.outputs: dict[str, dict[str, Any]] = {}
 
+    def _pinned_entry(self, cp: str) -> dict[str, Any]:
+        """Kabul edilmiş kaydı yeniden çözer; ilk girdi çözümündeki kimlikle (entry_id + manifest SHA-256) eşleşmelidir."""
+        e = C3._entry(self.analysis_root, self.city_id, cp)
+        ent = e.get("entry") if isinstance(e, dict) else None
+        want = (self.inp.get("identities") or {}).get(cp)
+        if not isinstance(ent, dict) or not isinstance(want, dict) or not ent.get("entry_id") \
+                or not ent.get("manifest_sha256") or ent.get("entry_id") != want.get("entry_id") \
+                or ent.get("manifest_sha256") != want.get("manifest_sha256"):
+            raise CP03ProductionError("input_identity_drift", cp)
+        return e
+
     # ---------------------------------------------------------------------------------------------------------------
     def _index(self, state: str, info: dict[str, Any]) -> None:
         p = self.out_root / "runs_index.json"
@@ -594,7 +605,7 @@ class CP03ProductionRun:
         self.cp01_scene_results = self._cp01_scene_results()
         self.cp00_results: dict[str, str] = {}
         if self.inputs_provider is None:
-            e0 = C3._entry(self.analysis_root, self.city_id, "CP00")
+            e0 = self._pinned_entry("CP00")
             r0 = json.loads(C3._member(e0["run"], e0["manifest"], "evidence/results.json").read_text(encoding="utf-8"))["records"]
             self.cp00_results = {f"CP00.{x['identity']['subtask_id']}": x["result_id"] for x in r0}
         tags ={"THERMALIS_CHECKPOINT": CHECKPOINT, "THERMALIS_RUN_ID": self.run_id, "THERMALIS_GRID": self.grid.grid_id,
@@ -630,7 +641,7 @@ class CP03ProductionRun:
     def _cp01_scene_results(self) -> dict[str, Any]:
         if self.inputs_provider is not None:
             return {"ids": [], "access": "RESTRICTED"}
-        e = C3._entry(self.analysis_root, self.city_id, "CP01")
+        e = self._pinned_entry("CP01")
         recs = json.loads(C3._member(e["run"], e["manifest"], "evidence/results.json").read_text(encoding="utf-8"))["records"]
         want = {o["product_id"] for o in self.inp["obs"]}
         ids, access = [], set()
@@ -721,7 +732,7 @@ class CP03ProductionRun:
             from . import domain as D
             from .acceptance import load_owner_decisions
             from .cp00 import load_city
-            cp00 = C3._entry(self.analysis_root, self.city_id, "CP00")
+            cp00 = self._pinned_entry("CP00")
             od2 = (load_owner_decisions(self.city_id).get("decisions") or {}).get("OD-2") or {}
             src = {"path": C3._member(cp00["run"], cp00["manifest"], "spatial_reference.gpkg"),
                    "pipeline": D.authorized_pipeline(od2),
@@ -906,6 +917,10 @@ class CP03ProductionRun:
             if rh != list(e["reason"]) or nh != list(e["n_complete_hist"]) or (reason[~dom] != U16_NODATA).any() \
                     or (reason[dom] == U16_NODATA).any():
                 bad.append(f"{q}:{pid}:support")
+            for k, name in enumerate(SUPPORT_LAYERS, start=1):
+                sb = self._read_band(f"period/{q}/{pid}_support.tif", k)
+                if (sb[~dom] != U16_NODATA).any() or (sb[dom] == U16_NODATA).any():
+                    bad.append(f"{q}:{pid}:support:{name}")
             vv = v[fin]
             ranges[f"{q}:{pid}"] = {"min": float(vv.min()) if vv.size else None, "max": float(vv.max()) if vv.size else None,
                                      "below_display_min": int((vv < lo).sum()), "above_display_max": int((vv > hi).sum()),
@@ -951,7 +966,7 @@ class CP03ProductionRun:
         add("P02", "every tile of every scene matched the accepted reader digest", tiles * pil["scenes"],
             pil["reader_verification"]["tile_digest_matches"], pil["reader_verification"]["tile_digest_matches"] == tiles * pil["scenes"])
         if self.inputs_provider is None:
-            e = C3._entry(self.analysis_root, self.city_id, "CP01")
+            e = self._pinned_entry("CP01")
             import csv
             sq = list(csv.DictReader(C3._member(e["run"], e["manifest"], "tables/scene_quality.csv").open(encoding="utf-8")))
             v = verify_accumulators(pil, sq)
@@ -990,10 +1005,20 @@ class CP03ProductionRun:
             git, "PASS" if (git.get("commit") and git.get("analysis_package_dirty") is False) else
             ("NOT_APPLICABLE" if self.mode == "test" else "FAIL"))
         wq = {k: v["qa"] for k, v in self.weights_ev["layers"].items()}
-        ok_w = all(q["weights_positive"] and q["max_weight_le_cell_area"] and (q["max_closure_rel_error"] or 0) <= 1e-6
-                   and q.get("domain_cells_without_weight", 0) == 0 for q in wq.values())
-        add("P08", "unit weights: positive, at most one cell area, per-unit area closure <= 1e-6, every domain cell weighted",
-            "PASS", wq, ok_w)
+        want_layers = list(self.production["unit_weights"]["layers"])
+
+        def _bad_closure(u: Any) -> bool:
+            c = u.get("closure_rel_error") if isinstance(u, dict) else None
+            return isinstance(c, bool) or not isinstance(c, (int, float)) or not math.isfinite(c)
+
+        undefined = {k: [str(u.get("unit_id")) if isinstance(u, dict) else "?" for u in v["units"] if _bad_closure(u)]
+                     for k, v in self.weights_ev["layers"].items()}
+        ok_w = set(wq) == set(want_layers) and all(v["units"] for v in self.weights_ev["layers"].values()) \
+            and not any(undefined.values()) \
+            and all(q["weights_positive"] and q["max_weight_le_cell_area"] and (q["max_closure_rel_error"] or 0) <= 1e-6
+                    and q.get("domain_cells_without_weight", 0) == 0 for q in wq.values())
+        add("P08", "unit weights: positive, at most one cell area, defined per-unit area closure <= 1e-6, every domain cell weighted",
+            "PASS", {"qa": wq, "undefined_closure_units": undefined}, ok_w)
         add("P09", "no unit statistic, anomaly map, registry entry or publication is produced", "none",
             {"unit_statistics": "NOT_PRODUCED (B7)", "registry": "NOT_REGISTERED", "publication": "NOT_AUTHORIZED"}, True)
         self.checks = checks
@@ -1092,24 +1117,85 @@ def verify_run(run: Path) -> dict[str, Any]:
     ok_files = set(entries) - set(bad)
     summary = _load("run_summary.json") if "run_summary.json" in ok_files else None
     if not isinstance(summary, dict) or summary.get("schema") != SUMMARY_SCHEMA or summary.get("run_id") != run.name \
-            or not summary.get("products") or not summary.get("result_ids"):
+            or not isinstance(summary.get("products"), list) or not summary.get("products") \
+            or not isinstance(summary.get("result_ids"), list) or not summary.get("result_ids"):
         problems.append("run_summary_missing_or_invalid")
         summary = {}
+    try:
+        prod_c = load_production()
+        roll = int(R.protocol()["k03"]["rolling_reference"]["length_years"])
+        required = [(c, prod_c["products"][c]["quality"], prod_c["products"][c]["period"]) for c in ("A1", "A2", "A3", "A4", "A5")]
+        required += [("A8", prod_c["products"]["A8"]["quality"], str(pid)) for pid in prod_c["products"]["A8"]["periods"]]
+        req_layers = [str(x) for x in prod_c["unit_weights"]["layers"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        problems.append("production_contract_unreadable")
+        required, req_layers, roll = [], [], 0
+
+    def _norm(code: str, period: str) -> str:
+        m = re.fullmatch(r"rolling_reference_(\d{4})_(\d{4})", period)
+        if code != "A3":
+            return period
+        return "rolling_reference" if m and int(m[2]) - int(m[1]) + 1 == roll else "invalid_rolling_period"
+
+    def _key(d: Any) -> tuple[str, str, str] | None:
+        if isinstance(d, dict) and all(isinstance(d.get(k), str) for k in ("product", "quality", "period")):
+            return (d["product"], d["quality"], _norm(d["product"], d["period"]))
+        return None
+
+    actual: dict[tuple[str, str, str], str] = {}
+    got = []
     for p in summary.get("products") or []:
-        expected |= {f"period/{p.get('quality')}/{p.get('period')}.tif", f"period/{p.get('quality')}/{p.get('period')}_support.tif"}
+        k = _key(p)
+        if k is None:
+            problems.append("products_malformed")
+            continue
+        got.append(k)
+        actual[k] = p["period"]
+    if summary and sorted(got) != sorted(required):
+        problems.append("required_products_mismatch")
+    for k in required:
+        per = actual.get(k, k[2])
+        expected |= {f"period/{k[1]}/{per}.tif", f"period/{k[1]}/{per}_support.tif"}
     results = _load("evidence/results.json") if "evidence/results.json" in ok_files else None
     recs = results.get("records") if isinstance(results, dict) and results.get("schema") == RESULTS_SCHEMA else None
-    if not recs:
+    if not isinstance(recs, list) or not recs:
         problems.append("results_missing_or_empty")
         recs = []
-    expected |= {o.get("path") for r in recs for o in (r.get("outputs") or [])}
-    if summary and sorted(r.get("result_id") for r in recs) != sorted(summary.get("result_ids") or []):
+    rec_keys, subs = [], []
+    for r in recs:
+        if not isinstance(r, dict):
+            problems.append("results_malformed")
+            continue
+        ident = r.get("identity") if isinstance(r.get("identity"), dict) else {}
+        prm = ident.get("parameters") if isinstance(ident.get("parameters"), dict) else {}
+        k = _key(prm) if ident.get("subtask_id") == "period_composite" else None
+        if k is not None:
+            rec_keys.append(k)
+            if actual.get(k) != prm["period"]:
+                problems.append("summary_record_period_mismatch")
+        else:
+            subs.append(str(ident.get("subtask_id")) if ident.get("subtask_id") != "period_composite" else "malformed")
+        outs = r.get("outputs")
+        for o in outs if isinstance(outs, list) and outs else [None]:
+            if isinstance(o, dict) and isinstance(o.get("path"), str):
+                expected.add(o["path"])
+            else:
+                problems.append("result_output_malformed")
+    if recs and (sorted(rec_keys) != sorted(required) or sorted(subs) != ["annual_summer", "monthly_median"]):
+        problems.append("required_results_mismatch")
+    ids = [r.get("result_id") for r in recs if isinstance(r, dict)]
+    if summary and (not all(isinstance(x, str) and x for x in ids + summary["result_ids"])
+                    or len(set(ids)) != len(ids) or sorted(ids) != sorted(summary["result_ids"])):
         problems.append("summary_result_ids_differ_from_records")
     weights = _load("evidence/unit_weights.json") if "evidence/unit_weights.json" in ok_files else None
-    layers = (weights or {}).get("layers") if isinstance(weights, dict) else None
-    if not layers:
-        problems.append("unit_weight_layers_missing")
-    expected |= {v.get("file") for v in (layers or {}).values()}
+    layers = weights.get("layers") if isinstance(weights, dict) else None
+    if not isinstance(layers, dict) or set(layers) != set(req_layers):
+        problems.append("unit_weight_layers_mismatch")
+    else:
+        for name, v in layers.items():
+            if not isinstance(v, dict) or v.get("file") != f"unit_weights/{name}.parquet":
+                problems.append(f"unit_weight_layer_invalid:{name}")
+    expected |= {f"unit_weights/{n}.parquet" for n in req_layers}
     res["missing_expected"] = missing = sorted(str(x) for x in expected if x not in entries)
     res["implementation_acceptance"] = summary.get("implementation_acceptance")
     res["ok"] = not problems and not bad and not res["unlisted_files"] and not missing

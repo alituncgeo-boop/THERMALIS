@@ -445,6 +445,10 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
                 problems.append(f"{key}:observations_from_regime_absent_in_period_source:{foreign}")
             if pub and sum(n for r, n in obs.items() if r != R.UNKNOWN) < pub:
                 problems.append(f"{key}:published_values_without_observations")
+            seen_regimes = sum(1 for r, n in obs.items() if n and r != R.UNKNOWN)
+            if any(hist[i] for i in range(seen_regimes + 1, len(hist))) \
+                    or sum(i * c for i, c in enumerate(hist)) > sum(n for r, n in obs.items() if r != R.UNKNOWN):
+                problems.append(f"{key}:regime_histogram_exceeds_observed_regimes")
             composition[key] = {"published": pub, "single_regime": hist[1] if len(hist) > 1 else 0,
                                 "multi_regime": sum(hist[2:]), "source_regimes": sorted(src)}
     return {"ok": not problems, "problems": problems, "composition_diagnostic": composition,
@@ -921,6 +925,8 @@ class CP03ProductionRun:
                 sb = self._read_band(f"period/{q}/{pid}_support.tif", k)
                 if (sb[~dom] != U16_NODATA).any() or (sb[dom] == U16_NODATA).any():
                     bad.append(f"{q}:{pid}:support:{name}")
+            if (self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index("n_obs_regime_unknown") + 1)[fin & dom] != 0).any():
+                bad.append(f"{q}:{pid}:regime_unknown_observations")
             vv = v[fin]
             ranges[f"{q}:{pid}"] = {"min": float(vv.min()) if vv.size else None, "max": float(vv.max()) if vv.size else None,
                                      "below_display_min": int((vv < lo).sum()), "above_display_max": int((vv > hi).sum()),
@@ -1161,6 +1167,7 @@ def verify_run(run: Path) -> dict[str, Any]:
     if not isinstance(recs, list) or not recs:
         problems.append("results_missing_or_empty")
         recs = []
+    allowed = {x for x in expected if x.startswith(("period/", "monthly/", "annual/"))}
     rec_keys, subs = [], []
     for r in recs:
         if not isinstance(r, dict):
@@ -1178,7 +1185,8 @@ def verify_run(run: Path) -> dict[str, Any]:
         outs = r.get("outputs")
         for o in outs if isinstance(outs, list) and outs else [None]:
             if isinstance(o, dict) and isinstance(o.get("path"), str):
-                expected.add(o["path"])
+                if o["path"] not in allowed:
+                    problems.append(f"result_output_unauthorized:{o['path']}")
             else:
                 problems.append("result_output_malformed")
     if recs and (sorted(rec_keys) != sorted(required) or sorted(subs) != ["annual_summer", "monthly_median"]):

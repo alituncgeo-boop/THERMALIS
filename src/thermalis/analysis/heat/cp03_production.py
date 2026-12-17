@@ -446,9 +446,17 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
             if pub and sum(n for r, n in obs.items() if r != R.UNKNOWN) < pub:
                 problems.append(f"{key}:published_values_without_observations")
             seen_regimes = sum(1 for r, n in obs.items() if n and r != R.UNKNOWN)
+            obs_def = [n for r, n in obs.items() if r != R.UNKNOWN]
             if any(hist[i] for i in range(seen_regimes + 1, len(hist))) \
-                    or sum(i * c for i, c in enumerate(hist)) > sum(n for r, n in obs.items() if r != R.UNKNOWN):
+                    or sum(i * c for i, c in enumerate(hist)) > sum(obs_def):
                 problems.append(f"{key}:regime_histogram_exceeds_observed_regimes")
+            else:
+                # cells with >= j regimes need j distinct regimes each; one regime covers at most min(N_j, its observations) cells
+                for j in range(2, len(hist)):
+                    nj = sum(hist[j:])
+                    if nj and j * nj > sum(min(nj, n) for n in obs_def):
+                        problems.append(f"{key}:regime_histogram_exceeds_observed_regimes")
+                        break
             composition[key] = {"published": pub, "single_regime": hist[1] if len(hist) > 1 else 0,
                                 "multi_regime": sum(hist[2:]), "source_regimes": sorted(src)}
     return {"ok": not problems, "problems": problems, "composition_diagnostic": composition,
@@ -927,6 +935,16 @@ class CP03ProductionRun:
                     bad.append(f"{q}:{pid}:support:{name}")
             if (self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index("n_obs_regime_unknown") + 1)[fin & dom] != 0).any():
                 bad.append(f"{q}:{pid}:regime_unknown_observations")
+            pm = fin & dom
+            seen_n = sum((self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index(nm) + 1) > 0).astype(np.int64)
+                         for nm in ("n_obs_regime_A", "n_obs_regime_B", "n_obs_regime_C"))
+            nrg = self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index("n_regimes") + 1).astype(np.int64)
+            got_h = np.bincount(np.minimum(nrg[pm], 64), minlength=65).tolist()
+            want_h = [int(x) for x in e["n_regimes_published_hist"]]
+            want_h = want_h + [0] * max(0, len(got_h) - len(want_h))
+            got_h = got_h + [0] * max(0, len(want_h) - len(got_h))
+            if (nrg[pm] != seen_n[pm]).any() or (nrg[pm] == 0).any() or got_h != want_h:
+                bad.append(f"{q}:{pid}:n_regimes")
             vv = v[fin]
             ranges[f"{q}:{pid}"] = {"min": float(vv.min()) if vv.size else None, "max": float(vv.max()) if vv.size else None,
                                      "below_display_min": int((vv < lo).sum()), "above_display_max": int((vv > hi).sum()),
@@ -1168,6 +1186,9 @@ def verify_run(run: Path) -> dict[str, Any]:
         problems.append("results_missing_or_empty")
         recs = []
     allowed = {x for x in expected if x.startswith(("period/", "monthly/", "annual/"))}
+    fixed_items = {"monthly/Q0/monthly_median.tif": "monthly_median", "monthly/Q0/monthly_obs_count.tif": "monthly_support",
+                   "annual/Q0/complete_summer_median.tif": "complete_summer_median",
+                   "annual/Q0/summer_status.tif": "summer_status"}
     rec_keys, subs = [], []
     for r in recs:
         if not isinstance(r, dict):
@@ -1176,19 +1197,30 @@ def verify_run(run: Path) -> dict[str, Any]:
         ident = r.get("identity") if isinstance(r.get("identity"), dict) else {}
         prm = ident.get("parameters") if isinstance(ident.get("parameters"), dict) else {}
         k = _key(prm) if ident.get("subtask_id") == "period_composite" else None
+        exp_pairs = None
         if k is not None:
             rec_keys.append(k)
             if actual.get(k) != prm["period"]:
                 problems.append("summary_record_period_mismatch")
+            exp_pairs = [(f"period/{k[1]}/{prm['period']}.tif", "period_value"),
+                         (f"period/{k[1]}/{prm['period']}_support.tif", "period_support")]
         else:
             subs.append(str(ident.get("subtask_id")) if ident.get("subtask_id") != "period_composite" else "malformed")
+            if ident.get("subtask_id") == "monthly_median":
+                exp_pairs = [(p, i) for p, i in fixed_items.items() if p.startswith("monthly/")]
+            elif ident.get("subtask_id") == "annual_summer":
+                exp_pairs = [(p, i) for p, i in fixed_items.items() if p.startswith("annual/")]
         outs = r.get("outputs")
+        got_pairs = []
         for o in outs if isinstance(outs, list) and outs else [None]:
             if isinstance(o, dict) and isinstance(o.get("path"), str):
                 if o["path"] not in allowed:
                     problems.append(f"result_output_unauthorized:{o['path']}")
+                got_pairs.append((o["path"], o.get("item")))
             else:
                 problems.append("result_output_malformed")
+        if exp_pairs is not None and sorted(got_pairs, key=str) != sorted(exp_pairs, key=str):
+            problems.append("result_output_item_mismatch")
     if recs and (sorted(rec_keys) != sorted(required) or sorted(subs) != ["annual_summer", "monthly_median"]):
         problems.append("required_results_mismatch")
     ids = [r.get("result_id") for r in recs if isinstance(r, dict)]
@@ -1205,8 +1237,10 @@ def verify_run(run: Path) -> dict[str, Any]:
                 problems.append(f"unit_weight_layer_invalid:{name}")
     expected |= {f"unit_weights/{n}.parquet" for n in req_layers}
     res["missing_expected"] = missing = sorted(str(x) for x in expected if x not in entries)
+    optional = {"evidence/verification_v01_v10.json", "evidence/reference_pilot_comparison.json"}
+    res["unexpected_files"] = unexpected = sorted(str(x) for x in entries if x not in expected and x not in optional)
     res["implementation_acceptance"] = summary.get("implementation_acceptance")
-    res["ok"] = not problems and not bad and not res["unlisted_files"] and not missing
+    res["ok"] = not problems and not bad and not res["unlisted_files"] and not missing and not unexpected
     return res
 
 

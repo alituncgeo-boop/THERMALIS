@@ -730,3 +730,67 @@ def test_verify_run_rejects_unauthorized_declared_output(produced, tmp_path):
     _refresh_manifest(d, {"evidence/results.json"})
     r = P.verify_run(d)
     assert r["ok"] is False and f"result_output_unauthorized:{rel}" in r["problems"]
+
+
+
+
+def test_v10_rejects_histogram_regimes_not_supported_per_cell(single_pilot):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    pil["regime_by_year"]["2014"] = ["A", "B"]
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    e["published"] = 2
+    e["regime_obs_published"] = {"A": 48, "B": 1, "C": 0, "unknown": 0}
+    e["n_regimes_published_hist"] = [0, 1, 1]
+    assert P.regime_consistency(pil)["ok"], P.regime_consistency(pil)["problems"]
+    e["n_regimes_published_hist"] = [0, 0, 2]            # toplamlar aynı; tek B gözlemi iki hücreyi destekleyemez
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and "Q0:historical:regime_histogram_exceeds_observed_regimes" in v["problems"], v["problems"]
+
+
+def test_r03_rejects_zero_n_regimes_on_published_cell(readback_copy):
+    run, d = readback_copy
+    rel = "period/Q0/historical_support.tif"
+    reason = _read(d / rel, P.SUPPORT_LAYERS.index("reason") + 1)
+    r0, c0 = (int(x) for x in np.argwhere(reason == 0)[0])
+    idx = P.SUPPORT_LAYERS.index("n_regimes") + 1
+
+    def f(ds):
+        b = ds.GetRasterBand(idx)
+        a = b.ReadAsArray()
+        a[r0, c0] = 0
+        b.WriteArray(a)
+    _recog(d / rel, f)
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL" and "Q0:historical:n_regimes" in c["R03"]["actual"]
+
+
+def test_verify_run_rejects_manifest_only_extra_artifact(produced, tmp_path):
+    import shutil
+    d = tmp_path / "extra" / produced["dir"].name
+    shutil.copytree(produced["dir"], d)
+    assert P.verify_run(d)["ok"]
+    rel = "period/Q0/trend.tif"
+    shutil.copyfile(d / "period/Q0/historical.tif", d / rel)
+    man = json.loads((d / "manifest.json").read_text("utf-8"))
+    man["files"].append({"path": rel, "sha256": sha256_file(d / rel), "bytes": (d / rel).stat().st_size})
+    (d / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    r = P.verify_run(d)
+    assert r["ok"] is False and rel in r["unexpected_files"]
+
+
+def test_verify_run_rejects_output_item_path_mismatch(produced, tmp_path):
+    import shutil
+    d = tmp_path / "item" / produced["dir"].name
+    shutil.copytree(produced["dir"], d)
+    rel = "period/Q0/fixed_reference.tif"
+    res = json.loads((d / "evidence/results.json").read_text("utf-8"))
+    rec = next(r for r in res["records"] if r["identity"]["parameters"].get("period") == "historical"
+               and r["identity"]["parameters"].get("quality") == "Q0")
+    rec["outputs"].append({"item": "anomaly", "path": rel, "kind": "raster", "sha256": sha256_file(d / rel),
+                           "bytes": (d / rel).stat().st_size, "nodata": "NaN", "band": 1})
+    (d / "evidence/results.json").write_text(json.dumps(res), encoding="utf-8")
+    _refresh_manifest(d, {"evidence/results.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "result_output_item_mismatch" in r["problems"]

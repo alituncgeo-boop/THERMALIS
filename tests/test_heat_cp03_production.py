@@ -1172,3 +1172,161 @@ def test_r6_reference_overflow_fails_closed(readback_copy, produced, tmp_path, m
 def test_r6_finite_close_rejects_unconvertible(a, b):
     assert P._finite_close(a, b) is False
     assert not P.compare_with_reference({"domain_area_m2": a}, {"domain_area_m2": b})["identical"]
+
+
+def test_r7_unit_source_alone_selects_test_mode(tmp_path):
+    run = P.CP03ProductionRun(city_id="istanbul", analysis_root=tmp_path, log=lambda m: None, unit_source=lambda: {})
+    assert run.mode == "test"
+    run.mode = "production"
+    run.production = P.load_production()
+    with pytest.raises(P.CP03ProductionError) as e:
+        run.stage_unit_weights()
+    assert e.value.code == "unit_source_requires_test_mode"
+
+
+def test_r7_cp01_scene_results_require_unique_product_coverage(monkeypatch):
+    run = _identity_run()
+    run.inputs_provider = None
+    run.inp = {**run.inp, "obs": [{"product_id": "P1"}, {"product_id": "P2"}]}
+    recs = [{"identity": {"subtask_id": "scene_lst"}, "result_id": f"r{i}",
+             "outputs": [{"item": "lst_scene", "product_id": "P1"}], "derived_access": {"classification": "RESTRICTED"}}
+            for i in range(2)]
+    monkeypatch.setattr(run, "_pinned_entry", lambda cp: {"run": None, "manifest": None})
+    monkeypatch.setattr(C3, "_member", lambda *a, **k: SimpleNamespace(read_text=lambda **kw: json.dumps({"records": recs})))
+    with pytest.raises(P.CP03ProductionError) as e:
+        run._cp01_scene_results()
+    assert e.value.code == "cp01_scene_results_incomplete"
+
+
+@pytest.fixture(scope="module")
+def k03_swap_run(tmp_path_factory):
+    """Historical K03 = 8: cell (0,0) has 8 complete summers (eligible), cell (0,1) has 7 (not eligible)."""
+    tmp = tmp_path_factory.mktemp("k03swap")
+    src = tmp / "src"
+    src.mkdir()
+    inp = _inputs(src, blank_from={(0, 0): 2021, (0, 1): 2020})
+    ref = C3.run_pilot(inp, tile_rows=2)
+    (tmp / "ref.json").write_text(json.dumps(ref), encoding="utf-8")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(P, "git_provenance", lambda: {"commit": "f" * 40, "analysis_package_dirty": False, "dirty_entries": 0})
+        run = P.CP03ProductionRun(city_id="istanbul", analysis_root=tmp / "root", reference_pilot=tmp / "ref.json",
+                                  log=lambda m: None, tile_rows=2, inputs_provider=lambda: inp,
+                                  unit_source=lambda: _units(src))
+        run.mode = "production"
+        run.execute()
+    return run
+
+
+def test_r7_r03_rejects_histogram_preserving_k03_swap(k03_swap_run, tmp_path, monkeypatch):
+    import shutil
+    run = k03_swap_run
+    d = tmp_path / "swap"
+    shutil.copytree(run.final, d)
+    monkeypatch.setattr(run, "work", d)
+    assert _checks(run)["R03"]["result"] == "PASS"
+    rel = "period/Q0/historical_support.tif"
+    idx = P.SUPPORT_LAYERS.index("n_complete_seasons") + 1
+    dom = np.asarray(run.inp["domain"], bool)
+    before = _read(d / rel, idx)
+    assert int(before[0, 0]) == 8 and int(before[0, 1]) == 7
+
+    def f(ds):
+        b = ds.GetRasterBand(idx)
+        a = b.ReadAsArray()
+        a[0, 0], a[0, 1] = int(a[0, 1]), int(a[0, 0])
+        b.WriteArray(a)
+    _recog(d / rel, f)
+    after = _read(d / rel, idx)
+    assert int(after[0, 0]) == 7 and int(after[0, 1]) == 8
+    assert np.array_equal(np.bincount(before[dom].astype(np.int64)), np.bincount(after[dom].astype(np.int64)))
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL"
+    assert "Q0:historical:k03_threshold" in c["R03"]["actual"]
+    assert "Q0:historical:support" not in c["R03"]["actual"]
+
+
+def test_r7_verify_run_rejects_result_digest_conflict(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "r7dig")
+    assert P.verify_run(d)["ok"]
+    rel = "period/Q0/historical.tif"
+
+    def f(ds):
+        b = ds.GetRasterBand(1)
+        a = b.ReadAsArray()
+        r0, c0 = (int(x) for x in np.argwhere(np.isfinite(a))[0])
+        a[r0, c0] += 1.0
+        b.WriteArray(a)
+    _recog(d / rel, f)
+    _refresh_manifest(d, {rel})
+    r = P.verify_run(d)
+    assert r["ok"] is False and f"result_output_digest_mismatch:{rel}" in r["problems"]
+
+
+R7_MANDATORY = [f"P{i:02d}" for i in range(1, 10)] + ["R01", "R02", "R03"]
+R7_CHECK_PROBLEMS = {"checks_inventory_incomplete", "mandatory_check_not_passing", "technical_pass_with_failed_check",
+                     "p03_check_not_passing", "p03_check_duplicate", "p03_check_missing"}
+
+
+def _r7_edit_checks(d, fn):
+    ck = json.loads((d / "evidence/checks.json").read_text("utf-8"))
+    fn(ck["checks"])
+    (d / "evidence/checks.json").write_text(json.dumps(ck), encoding="utf-8")
+    _refresh_manifest(d, {"evidence/checks.json"})
+
+
+def test_r7_verify_run_rejects_incomplete_check_inventory(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "r7inv")
+    _r7_edit_checks(d, lambda cl: cl.__setitem__(slice(None), [c for c in cl if c["test_id"] == "P03"]))
+    r = P.verify_run(d)
+    assert r["ok"] is False and "checks_inventory_incomplete" in r["problems"]
+
+
+@pytest.mark.parametrize("tid", R7_MANDATORY)
+@pytest.mark.parametrize("kind", ["missing", "duplicate", "failed", "not_applicable"])
+def test_r7_verify_run_enforces_mandatory_check_contract(produced, tmp_path, tid, kind):
+    d = _vcopy(produced, tmp_path, "r7mand", tid, kind)
+    assert P.verify_run(d)["ok"]
+
+    def f(cl):
+        i = next(k for k, c in enumerate(cl) if c["test_id"] == tid)
+        if kind == "missing":
+            cl.pop(i)
+        elif kind == "duplicate":
+            cl.insert(i, dict(cl[i]))
+        elif kind == "failed":
+            cl[i]["result"] = "FAIL"
+        else:
+            cl[i]["result"] = "NOT_APPLICABLE"
+    _r7_edit_checks(d, f)
+    r = P.verify_run(d)
+    assert r["ok"] is False and R7_CHECK_PROBLEMS & set(r["problems"])
+
+
+def test_r7_valid_no_reference_run_keeps_working(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "r7noref")
+    rel = "evidence/reference_pilot_comparison.json"
+    (d / rel).unlink()
+    man = json.loads((d / "manifest.json").read_text("utf-8"))
+    man["files"] = [x for x in man["files"] if x["path"] != rel]
+    (d / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    assert P.verify_run(d)["ok"] is False                      # P04 PASS without comparison evidence
+
+    def f(cl):
+        next(c for c in cl if c["test_id"] == "P04")["result"] = "NOT_APPLICABLE"
+    _r7_edit_checks(d, f)
+    assert P.verify_run(d)["ok"]
+
+
+def test_r7_valid_test_mode_allows_p07_not_applicable_only_in_test(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "r7test")
+
+    def f(cl):
+        next(c for c in cl if c["test_id"] == "P07")["result"] = "NOT_APPLICABLE"
+    _r7_edit_checks(d, f)
+    assert P.verify_run(d)["ok"] is False                      # production summary: P07 must PASS
+    s = json.loads((d / "run_summary.json").read_text("utf-8"))
+    s["mode"] = "test"
+    (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
+    _refresh_manifest(d, {"run_summary.json"})
+    assert P.verify_run(d)["ok"]

@@ -600,7 +600,7 @@ class CP03ProductionRun:
         self.reference_pilot = Path(reference_pilot) if reference_pilot else None
         self.log = log
         self.tile_rows = int(tile_rows)
-        self.mode = "test" if (allow_dirty_tree or inputs_provider is not None) else "production"
+        self.mode = "test" if (allow_dirty_tree or inputs_provider is not None or unit_source is not None) else "production"
         self.allow_dirty = bool(allow_dirty_tree)
         self.inputs_provider, self.unit_source = inputs_provider, unit_source
         self.run_id = f"cp03-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
@@ -743,15 +743,16 @@ class CP03ProductionRun:
         e = self._pinned_entry("CP01")
         recs = json.loads(C3._member(e["run"], e["manifest"], "evidence/results.json").read_text(encoding="utf-8"))["records"]
         want = {o["product_id"] for o in self.inp["obs"]}
-        ids, access = [], set()
+        ids, access, covered = [], set(), []
         for r in recs:
             if r["identity"]["subtask_id"] != "scene_lst":
                 continue
             pid = next((o.get("product_id") for o in r["outputs"] if o.get("item") == "lst_scene"), None)
             if pid in want:
                 ids.append(r["result_id"])
+                covered.append(pid)
                 access.add((r.get("derived_access") or {}).get("classification") or "UNKNOWN")
-        if len(ids) != len(want):
+        if len(ids) != len(want) or len(covered) != len(set(covered)) or set(covered) != want:
             raise CP03ProductionError("cp01_scene_results_incomplete", {"found": len(ids), "expected": len(want)})
         from .cp00 import ACCESS_RANK
         return {"ids": sorted(ids), "access": max(access, key=lambda c: ACCESS_RANK.get(c, 1))}
@@ -826,6 +827,8 @@ class CP03ProductionRun:
     def stage_unit_weights(self) -> None:
         cfg = self.production["unit_weights"]
         if self.unit_source is not None:
+            if self.mode == "production" and self.inputs_provider is None:
+                raise CP03ProductionError("unit_source_requires_test_mode")
             src = self.unit_source()
         else:
             from . import domain as D
@@ -1013,6 +1016,11 @@ class CP03ProductionRun:
             nh = np.bincount(np.minimum(ncs[dom], 31), minlength=32).tolist()
             if int(fin.sum()) != e["published"] or (fin & ~dom).any() or not np.array_equal(fin[dom], reason[dom] == 0):
                 bad.append(f"{q}:{pid}:value")
+            mn = int(self.defs[pid]["min_complete_seasons"])
+            nd_ = ncs[dom].astype(np.int64)
+            want_r = np.where(nd_ >= mn, 0, np.where(nd_ > 0, 1, 2))
+            if not np.array_equal(reason[dom].astype(np.int64), want_r) or not np.array_equal(fin[dom], nd_ >= mn):
+                bad.append(f"{q}:{pid}:k03_threshold")
             if rh != list(e["reason"]) or nh != list(e["n_complete_hist"]) or (reason[~dom] != U16_NODATA).any() \
                     or (reason[dom] == U16_NODATA).any():
                 bad.append(f"{q}:{pid}:support")
@@ -1328,6 +1336,9 @@ def verify_run(run: Path) -> dict[str, Any]:
             if isinstance(o, dict) and isinstance(o.get("path"), str):
                 if o["path"] not in allowed:
                     problems.append(f"result_output_unauthorized:{o['path']}")
+                ent = entries.get(o["path"])
+                if not isinstance(ent, dict) or o.get("sha256") != ent.get("sha256"):
+                    problems.append(f"result_output_digest_mismatch:{o['path']}")
                 got_pairs.append((o["path"], o.get("item")))
             else:
                 problems.append("result_output_malformed")
@@ -1379,6 +1390,28 @@ def verify_run(run: Path) -> dict[str, Any]:
             problems.append("p03_check_duplicate")
         elif p03s[0].get("result") != "PASS" or p03s[0].get("actual") != {i: "PASS" for i in want_ids}:
             problems.append("p03_check_not_passing")
+        want_chk = [f"P{i:02d}" for i in range(1, 10)] + ["R01", "R02", "R03"]
+        cl_ = cl if isinstance(cl, list) else []
+        cids = sorted(str(c.get("test_id")) if isinstance(c, dict) else "?" for c in cl_)
+        if cids != sorted(want_chk):
+            problems.append("checks_inventory_incomplete")
+        else:
+            res_by = {c["test_id"]: c.get("result") for c in cl_}
+            cmp_rel = "evidence/reference_pilot_comparison.json"
+            has_ref = cmp_rel in entries
+            need_pass = set(want_chk) - {"P04", "P07"}
+            bad_r = [t for t in sorted(need_pass) if res_by[t] != "PASS"]
+            if res_by["P04"] != ("PASS" if has_ref else "NOT_APPLICABLE"):
+                bad_r.append("P04")
+            p07_ok = ("PASS", "NOT_APPLICABLE") if summary.get("mode") == "test" else ("PASS",)
+            if res_by["P07"] not in p07_ok:
+                bad_r.append("P07")
+            if bad_r:
+                problems.append("mandatory_check_not_passing")
+            if has_ref:
+                cmpd = _load(cmp_rel) if cmp_rel in ok_files else None
+                if not isinstance(cmpd, dict) or cmpd.get("identical") is not True:
+                    problems.append("reference_comparison_not_identical")
         if ev_rel not in ok_files:
             problems.append("v01_v10_evidence_missing")
         else:

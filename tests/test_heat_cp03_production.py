@@ -794,3 +794,381 @@ def test_verify_run_rejects_output_item_path_mismatch(produced, tmp_path):
     _refresh_manifest(d, {"evidence/results.json"})
     r = P.verify_run(d)
     assert r["ok"] is False and "result_output_item_mismatch" in r["problems"]
+
+
+def _vcopy(produced, tmp_path, *parts):
+    import shutil
+    d = tmp_path.joinpath(*parts) / produced["dir"].name
+    shutil.copytree(produced["dir"], d)
+    return d
+
+
+def _drop_v_evidence(d):
+    rel = "evidence/verification_v01_v10.json"
+    (d / rel).unlink()
+    man = json.loads((d / "manifest.json").read_text("utf-8"))
+    man["files"] = [f for f in man["files"] if f["path"] != rel]
+    (d / "manifest.json").write_text(json.dumps(man), encoding="utf-8")
+    return rel
+
+
+def _falsify_p03(d, city=None):
+    ck = json.loads((d / "evidence/checks.json").read_text("utf-8"))
+    p03 = next(c for c in ck["checks"] if c["test_id"] == "P03")
+    p03["result"], p03["actual"] = "NOT_APPLICABLE", "test inputs"
+    (d / "evidence/checks.json").write_text(json.dumps(ck), encoding="utf-8")
+    s = json.loads((d / "run_summary.json").read_text("utf-8"))
+    s["cp00"]["cp00_results"] = {}
+    if city is not None:
+        s["city_id"] = city
+    (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
+    _refresh_manifest(d, {"evidence/checks.json", "run_summary.json"})
+
+
+def test_v10_rejects_mixed_two_and_three_regime_cells_without_enough_support(single_pilot):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    pil["regime_by_year"]["2014"] = ["A", "B", "C"]
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    e["published"] = 3
+    e["n_regimes_published_hist"] = [0, 1, 1, 1]
+    e["regime_obs_published"] = {"A": 72, "B": 2, "C": 2, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert "Q0:historical:regime_histogram_exceeds_observed_regimes" not in v["problems"], v["problems"]
+    e["regime_obs_published"] = {"A": 72, "B": 1, "C": 1, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and "Q0:historical:regime_histogram_exceeds_observed_regimes" in v["problems"], v["problems"]
+
+
+@pytest.mark.parametrize("raw", ['{"A": "x"}', '{"A": 1e309}', '{"A": null}', '[1]', '{"A": -1}', '{"A": -0.5}', '{"A": true}'])
+def test_v10_rejects_malformed_nested_regime_values_safely(single_pilot, raw):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]["regime_obs_published"] = json.loads(raw)
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and "Q0:historical:regime_info_malformed" in v["problems"]
+
+
+@pytest.mark.parametrize("raw", ['[0, 1e309]', '[0, "x"]', '7', '[0, -1]', '{"0": 99, "1": 99}', '[0, -0.5]'])
+def test_v10_rejects_malformed_histogram_safely(single_pilot, raw):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]["n_regimes_published_hist"] = json.loads(raw)
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and "Q0:historical:regime_info_malformed" in v["problems"]
+
+
+def test_v10_rejects_fractional_negative_unknown_count(single_pilot):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    assert P.regime_consistency(pil)["ok"]
+    e["regime_obs_published"]["unknown"] = -0.5
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and "Q0:historical:regime_info_malformed" in v["problems"]
+
+
+def test_synthetic_run_executes_v01_v10_with_labelled_comparison(produced):
+    d = produced["dir"]
+    assert produced["summary"]["implementation_acceptance"] == "TECHNICAL_PASS"
+    ck = json.loads((d / "evidence/checks.json").read_text("utf-8"))["checks"]
+    p03 = [c for c in ck if c["test_id"] == "P03"]
+    assert len(p03) == 1 and p03[0]["result"] == "PASS"
+    assert p03[0]["actual"] == {f"V{i:02d}": "PASS" for i in range(1, 11)}
+    ev = json.loads((d / "evidence/verification_v01_v10.json").read_text("utf-8"))
+    assert ev["all_pass"] is True and "SYNTHETIC" in ev["comparison_source"] and "not CP01" in ev["comparison_source"]
+    assert P.verify_run(d)["ok"]
+
+
+def test_synthetic_p03_fails_closed_without_reference_and_on_mismatch(readback_copy, produced, tmp_path, monkeypatch):
+    run, d = readback_copy
+    monkeypatch.setattr(run, "checks", run.checks)
+    monkeypatch.setattr(run, "value_ranges", run.value_ranges)
+    monkeypatch.setattr(run, "reference_pilot", None)
+    run.stage_validation()
+    p03 = next(c for c in run.checks if c["test_id"] == "P03")
+    assert p03["result"] == "FAIL"                                   # never NOT_APPLICABLE / fabricated PASS
+    ref = json.loads(produced["ref"].read_text("utf-8"))
+    first = sorted(ref["scene_valid_counts_full_grid"])[0]
+    ref["scene_valid_counts_full_grid"][first]["Q0_raw"] += 1
+    bad = tmp_path / "ref_bad.json"
+    bad.write_text(json.dumps(ref), encoding="utf-8")
+    monkeypatch.setattr(run, "reference_pilot", bad)
+    run.stage_validation()
+    p03 = next(c for c in run.checks if c["test_id"] == "P03")
+    assert p03["result"] == "FAIL" and p03["actual"]["V01"] == "FAIL"
+
+
+@pytest.mark.parametrize("where", ["same", "relocated"])
+def test_verify_run_rejects_manifest_refreshed_removal_of_v_evidence(produced, tmp_path, where):
+    parts = ("v10ev",) if where == "same" else ("empty_root", "HEAT", "x", "CP03", "runs")
+    d = _vcopy(produced, tmp_path, *parts)
+    assert P.verify_run(d)["ok"]
+    rel = _drop_v_evidence(d)
+    r = P.verify_run(d)
+    assert r["ok"] is False and rel in r["missing_expected"] and "v01_v10_evidence_missing" in r["problems"]
+
+
+@pytest.mark.parametrize("where", ["same", "relocated"])
+@pytest.mark.parametrize("city", [None, "../../outside", "no_such_city"])
+def test_verify_run_rejects_falsified_p03_with_empty_cp00_bindings(produced, tmp_path, where, city):
+    parts = ("p03fal",) if where == "same" else ("empty_root", "HEAT", "y", "CP03", "runs")
+    d = _vcopy(produced, tmp_path, *parts)
+    assert P.verify_run(d)["ok"]
+    _falsify_p03(d, city)
+    rel = _drop_v_evidence(d)
+    _refresh_manifest(d, {"evidence/checks.json", "run_summary.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "p03_check_not_passing" in r["problems"] and rel in r["missing_expected"]
+
+
+def test_verify_run_never_consults_registry_even_if_cp00_errors(produced, tmp_path, monkeypatch):
+    calls = []
+
+    def fake(*a, **k):
+        cp = a[2] if len(a) > 2 else k.get("cp")
+        calls.append(cp)
+        if cp == "CP00":
+            raise OSError("registry unavailable")
+        return {"entry": {"entry_id": "CP01:x", "manifest_sha256": "0" * 64}}
+
+    good = _vcopy(produced, tmp_path, "reg_ok")
+    bad = _vcopy(produced, tmp_path, "reg_bad")
+    _falsify_p03(bad)
+    _drop_v_evidence(bad)
+    with monkeypatch.context() as mp:
+        mp.setattr(C3, "_entry", fake)
+        assert P.verify_run(good)["ok"]
+        r = P.verify_run(bad)
+    assert r["ok"] is False and "p03_check_not_passing" in r["problems"]
+    assert calls == []
+
+
+def test_verify_run_rejects_permissive_downstream_restrictions(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "perm")
+    assert P.verify_run(d)["ok"]
+    res = json.loads((d / "evidence/results.json").read_text("utf-8"))
+    rec = next(r for r in res["records"] if r["identity"]["subtask_id"] == "period_composite")
+    rec["downstream_restrictions"]["anomaly_permitted"] = True
+    rec["downstream_restrictions"]["trend_permitted"] = True
+    (d / "evidence/results.json").write_text(json.dumps(res), encoding="utf-8")
+    _refresh_manifest(d, {"evidence/results.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "downstream_restrictions_invalid" in r["problems"]
+
+
+@pytest.mark.parametrize("pass_first", [False, True])
+def test_verify_run_rejects_duplicate_p03_entries(produced, tmp_path, pass_first):
+    d = _vcopy(produced, tmp_path, f"p03dup{int(pass_first)}")
+    ck = json.loads((d / "evidence/checks.json").read_text("utf-8"))
+    idx = next(i for i, c in enumerate(ck["checks"]) if c["test_id"] == "P03")
+    dup = {**ck["checks"][idx], "result": "NOT_APPLICABLE", "actual": "test inputs"}
+    ck["checks"].insert(idx if pass_first else idx + 1, dup)
+    (d / "evidence/checks.json").write_text(json.dumps(ck), encoding="utf-8")
+    _refresh_manifest(d, {"evidence/checks.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "p03_check_duplicate" in r["problems"]
+
+
+@pytest.mark.parametrize("mut", [
+    lambda ev: ev.__setitem__("all_pass", False),
+    lambda ev: ev["checks"][3].__setitem__("status", "FAIL"),
+    lambda ev: ev["checks"].pop(),
+    lambda ev: ev["checks"][9].__setitem__("id", "V01"),
+])
+def test_verify_run_rejects_invalid_v_evidence(produced, tmp_path, mut):
+    d = _vcopy(produced, tmp_path, "evbad")
+    rel = "evidence/verification_v01_v10.json"
+    ev = json.loads((d / rel).read_text("utf-8"))
+    mut(ev)
+    (d / rel).write_text(json.dumps(ev), encoding="utf-8")
+    _refresh_manifest(d, {rel})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "v01_v10_evidence_invalid" in r["problems"]
+
+
+def test_verify_run_recomputes_v10_from_aggregate_counts(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "v10agg")
+    assert P.verify_run(d)["ok"]
+    agg = json.loads((d / "evidence/aggregate_counts.json").read_text("utf-8"))
+    agg["accumulators"]["quality"]["Q0"]["periods"]["historical"]["regime_obs_published"]["unknown"] = 3
+    (d / "evidence/aggregate_counts.json").write_text(json.dumps(agg), encoding="utf-8")
+    _refresh_manifest(d, {"evidence/aggregate_counts.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "v10_regime_consistency_failed" in r["problems"]
+
+
+def test_verify_run_rejects_unknown_acceptance_state(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "accstate")
+    s = json.loads((d / "run_summary.json").read_text("utf-8"))
+    s["implementation_acceptance"] = "SYNTHETIC_EXEMPT"
+    (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
+    _refresh_manifest(d, {"run_summary.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "implementation_acceptance_invalid" in r["problems"]
+
+
+def _bad_ref_file(kind, produced, tmp_path):
+    p = tmp_path / f"ref_{kind}.json"
+    if kind == "missing":
+        return p
+    if kind == "invalid_json":
+        p.write_text("{", encoding="utf-8")
+    elif kind == "non_dict":
+        p.write_text("[1, 2]", encoding="utf-8")
+    elif kind == "bad_counts_type":
+        ref = json.loads(produced["ref"].read_text("utf-8"))
+        ref["scene_valid_counts_full_grid"] = []
+        p.write_text(json.dumps(ref), encoding="utf-8")
+    elif kind == "bad_count_value":
+        ref = json.loads(produced["ref"].read_text("utf-8"))
+        first = sorted(ref["scene_valid_counts_full_grid"])[0]
+        ref["scene_valid_counts_full_grid"][first]["Q0_raw"] = "x"
+        p.write_text(json.dumps(ref), encoding="utf-8")
+    elif kind == "missing_key":
+        ref = json.loads(produced["ref"].read_text("utf-8"))
+        del ref["scene_valid_counts_full_grid"]
+        p.write_text(json.dumps(ref), encoding="utf-8")
+    return p
+
+
+@pytest.mark.parametrize("kind", ["missing", "invalid_json", "non_dict", "bad_counts_type", "bad_count_value", "missing_key"])
+def test_unusable_synthetic_reference_persists_failed_p03(readback_copy, produced, tmp_path, monkeypatch, kind):
+    run, d = readback_copy
+    for rel in ("evidence/verification_v01_v10.json", "evidence/reference_pilot_comparison.json"):
+        if (d / rel).exists():
+            (d / rel).unlink()
+    monkeypatch.setattr(run, "checks", run.checks)
+    monkeypatch.setattr(run, "value_ranges", run.value_ranges)
+    monkeypatch.setattr(run, "reference_pilot", _bad_ref_file(kind, produced, tmp_path))
+    run.stage_validation()                                           # must not raise
+    by_id = {c["test_id"]: c for c in run.checks}
+    assert by_id["P03"]["result"] == "FAIL"
+    assert not (d / "evidence/verification_v01_v10.json").exists()   # no fabricated evidence
+    if kind in ("missing", "invalid_json", "non_dict"):
+        assert by_id["P04"]["result"] == "FAIL"
+        assert not (d / "evidence/reference_pilot_comparison.json").exists()
+    saved = {c["test_id"]: c for c in json.loads((d / "evidence/checks.json").read_text("utf-8"))["checks"]}
+    assert saved["P03"]["result"] == "FAIL"
+    if kind in ("missing", "invalid_json", "non_dict"):
+        assert saved["P04"]["result"] == "FAIL"
+
+
+def test_reference_read_once_and_hash_of_parsed_bytes(readback_copy, produced, monkeypatch):
+    import hashlib
+
+    class _OnceRef:
+        def __init__(self, p):
+            self.p, self.reads = p, 0
+
+        def read_bytes(self):
+            self.reads += 1
+            return self.p.read_bytes()
+
+        def read_text(self, *a, **k):
+            raise AssertionError("reference re-read as text")
+
+    run, d = readback_copy
+    stub = _OnceRef(produced["ref"])
+    monkeypatch.setattr(run, "checks", run.checks)
+    monkeypatch.setattr(run, "value_ranges", run.value_ranges)
+    monkeypatch.setattr(run, "reference_pilot", stub)
+    run.stage_validation()
+    assert stub.reads == 1
+    by_id = {c["test_id"]: c for c in run.checks}
+    assert by_id["P03"]["result"] == "PASS" and by_id["P04"]["result"] == "PASS"
+    cmp = json.loads((d / "evidence/reference_pilot_comparison.json").read_text("utf-8"))
+    assert cmp["reference_sha256"] == hashlib.sha256(produced["ref"].read_bytes()).hexdigest()
+
+
+# ---- R6 remaining findings (regression) ----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("variant", ["all_empty", "one_profile_missing_period", "extra_period"])
+def test_r6_period_coverage_derived_from_protocol(produced, tmp_path, variant):
+    d = _vcopy(produced, tmp_path, "r6cov", variant)
+    assert P.verify_run(d)["ok"]
+    k = "evidence/aggregate_counts.json"
+    obj = json.loads((d / k).read_bytes())
+    qual = obj["accumulators"]["quality"]
+    if variant == "all_empty":
+        for prof in qual.values():
+            prof["periods"] = {}
+    elif variant == "one_profile_missing_period":
+        qual["Q2"]["periods"].pop(sorted(qual["Q2"]["periods"])[0])
+    else:
+        for prof in qual.values():
+            prof["periods"]["extra_period"] = dict(next(iter(prof["periods"].values())))
+    (d / k).write_text(json.dumps(obj), encoding="utf-8")
+    _refresh_manifest(d, {k})
+    res = P.verify_run(d)
+    assert not res["ok"]
+    assert any(p.startswith("period_coverage:") for p in res["problems"])
+
+
+def test_r6_period_coverage_accepts_zero_published():
+    """Zero eligible cells is a present period, not a missing one."""
+    k03 = P.R.protocol()["k03"]
+    roll = int(k03["rolling_reference"]["length_years"])
+    defs = T.period_definitions(k03, 2000 + roll)
+    agg = {"periods": {k: {"years": list(v["years"]), "min_complete_seasons": v["min_complete_seasons"]} for k, v in defs.items()},
+           "accumulators": {"quality": {q: {"periods": {k: {"published": 0} for k in defs}} for q in C3.QUALITY_LEVELS}}}
+    assert P.period_coverage(agg)["ok"]
+    agg["accumulators"]["quality"]["Q0"]["periods"] = {}
+    assert not P.period_coverage(agg)["ok"]
+
+
+@pytest.mark.parametrize("mode", ["omit", "null", "true"])
+def test_r6_cross_regime_restriction_follows_writer_rule(produced, tmp_path, mode):
+    d = _vcopy(produced, tmp_path, "r6xr", mode)
+    assert P.verify_run(d)["ok"]
+    k = "evidence/results.json"
+    obj = json.loads((d / k).read_bytes())
+    key = "cross_regime_comparison_permitted"
+    dr = next(r["downstream_restrictions"] for r in obj["records"] if r["downstream_restrictions"].get(key) is False)
+    if mode == "omit":
+        del dr[key]
+    elif mode == "null":
+        dr[key] = None
+    else:
+        dr[key] = True
+    (d / k).write_text(json.dumps(obj), encoding="utf-8")
+    _refresh_manifest(d, {k})
+    assert not P.verify_run(d)["ok"]
+
+
+def test_r6_single_regime_restriction_key_must_be_present(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "r6xr1")
+    k = "evidence/results.json"
+    obj = json.loads((d / k).read_bytes())
+    key = "cross_regime_comparison_permitted"
+    dr = obj["records"][0]["downstream_restrictions"]
+    dr["regimes_present"] = dr["regimes_present"][:1]
+    dr[key] = None
+    (d / k).write_text(json.dumps(obj), encoding="utf-8")
+    _refresh_manifest(d, {k})
+    assert "downstream_restrictions_invalid" not in P.verify_run(d)["problems"]
+    del dr[key]
+    (d / k).write_text(json.dumps(obj), encoding="utf-8")
+    _refresh_manifest(d, {k})
+    assert "downstream_restrictions_invalid" in P.verify_run(d)["problems"]
+
+
+def test_r6_reference_overflow_fails_closed(readback_copy, produced, tmp_path, monkeypatch):
+    run, _ = readback_copy
+    ref = json.loads(produced["ref"].read_bytes())
+    del ref["scene_valid_counts_full_grid"]
+    ref["domain_area_m2"] = 10 ** 400
+    f = tmp_path / "bad.json"
+    f.write_text(json.dumps(ref), encoding="utf-8")
+    monkeypatch.setattr(run, "reference_pilot", f)
+    run.stage_validation()
+    assert {c["test_id"] for c in run.checks if c["result"] == "FAIL"} >= {"P03", "P04"}
+    written = json.loads((run.work / "evidence" / "checks.json").read_bytes())["checks"]
+    assert {c["test_id"] for c in written if c["result"] == "FAIL"} >= {"P03", "P04"}
+
+
+@pytest.mark.parametrize("a,b", [(10 ** 400, 1.0), (float("nan"), float("nan")), (float("inf"), float("inf")),
+                                 (True, 1.0), ("1.0", 1.0), (None, 0.0)])
+def test_r6_finite_close_rejects_unconvertible(a, b):
+    assert P._finite_close(a, b) is False
+    assert not P.compare_with_reference({"domain_area_m2": a}, {"domain_area_m2": b})["identical"]

@@ -18,6 +18,7 @@ Rasterler kayıpsız DEFLATE COG (genel görünüm YOK → bilimsel değer/sayı
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -427,9 +428,26 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
                 problems.append(f"{key}:period_years_missing")
                 continue
             src = set().union(*[rby.get(y, set()) for y in range(int(yrs[0]), int(yrs[1]) + 1)])
-            hist = [int(x) for x in e["n_regimes_published_hist"]]
-            obs = {r: int(n) for r, n in e["regime_obs_published"].items()}
-            pub = int(e["published"])
+            def _cnt(x: Any) -> int:
+                # strict non-negative integer count; no truncation of floats, no bool, no NaN/inf
+                if isinstance(x, bool) or not isinstance(x, (int, float, np.integer)):
+                    raise ValueError("count_type")
+                if isinstance(x, float) and not (math.isfinite(x) and x.is_integer()):
+                    raise ValueError("count_value")
+                if x < 0:
+                    raise ValueError("negative")
+                return int(x)
+
+            try:
+                raw_h, raw_o = e["n_regimes_published_hist"], e["regime_obs_published"]
+                if not isinstance(raw_h, (list, tuple)) or not isinstance(raw_o, dict):
+                    raise TypeError("shape")
+                hist = [_cnt(x) for x in raw_h]
+                obs = {str(r): _cnt(n) for r, n in raw_o.items()}
+                pub = _cnt(e["published"])
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+                problems.append(f"{key}:regime_info_malformed")
+                continue
             if sum(hist) != pub:
                 problems.append(f"{key}:regime_histogram_sum_differs_from_published")
             if hist and hist[0]:
@@ -445,22 +463,91 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
                 problems.append(f"{key}:observations_from_regime_absent_in_period_source:{foreign}")
             if pub and sum(n for r, n in obs.items() if r != R.UNKNOWN) < pub:
                 problems.append(f"{key}:published_values_without_observations")
-            seen_regimes = sum(1 for r, n in obs.items() if n and r != R.UNKNOWN)
             obs_def = [n for r, n in obs.items() if r != R.UNKNOWN]
-            if any(hist[i] for i in range(seen_regimes + 1, len(hist))) \
-                    or sum(i * c for i, c in enumerate(hist)) > sum(obs_def):
-                problems.append(f"{key}:regime_histogram_exceeds_observed_regimes")
-            else:
-                # cells with >= j regimes need j distinct regimes each; one regime covers at most min(N_j, its observations) cells
-                for j in range(2, len(hist)):
-                    nj = sum(hist[j:])
-                    if nj and j * nj > sum(min(nj, n) for n in obs_def):
-                        problems.append(f"{key}:regime_histogram_exceeds_observed_regimes")
+            caps = [n for n in obs_def if n > 0]
+            degs = [(i, hist[i]) for i in range(len(hist) - 1, 0, -1) if hist[i]]
+            total = sum(c for _, c in degs)
+            pts = {min(n, total) for n in caps}
+            cum = 0
+            for _, c in degs:
+                cum += c
+                pts.add(cum)
+            pts.add(total)
+            # Gale-Ryser feasibility: the t most regime-rich cells need sum(degree) distinct (cell, regime)
+            # assignments, and each regime supplies at most min(its observations, t) of them
+            infeasible = False
+            for t in sorted(x for x in pts if 0 < x <= total):
+                rem, lhs = t, 0
+                for i, c in degs:
+                    k = min(rem, c)
+                    lhs += i * k
+                    rem -= k
+                    if rem == 0:
                         break
+                if lhs > sum(min(n, t) for n in caps):
+                    infeasible = True
+                    break
+            if infeasible:
+                problems.append(f"{key}:regime_histogram_exceeds_observed_regimes")
             composition[key] = {"published": pub, "single_regime": hist[1] if len(hist) > 1 else 0,
                                 "multi_regime": sum(hist[2:]), "source_regimes": sorted(src)}
     return {"ok": not problems, "problems": problems, "composition_diagnostic": composition,
             "rule": "multi-regime support is not required; composition is diagnostic only"}
+
+
+def _finite_close(a: Any, b: Any) -> bool:
+    """Kayan nokta karşılaştırması öncesi tür/sonluluk/dönüştürülebilirlik denetimi (R6 P2): bool, sayı olmayan, sonsuz,
+    NaN veya float'a dönüştürülemeyen (ör. 10**400) değer eşleşme DEĞİLDİR; istisna fırlatılmaz."""
+    if isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, (int, float)) or not isinstance(b, (int, float)):
+        return False
+    try:
+        fa, fb = float(a), float(b)
+    except (OverflowError, ValueError):
+        return False
+    return math.isfinite(fa) and math.isfinite(fb) and math.isclose(fa, fb, rel_tol=1e-12, abs_tol=1e-12)
+
+
+def period_coverage(agg: Any, products: Any = None) -> dict[str, Any]:
+    """Beklenen nitelik profilleri ve dönem anahtarları GÜVENİLİR protokolden türetilir (R6 P1): K03 dönemleri, duyarlılık
+    dönemleri ve tam olarak bir hareketli referans (protokol uzunluğunda). Toplayıcıdaki her profil ve dönem kümesi buna
+    birebir eşit olmalı; boş veya eksik küme reddedilir. Sıfır yayımlanan hücre geçerlidir (eksik dönem değildir).
+    ``products`` (özet ürünleri) verilirse yayımlanan hücre sayıları toplayıcıyla aynı olmalıdır."""
+    problems: list[str] = []
+    k03 = R.protocol()["k03"]
+    roll = int(k03["rolling_reference"]["length_years"])
+    pers = agg.get("periods") if isinstance(agg, dict) else None
+    acc = agg.get("accumulators") if isinstance(agg, dict) else None
+    qual = acc.get("quality") if isinstance(acc, dict) else None
+    if not isinstance(pers, dict) or not pers or not isinstance(qual, dict):
+        return {"ok": False, "problems": ["period_or_quality_structure_missing"]}
+    rolling = [m for m in (re.fullmatch(r"rolling_reference_(\d{4})_(\d{4})", str(k)) for k in pers) if m]
+    if len(rolling) != 1 or int(rolling[0][2]) - int(rolling[0][1]) + 1 != roll:
+        return {"ok": False, "problems": ["rolling_reference_period_invalid"]}
+    want = T.period_definitions(k03, int(rolling[0][2]))
+    if set(pers) != set(want):
+        problems.append("period_keys_differ_from_protocol")
+    for pid, d in want.items():
+        got = pers.get(pid)
+        if not isinstance(got, dict) or got.get("years") != list(d["years"]) \
+                or got.get("min_complete_seasons") != d["min_complete_seasons"]:
+            problems.append(f"period_definition_differs:{pid}")
+    if set(qual) != set(C3.QUALITY_LEVELS):
+        problems.append("quality_profiles_differ_from_protocol")
+    for q in C3.QUALITY_LEVELS:
+        qp = qual.get(q).get("periods") if isinstance(qual.get(q), dict) else None
+        if not isinstance(qp, dict) or set(qp) != set(want):
+            problems.append(f"{q}:period_keys_differ_from_protocol")
+            continue
+        for pid in want:
+            if not isinstance(qp[pid], dict) or "published" not in qp[pid]:
+                problems.append(f"{q}:{pid}:period_entry_malformed")
+    for p in products if isinstance(products, list) else []:
+        try:
+            if p["published_cells"] != qual[p["quality"]]["periods"][p["period"]]["published"]:
+                problems.append(f"summary_published_cells_differ:{p['product']}")
+        except (KeyError, TypeError):
+            problems.append("summary_product_period_unresolvable")
+    return {"ok": not problems, "problems": problems}
 
 
 def compare_with_reference(prod: Mapping[str, Any], ref: Mapping[str, Any]) -> dict[str, Any]:
@@ -483,7 +570,7 @@ def compare_with_reference(prod: Mapping[str, Any], ref: Mapping[str, Any]) -> d
                 for i, (x, y) in enumerate(zip(a, b)):
                     cmp(x, y, f"{path}[{i}]")
         elif isinstance(a, float) or isinstance(b, float):
-            if not (isinstance(a, (int, float)) and isinstance(b, (int, float)) and math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)):
+            if not _finite_close(a, b):
                 diffs.append(f"{path}: {a} != {b}")
         elif a != b:
             diffs.append(f"{path}: {a} != {b}")
@@ -989,25 +1076,50 @@ class CP03ProductionRun:
         tiles = pil["tiles_processed"]
         add("P02", "every tile of every scene matched the accepted reader digest", tiles * pil["scenes"],
             pil["reader_verification"]["tile_digest_matches"], pil["reader_verification"]["tile_digest_matches"] == tiles * pil["scenes"])
+        ref_bytes, ref, ref_err = None, None, None
+        if self.reference_pilot is not None:
+            # read the reference bytes exactly once; parse and hash those very bytes (no re-read)
+            try:
+                ref_bytes = self.reference_pilot.read_bytes()
+                ref = json.loads(ref_bytes.decode("utf-8"))
+                if not isinstance(ref, dict):
+                    raise ValueError("reference_not_object")
+            except (OSError, ValueError, RecursionError) as ex:
+                ref, ref_err = None, type(ex).__name__
+        sq, src_label, v = None, None, None
         if self.inputs_provider is None:
             e = self._pinned_entry("CP01")
             import csv
             sq = list(csv.DictReader(C3._member(e["run"], e["manifest"], "tables/scene_quality.csv").open(encoding="utf-8")))
+            src_label = "CP01 tables/scene_quality.csv (accepted entry)"
             v = verify_accumulators(pil, sq)
-            write_json(self.work / "evidence" / "verification_v01_v10.json", v)
+        elif ref is not None:
+            try:
+                sq = [{"product_id": p, "profile": q, "valid_cells": cnt[k]}
+                      for p, cnt in sorted(ref["scene_valid_counts_full_grid"].items())
+                      for q, k in (("Q0", "Q0_raw"), ("Q1", "Q1"), ("Q2", "Q2"))]
+                src_label = "SYNTHETIC comparison data derived from the synthetic reference pilot; not CP01 scene_quality.csv"
+                v = verify_accumulators(pil, sq)
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+                v = None
+        if v is None:
+            add("P03", "V01-V10 rerun on the production aggregate counts", "all PASS",
+                "no usable comparison data (synthetic run without a usable reference pilot)", False)
+        else:
+            write_json(self.work / "evidence" / "verification_v01_v10.json", {**v, "comparison_source": src_label})
             add("P03", "V01-V10 rerun on the production aggregate counts", "all PASS",
                 {c["id"]: c["status"] for c in v["checks"]}, v["all_pass"])
+        if self.reference_pilot is None:
+            add("P04", "aggregate counts identical to the reference pilot", "identical", "no reference given", "NOT_APPLICABLE")
+        elif ref is None:
+            add("P04", "aggregate counts identical to the reference pilot", "identical",
+                {"reference": "unreadable_or_malformed", "error": ref_err}, False)
         else:
-            add("P03", "V01-V10 rerun on the production aggregate counts", "all PASS", "test inputs", "NOT_APPLICABLE")
-        if self.reference_pilot is not None:
-            ref = json.loads(self.reference_pilot.read_text(encoding="utf-8"))
             cmpr = compare_with_reference(pil, ref)
             write_json(self.work / "evidence" / "reference_pilot_comparison.json",
-                       {"reference_sha256": sha256_file(self.reference_pilot), **cmpr})
+                       {"reference_sha256": hashlib.sha256(ref_bytes).hexdigest(), **cmpr})
             add("P04", "aggregate counts identical to the reference pilot", "identical",
                 {"identical": cmpr["identical"], "differences": cmpr["differences"][:10]}, cmpr["identical"])
-        else:
-            add("P04", "aggregate counts identical to the reference pilot", "identical", "no reference given", "NOT_APPLICABLE")
         checks += [{"test_id": c["test_id"], "description": c["description"], "expected": "PASS", "actual": c["actual"],
                     "result": c["result"]} for c in self.readback_checks()]
         k03 = self.k03
@@ -1221,6 +1333,18 @@ def verify_run(run: Path) -> dict[str, Any]:
                 problems.append("result_output_malformed")
         if exp_pairs is not None and sorted(got_pairs, key=str) != sorted(exp_pairs, key=str):
             problems.append("result_output_item_mismatch")
+        dr = r.get("downstream_restrictions")
+        # writer rule (_restrictions): the key is always present; explicit False for more than one regime, None otherwise
+        rp = dr.get("regimes_present") if isinstance(dr, dict) else None
+        xr_ok = isinstance(rp, list) and all(isinstance(x, str) for x in rp) and len(set(rp)) == len(rp) \
+            and "cross_regime_comparison_permitted" in dr \
+            and dr["cross_regime_comparison_permitted"] is (False if len(rp) > 1 else None)
+        if not isinstance(dr, dict) or dr.get("anomaly_permitted") is not False or dr.get("trend_permitted") is not False \
+                or dr.get("physical_change_inference_permitted") is not False \
+                or dr.get("domain_wide_estimate_permitted") is not False \
+                or not xr_ok \
+                or dr.get("publication") != "NOT_AUTHORIZED" or dr.get("homogeneity_evidence") != {}:
+            problems.append("downstream_restrictions_invalid")
     if recs and (sorted(rec_keys) != sorted(required) or sorted(subs) != ["annual_summer", "monthly_median"]):
         problems.append("required_results_mismatch")
     ids = [r.get("result_id") for r in recs if isinstance(r, dict)]
@@ -1236,10 +1360,51 @@ def verify_run(run: Path) -> dict[str, Any]:
             if not isinstance(v, dict) or v.get("file") != f"unit_weights/{name}.parquet":
                 problems.append(f"unit_weight_layer_invalid:{name}")
     expected |= {f"unit_weights/{n}.parquet" for n in req_layers}
+    chk = _load("evidence/checks.json") if "evidence/checks.json" in ok_files else None
+    cl = chk.get("checks") if isinstance(chk, dict) else None
+    p03s = [c for c in cl if isinstance(c, dict) and c.get("test_id") == "P03"] if isinstance(cl, list) else []
+    ev_rel = "evidence/verification_v01_v10.json"
+    acc_state = summary.get("implementation_acceptance")
+    if summary and acc_state not in ("TECHNICAL_PASS", "TECHNICAL_FAIL"):
+        problems.append("implementation_acceptance_invalid")
+    if acc_state == "TECHNICAL_PASS":
+        # no exemption: every TECHNICAL_PASS needs a complete, consistent P03 and V01-V10 evidence (no registry lookup)
+        expected.add(ev_rel)
+        want_ids = [f"V{i:02d}" for i in range(1, 11)]
+        if isinstance(cl, list) and any(isinstance(c, dict) and c.get("result") == "FAIL" for c in cl):
+            problems.append("technical_pass_with_failed_check")
+        if not p03s:
+            problems.append("p03_check_missing")
+        elif len(p03s) > 1:
+            problems.append("p03_check_duplicate")
+        elif p03s[0].get("result") != "PASS" or p03s[0].get("actual") != {i: "PASS" for i in want_ids}:
+            problems.append("p03_check_not_passing")
+        if ev_rel not in ok_files:
+            problems.append("v01_v10_evidence_missing")
+        else:
+            ev = _load(ev_rel)
+            evc = ev.get("checks") if isinstance(ev, dict) else None
+            good = isinstance(ev, dict) and ev.get("all_pass") is True and isinstance(evc, list) and len(evc) == 10 \
+                and all(isinstance(c, dict) and c.get("status") == "PASS" for c in evc) \
+                and sorted(str(c.get("id")) for c in evc) == want_ids
+            if not good:
+                problems.append("v01_v10_evidence_invalid")
+        # mandatory V10: recomputed from the aggregate counts, independent of the evidence file
+        agg = _load("evidence/aggregate_counts.json") if "evidence/aggregate_counts.json" in ok_files else None
+        try:
+            if not regime_consistency(agg)["ok"]:
+                problems.append("v10_regime_consistency_failed")
+        except Exception:
+            problems.append("v10_regime_recompute_failed")
+        try:
+            cov = period_coverage(agg, summary.get("products"))
+            problems += [f"period_coverage:{p}" for p in cov["problems"]]
+        except Exception:
+            problems.append("period_coverage_recompute_failed")
     res["missing_expected"] = missing = sorted(str(x) for x in expected if x not in entries)
     optional = {"evidence/verification_v01_v10.json", "evidence/reference_pilot_comparison.json"}
     res["unexpected_files"] = unexpected = sorted(str(x) for x in entries if x not in expected and x not in optional)
-    res["implementation_acceptance"] = summary.get("implementation_acceptance")
+    res["implementation_acceptance"] = acc_state
     res["ok"] = not problems and not bad and not res["unlisted_files"] and not missing and not unexpected
     return res
 

@@ -475,7 +475,7 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
             pts.add(total)
             # Gale-Ryser feasibility: the t most regime-rich cells need sum(degree) distinct (cell, regime)
             # assignments, and each regime supplies at most min(its observations, t) of them
-            infeasible = False
+            infeasible = sum(i * c for i, c in degs) < len(caps)   # every observed regime needs at least one histogram slot
             for t in sorted(x for x in pts if 0 < x <= total):
                 rem, lhs = t, 0
                 for i, c in degs:
@@ -1030,6 +1030,18 @@ class CP03ProductionRun:
                     bad.append(f"{q}:{pid}:support:{name}")
             if (self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index("n_obs_regime_unknown") + 1)[fin & dom] != 0).any():
                 bad.append(f"{q}:{pid}:regime_unknown_observations")
+            sup_rel = f"period/{q}/{pid}_support.tif"
+            rb = {nm: self._read_band(sup_rel, SUPPORT_LAYERS.index(f"n_obs_regime_{nm}") + 1).astype(np.int64)
+                  for nm in ("A", "B", "C", "unknown")}
+            nob = self._read_band(sup_rel, SUPPORT_LAYERS.index("n_obs") + 1).astype(np.int64)
+            pm0 = fin & dom
+            try:
+                want_o = {str(k_): int(v_) for k_, v_ in e["regime_obs_published"].items()}
+            except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
+                want_o = None
+            if want_o is None or (sum(rb.values())[pm0] != nob[pm0]).any() \
+                    or any(int(rb[nm][pm0].sum()) != want_o.get(nm, 0) for nm in rb):
+                bad.append(f"{q}:{pid}:regime_observations")
             pm = fin & dom
             seen_n = sum((self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index(nm) + 1) > 0).astype(np.int64)
                          for nm in ("n_obs_regime_A", "n_obs_regime_B", "n_obs_regime_C"))
@@ -1309,6 +1321,14 @@ def verify_run(run: Path) -> dict[str, Any]:
     fixed_items = {"monthly/Q0/monthly_median.tif": "monthly_median", "monthly/Q0/monthly_obs_count.tif": "monthly_support",
                    "annual/Q0/complete_summer_median.tif": "complete_summer_median",
                    "annual/Q0/summer_status.tif": "summer_status"}
+    agg0 = _load("evidence/aggregate_counts.json") if "evidence/aggregate_counts.json" in ok_files else None
+    try:
+        src_regs = sorted({str(x) for rs in agg0["regime_by_year"].values() if isinstance(rs, list) for x in rs})
+        def_regs = set(R.protocol()["st_regimes"]["definitions"])
+    except (KeyError, TypeError, AttributeError):
+        src_regs, def_regs = None, set()
+    agg_periods = agg0.get("periods") if isinstance(agg0, dict) else None
+    sum_in = summary.get("inputs") if isinstance(summary, dict) else None
     rec_keys, subs = [], []
     for r in recs:
         if not isinstance(r, dict):
@@ -1320,6 +1340,10 @@ def verify_run(run: Path) -> dict[str, Any]:
         exp_pairs = None
         if k is not None:
             rec_keys.append(k)
+            pdef = agg_periods.get(prm["period"]) if isinstance(agg_periods, dict) else None
+            mcs = prm.get("min_complete_seasons")
+            if not isinstance(pdef, dict) or isinstance(mcs, bool) or mcs != pdef.get("min_complete_seasons"):
+                problems.append("result_identity_parameters_mismatch")
             if actual.get(k) != prm["period"]:
                 problems.append("summary_record_period_mismatch")
             exp_pairs = [(f"period/{k[1]}/{prm['period']}.tif", "period_value"),
@@ -1345,11 +1369,32 @@ def verify_run(run: Path) -> dict[str, Any]:
         if exp_pairs is not None and sorted(got_pairs, key=str) != sorted(exp_pairs, key=str):
             problems.append("result_output_item_mismatch")
         dr = r.get("downstream_restrictions")
-        # writer rule (_restrictions): the key is always present; explicit False for more than one regime, None otherwise
+        # internal record rule (_restrictions): key always present; explicit False for more than one regime, None otherwise
         rp = dr.get("regimes_present") if isinstance(dr, dict) else None
         xr_ok = isinstance(rp, list) and all(isinstance(x, str) for x in rp) and len(set(rp)) == len(rp) \
             and "cross_regime_comparison_permitted" in dr \
             and dr["cross_regime_comparison_permitted"] is (False if len(rp) > 1 else None)
+        # source rule: the regimes come from the aggregate source evidence (separate problem code)
+        if not (isinstance(rp, list) and all(isinstance(x, str) for x in rp) and src_regs is not None
+                and sorted(rp) == src_regs and set(rp) <= def_regs):
+            problems.append("result_regime_source_mismatch")
+        meth = ident.get("method") if isinstance(ident.get("method"), dict) else {}
+        ai = meth.get("accepted_inputs") if isinstance(meth.get("accepted_inputs"), dict) else {}
+        ae = ai.get("accepted_entries")
+        if not isinstance(ae, dict) or not isinstance(sum_in, dict) or not all(
+                isinstance(ae.get(cp), dict) and isinstance(sum_in.get(cp), dict)
+                and ae[cp].get("entry_id") == sum_in[cp].get("entry_id")
+                and ae[cp].get("manifest_sha256") == sum_in[cp].get("manifest_sha256") for cp in ("CP00", "CP01")):
+            problems.append("result_identity_inputs_mismatch")
+        # canonical recomputation: stored id and computation fingerprint must derive from the stored identity
+        try:
+            fp = fingerprint(ident)
+            want_id = ":".join(str(ident[x]) for x in ("analysis_id", "city_id", "checkpoint_id", "subtask_id")) + f":{fp[:24]}"
+            id_ok = r.get("result_id") == want_id and r.get("computation_fingerprint") == fp
+        except Exception:
+            id_ok = False
+        if not id_ok:
+            problems.append("result_id_identity_mismatch")
         if not isinstance(dr, dict) or dr.get("anomaly_permitted") is not False or dr.get("trend_permitted") is not False \
                 or dr.get("physical_change_inference_permitted") is not False \
                 or dr.get("domain_wide_estimate_permitted") is not False \

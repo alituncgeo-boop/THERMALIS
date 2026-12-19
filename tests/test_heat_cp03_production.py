@@ -1330,3 +1330,78 @@ def test_r7_valid_test_mode_allows_p07_not_applicable_only_in_test(produced, tmp
     (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
     _refresh_manifest(d, {"run_summary.json"})
     assert P.verify_run(d)["ok"]
+
+
+def test_r8_v10_requires_every_observed_regime_to_occupy_a_slot(single_pilot):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    pil["regime_by_year"]["2014"] = ["A", "B"]
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    e["published"] = 1
+    e["n_regimes_published_hist"] = [0, 1, 0, 0]
+    e["regime_obs_published"] = {"A": 24, "B": 0, "C": 0, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert "Q0:historical:regime_histogram_exceeds_observed_regimes" not in v["problems"], v["problems"]
+    e["regime_obs_published"] = {"A": 24, "B": 1, "C": 0, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and "Q0:historical:regime_histogram_exceeds_observed_regimes" in v["problems"], v["problems"]
+
+
+def test_r8_r03_rejects_regime_observation_total_conflict(readback_copy):
+    run, d = readback_copy
+    rel = "period/Q0/historical_support.tif"
+    reason = _read(d / rel, P.SUPPORT_LAYERS.index("reason") + 1)
+    ia = P.SUPPORT_LAYERS.index("n_obs_regime_A") + 1
+    a_obs = _read(d / rel, ia)
+    r0, c0 = (int(x) for x in np.argwhere((reason == 0) & (a_obs > 0) & (a_obs != P.U16_NODATA))[0])
+
+    def f(ds):
+        b = ds.GetRasterBand(ia)
+        a = b.ReadAsArray()
+        a[r0, c0] += 1
+        b.WriteArray(a)
+    _recog(d / rel, f)
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL" and "Q0:historical:regime_observations" in c["R03"]["actual"]
+
+
+@pytest.mark.parametrize("regs", [["unknown"], ["A"]])
+def test_r8_verify_run_rejects_regimes_contradicting_source_evidence(produced, tmp_path, regs):
+    d = _vcopy(produced, tmp_path, "r8reg", regs[0])
+    assert P.verify_run(d)["ok"]
+    k = "evidence/results.json"
+    obj = json.loads((d / k).read_text("utf-8"))
+    rec = next(r for r in obj["records"] if r["identity"]["subtask_id"] == "period_composite")
+    rec["downstream_restrictions"]["regimes_present"] = regs
+    rec["downstream_restrictions"]["cross_regime_comparison_permitted"] = None
+    (d / k).write_text(json.dumps(obj), encoding="utf-8")
+    _refresh_manifest(d, {k})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "result_regime_source_mismatch" in r["problems"]
+    assert "downstream_restrictions_invalid" not in r["problems"]
+
+
+@pytest.mark.parametrize("kind", ["threshold", "cp01_manifest", "method_field"])
+def test_r8_verify_run_rejects_stale_result_identity(produced, tmp_path, kind):
+    d = _vcopy(produced, tmp_path, "r8id", kind)
+    assert P.verify_run(d)["ok"]
+    k = "evidence/results.json"
+    obj = json.loads((d / k).read_text("utf-8"))
+    rec = next(r for r in obj["records"] if r["identity"]["subtask_id"] == "period_composite"
+               and r["identity"]["parameters"].get("period") == "historical"
+               and r["identity"]["parameters"].get("quality") == "Q0")
+    if kind == "threshold":
+        rec["identity"]["parameters"]["min_complete_seasons"] = 1
+        want = "result_identity_parameters_mismatch"
+    elif kind == "cp01_manifest":
+        rec["identity"]["method"]["accepted_inputs"]["accepted_entries"]["CP01"]["manifest_sha256"] = "9" * 64
+        want = "result_identity_inputs_mismatch"
+    else:
+        rec["identity"]["method"]["protocol_sha256"] = "8" * 64
+        want = "result_id_identity_mismatch"
+    (d / k).write_text(json.dumps(obj), encoding="utf-8")
+    _refresh_manifest(d, {k})
+    r = P.verify_run(d)
+    assert r["ok"] is False and want in r["problems"]
+    assert "result_id_identity_mismatch" in r["problems"]

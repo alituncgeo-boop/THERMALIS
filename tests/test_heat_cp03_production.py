@@ -1487,3 +1487,75 @@ def test_r9_period_coverage_checks_summary_threshold_and_years(produced, tmp_pat
     _refresh_manifest(d, {"run_summary.json"})
     r = P.verify_run(d)
     assert r["ok"] is False and want in r["problems"]
+
+
+def test_r10_v10_every_observed_regime_needs_feasible_slot_when_all_single(single_pilot):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    pil["regime_by_year"]["2023"] = ["A", "B"]
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    e["published"] = 2
+    e["n_regimes_published_hist"] = [0, 2, 0, 0]
+    e["regime_obs_published"] = {"A": 48, "B": 0, "C": 0, "unknown": 0}
+    key = "Q0:historical:regime_histogram_exceeds_observed_regimes"
+    assert key not in P.regime_consistency(pil)["problems"]
+    e["regime_obs_published"] = {"A": 47, "B": 1, "C": 0, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and key in v["problems"], v["problems"]
+
+
+def test_r10_verify_run_rejects_all_single_histogram_with_weak_observed_regimes(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "r10single")
+    assert P.verify_run(d)["ok"]
+    k = "evidence/aggregate_counts.json"
+    agg = json.loads((d / k).read_text("utf-8"))
+    e = agg["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    assert e["published"] > 0 and e["regime_obs_published"]["B"] > 0
+    e["n_regimes_published_hist"] = [0, e["published"]] + [0] * (len(e["n_regimes_published_hist"]) - 2)
+    (d / k).write_text(json.dumps(agg), encoding="utf-8")
+    _refresh_manifest(d, {k})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "v10_regime_consistency_failed" in r["problems"]
+
+
+def test_r10_v10_subset_union_feasibility_mixed_histograms(produced):
+    import copy
+    pil = copy.deepcopy(produced["run"].pilot)
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    key = "Q0:historical:regime_histogram_exceeds_observed_regimes"
+    e["published"] = 2
+    e["n_regimes_published_hist"] = [0, 1, 1, 0]
+    e["regime_obs_published"] = {"A": 48, "B": 3, "C": 0, "unknown": 0}
+    assert key not in P.regime_consistency(pil)["problems"]
+    e["regime_obs_published"] = {"A": 48, "B": 3, "C": 3, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and key in v["problems"], v["problems"]
+    e["n_regimes_published_hist"] = [0, 1, 0, 1]
+    assert key not in P.regime_consistency(pil)["problems"]
+
+
+@pytest.mark.parametrize("source_has_invalid", [False, True])
+def test_r10_v10_subset_enumeration_bounded_by_trusted_regimes(single_pilot, source_has_invalid):
+    import copy
+    import itertools
+    real = itertools.combinations
+    seen: list[list] = []
+
+    def spy(iterable, r):
+        items = list(iterable)
+        seen.append(items)
+        return real(items, r)
+
+    pil = copy.deepcopy(single_pilot)
+    if source_has_invalid:
+        pil["regime_by_year"]["2014"] = ["A", "invalid"]
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    e["regime_obs_published"]["invalid"] = 1
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(itertools, "combinations", spy)
+        v = P.regime_consistency(pil)
+    trusted = {"A", "B", "C"}
+    assert seen, "subset enumeration was not exercised"
+    assert all(set(items) <= trusted for items in seen), seen
+    assert not v["ok"]
+    assert any("Q0:historical:undeclared_regime_observations" in p for p in v["problems"]), v["problems"]

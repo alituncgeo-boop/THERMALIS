@@ -461,6 +461,9 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
             foreign = sorted(r for r, n in obs.items() if n and r != R.UNKNOWN and r not in src)
             if foreign:
                 problems.append(f"{key}:observations_from_regime_absent_in_period_source:{foreign}")
+            undeclared = sorted(r for r, n in obs.items() if n and r != R.UNKNOWN and r not in defined)
+            if undeclared:
+                problems.append(f"{key}:undeclared_regime_observations:{undeclared}")
             if pub and sum(n for r, n in obs.items() if r != R.UNKNOWN) < pub:
                 problems.append(f"{key}:published_values_without_observations")
             obs_def = [n for r, n in obs.items() if r != R.UNKNOWN]
@@ -476,12 +479,29 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
             # Gale-Ryser feasibility: the t most regime-rich cells need sum(degree) distinct (cell, regime)
             # assignments, and each regime supplies at most min(its observations, t) of them
             infeasible = sum(i * c for i, c in degs) < len(caps)   # every observed regime needs at least one histogram slot
-            # a single-regime published cell needs min_complete_seasons complete summers, all from the years of ONE regime
+            # K03 feasibility. Only regimes declared by the trusted protocol definitions are ever enumerated.
+            # (a) a single-regime published cell needs min_complete_seasons complete summers from the years of ONE regime
+            # (b) for every subset S of observed regimes whose distinct source years are fewer than the K03 count, each
+            #     published cell needs a regime outside S, so S can fill at most (degree - 1) slots per cell, every
+            #     regime in S needs a slot, and regimes outside S must supply at least `pub` observations
             mcs_v = (pilot.get("periods") or {}).get(pid, {}).get("min_complete_seasons")
-            if len(hist) > 1 and hist[1] and isinstance(mcs_v, int) and not isinstance(mcs_v, bool):
-                yrs_by = {r_: sum(1 for y_ in range(int(yrs[0]), int(yrs[1]) + 1) if r_ in rby.get(y_, set())) for r_ in src}
-                if not any(n_ > 0 and yrs_by.get(r_, 0) >= mcs_v for r_, n_ in obs.items() if r_ != R.UNKNOWN):
+            if isinstance(mcs_v, int) and not isinstance(mcs_v, bool) and pub:
+                import itertools as _it
+                yr_rng = range(int(yrs[0]), int(yrs[1]) + 1)
+                obs_reg = sorted(r_ for r_, n_ in obs.items() if n_ > 0 and r_ != R.UNKNOWN and r_ in defined)
+                yrs_by = {r_: sum(1 for y_ in yr_rng if r_ in rby.get(y_, set())) for r_ in obs_reg}
+                if len(hist) > 1 and hist[1] and not any(v_ >= mcs_v for v_ in yrs_by.values()):
                     infeasible = True
+                for sz in range(1, len(obs_reg) + 1):
+                    for sub in _it.combinations(obs_reg, sz):
+                        ss_ = set(sub)
+                        union_y = sum(1 for y_ in yr_rng if rby.get(y_, set()) & ss_)
+                        if union_y >= mcs_v:
+                            continue
+                        cap_s = sum(c_ * min(sz, d_ - 1) for d_, c_ in enumerate(hist) if d_ >= 1)
+                        out_obs = sum(n_ for r_, n_ in obs.items() if r_ != R.UNKNOWN and r_ not in ss_)
+                        if cap_s < sz or out_obs < pub:
+                            infeasible = True
             for t in sorted(x for x in pts if 0 < x <= total):
                 rem, lhs = t, 0
                 for i, c in degs:

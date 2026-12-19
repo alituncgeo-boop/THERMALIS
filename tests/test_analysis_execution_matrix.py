@@ -638,7 +638,7 @@ def test_v24_api_write_requires_local_channel_and_ids_are_validated(tmp_path, mo
 def test_v25_checkpoint_registry_declares_only_implemented_runners():
     r = CheckpointRegistry()
     cps = r.checkpoints()
-    assert len(cps) == 24 and {c["id"] for c in cps if c["status"] == "implemented"} == {"CP00", "CP01"}
+    assert len(cps) == 24 and {c["id"] for c in cps if c["status"] == "implemented"} == {"CP00", "CP01", "CP03"}
     assert r.prerequisites("CP01") == ["CP00"]
     with pytest.raises(CheckpointError) as e:
         r.require_implemented("CP02")

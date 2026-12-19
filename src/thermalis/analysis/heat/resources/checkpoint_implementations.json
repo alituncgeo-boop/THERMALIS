@@ -47,6 +47,28 @@
     "CP01.display_normalization": {"decisions": ["{city}/OD-2", "{city}_cp01/CP01-D2", "{city}_cp01/CP01-D4"], "upstream": ["CP00.domain", "CP01.scene_lst"], "sources": "scene_set"},
     "CP01.maps": {"decisions": ["{city}/OD-2", "{city}_cp01/CP01-D1", "{city}_cp01/CP01-D4"], "upstream": ["CP00.admin_units", "CP00.domain", "CP01.scene_lst", "CP01.observation_support", "CP01.display_normalization"], "sources": "none", "presentation": true}
    }
+  },
+  "CP03": {
+   "implementation_version": "1",
+   "runner": {"module": "thermalis.analysis.heat.cp03_production", "class": "CP03ProductionRun"},
+   "computation_modules": ["cp03_production.py", "cp03.py", "cp03_temporal.py", "spectral_composite.py", "st_regime.py", "contracts.py", "domain.py", "resources/cp03_protocol.json", "resources/cp03_production.json"],
+   "shared_modules": ["acceptance.py", "cli.py"],
+   "city_config_sections": {"include": ["cp01"]},
+   "inputs": {"kind": "accepted_results", "roles": ["CP01.scene_lst (current accepted entry, manifest and member SHA-256, CP01-G1 gate records)", "CP00.domain", "CP00.admin_units"], "contract": "read through the accepted-result registry and the accepted raster reader only; no archive or DATA collection access"},
+   "outputs": {"contract": "thermalis.analysis.heat.result/1", "families": ["CP03.A_monthly", "CP03.B_annual_period"], "files": ["period/<quality>/<period>.tif", "period/<quality>/<period>_support.tif", "monthly/Q0/", "annual/Q0/", "unit_weights/<layer>.parquet", "diagnostics/ (private, not for publication)", "evidence/", "manifest.json", "run_summary.json"]},
+   "execution_modes": ["full"],
+   "production_modes": ["production"],
+   "validation": {"kind": "acceptance_checks", "file": "evidence/checks.json"},
+   "result_discovery": {"runs_root": "HEAT/{city}/CP03/runs", "index": "runs_index.json", "summary": "run_summary.json"},
+   "presentation": {"capabilities": ["lst_period_map_tr_en", "complete_summer_count_map_tr_en"], "policy": "presentation/resources/heat_cp03_presentation.json"},
+   "owner_acceptance": {"source": "accepted_result_registry"},
+   "publication": {"status": "NOT_AUTHORIZED", "restrictions": ["RESTRICTED-derived outputs stay local", "no registry entry, R2 publication or access change without a separate owner authorization (CP03-PROD-AUTH-01 D8)", "anomaly, trend, temporal P90, Q2 period and unit statistics are not produced (resources/cp03_production.json blocked)"]},
+   "products": {
+    "CP03.period_products": {"decisions": ["{city}/OD-2", "{city}/OD-3"], "upstream": ["CP00.domain", "CP01.scene_lst"], "sources": "accepted_results"},
+    "CP03.monthly_annual": {"decisions": ["{city}/OD-2", "{city}/OD-3"], "upstream": ["CP00.domain", "CP01.scene_lst"], "sources": "accepted_results"},
+    "CP03.unit_weights": {"decisions": ["{city}/OD-2", "{city}/OD-3"], "upstream": ["CP00.admin_units", "CP00.grids"], "sources": "accepted_results"},
+    "CP03.maps": {"decisions": ["{city}/OD-2"], "upstream": ["CP00.admin_units", "CP00.domain", "CP03.period_products"], "sources": "none", "presentation": true}
+   }
   }
  }
 }

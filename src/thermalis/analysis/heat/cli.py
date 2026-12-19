@@ -77,6 +77,22 @@ def register(sub: argparse._SubParsersAction) -> None:
     a2.add_argument("--decision-file", required=True,
                     help="Sahip kararı JSON: {decision: {id, decided_by, channel, ...}, limitations: [...], recorded_at}")
     a2.set_defaults(func=_accept_cp02)
+    c3 = heat_sub.add_parser("cp03", help="CP03 — Thermal Time Series (descriptive A1-A8; no publication)")
+    c3_sub = c3.add_subparsers(dest="cp03_command", required=True)
+    r3 = c3_sub.add_parser("run", help="A1-A8 üretimi + doğrulama (kabul edilmiş CP01/CP00; temiz git ağacı; yayın/kayıt yok)")
+    r3.add_argument("--city", default="istanbul")
+    r3.add_argument("--reference-pilot", default=None, metavar="JSON",
+                    help="Karşılaştırma için kayıtlı pilot özeti (toplu sayımlar birebir aynı olmalı)")
+    r3.set_defaults(func=_run_cp03)
+    p3 = c3_sub.add_parser("present", help="SCE dönem LST paftaları (sabit 15-55 °C; yerel; yayın yok)")
+    p3.add_argument("--city", default="istanbul")
+    p3.add_argument("--run", required=True, metavar="RUN_ID")
+    p3.add_argument("--api", default="http://127.0.0.1:8765", help="Bağlam katmanları için çalışan DATA API'si")
+    p3.set_defaults(func=_present_cp03)
+    v3 = c3_sub.add_parser("verify", help="Tamamlanmış CP03 yürütmesinin manifest bütünlüğü (salt okuma)")
+    v3.add_argument("--city", default="istanbul")
+    v3.add_argument("--run", required=True, metavar="RUN_ID")
+    v3.set_defaults(func=_verify_cp03)
     stl = heat_sub.add_parser("stale", help="Kabul kaydındaki sonuçların ürün düzeyinde bayatlık raporu (salt okuma)")
     stl.add_argument("--city", default="istanbul")
     stl.add_argument("--api", default="http://127.0.0.1:8765")
@@ -277,6 +293,62 @@ def _present_cp02(args: argparse.Namespace) -> int:
     print(json.dumps({"status": "completed", "presentation_id": rec["presentation_id"], "maps_valid": rec["maps_valid"],
                       "compositions": rec["compositions"]}, ensure_ascii=False, indent=2))
     return 0 if rec["maps_valid"] else 1
+
+
+def _cp03_run_dir(args: argparse.Namespace) -> Path:
+    from .cp01 import default_analysis_root
+    from .cp03_production import RUN_ID_RE, default_out_root
+
+    if not RUN_ID_RE.fullmatch(args.run or ""):
+        raise SystemExit(json.dumps({"status": "failed", "error": "invalid_run_id"}))
+    return default_out_root(default_analysis_root(), args.city) / args.run
+
+
+def _run_cp03(args: argparse.Namespace) -> int:
+    from .cp01 import default_analysis_root
+    from .cp03 import CP03InputError
+    from .cp03_production import CP03ProductionError, CP03ProductionRun
+
+    run = None
+    try:
+        run = CP03ProductionRun(city_id=args.city, analysis_root=default_analysis_root(),
+                                reference_pilot=Path(args.reference_pilot) if args.reference_pilot else None,
+                                log=lambda m: print(m, file=sys.stderr, flush=True))
+        summary = run.execute()
+    except (CP03ProductionError, CP03InputError) as exc:
+        print(json.dumps({"status": "failed", "error": exc.code, "run_id": getattr(run, "run_id", None)}, ensure_ascii=False))
+        return 2
+    print(json.dumps({"status": "completed", "run_id": summary["run_id"], "mode": summary["mode"],
+                      "implementation_acceptance": summary["implementation_acceptance"],
+                      "failed_checks": summary["failed_checks"]}, ensure_ascii=False, indent=2))
+    return 0 if summary["implementation_acceptance"] == "TECHNICAL_PASS" else 1
+
+
+def _present_cp03(args: argparse.Namespace) -> int:
+    from ..presentation import heat_cp03 as PR
+    from .cp01 import default_analysis_root
+    from .data_client import HttpDataSource
+
+    src = HttpDataSource(args.api)
+    try:
+        rec = PR.build(_cp03_run_dir(args), city_id=args.city, analysis_root=default_analysis_root(), data_source=src,
+                       log=lambda m: print(m, file=sys.stderr, flush=True))
+    except PR.PresentationError as exc:
+        print(json.dumps({"status": "failed", "error": exc.code, "detail": exc.detail}, ensure_ascii=False, default=str))
+        return 2
+    finally:
+        src.close()
+    print(json.dumps({"status": "completed", "presentation_id": rec["presentation_id"], "maps_valid": rec["maps_valid"],
+                      "compositions": rec["compositions"]}, ensure_ascii=False, indent=2))
+    return 0 if rec["maps_valid"] else 1
+
+
+def _verify_cp03(args: argparse.Namespace) -> int:
+    from .cp03_production import verify_run
+
+    r = verify_run(_cp03_run_dir(args))
+    print(json.dumps(r, ensure_ascii=False, indent=2))
+    return 0 if r["ok"] else 1
 
 
 def _accept_cp02(args: argparse.Namespace) -> int:

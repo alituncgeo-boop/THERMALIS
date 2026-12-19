@@ -1405,3 +1405,85 @@ def test_r8_verify_run_rejects_stale_result_identity(produced, tmp_path, kind):
     r = P.verify_run(d)
     assert r["ok"] is False and want in r["problems"]
     assert "result_id_identity_mismatch" in r["problems"]
+
+
+def test_r9_v10_rejects_single_regime_value_from_single_year_regime(single_pilot):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    pil["regime_by_year"] = {str(y): (["B"] if y == 2023 else ["A"]) for y in range(2013, 2027)}
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    e["published"] = 1
+    e["n_regimes_published_hist"] = [0, 1, 0, 0]
+    e["regime_obs_published"] = {"A": 24, "B": 0, "C": 0, "unknown": 0}
+    key = "Q0:historical:regime_histogram_exceeds_observed_regimes"
+    assert key not in P.regime_consistency(pil)["problems"]
+    e["regime_obs_published"] = {"A": 0, "B": 24, "C": 0, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and key in v["problems"], v["problems"]
+
+
+def test_r9_r03_rejects_compensating_per_cell_regime_counts(readback_copy):
+    run, d = readback_copy
+    rel = "period/Q0/historical_support.tif"
+    reason = _read(d / rel, P.SUPPORT_LAYERS.index("reason") + 1)
+    ia = P.SUPPORT_LAYERS.index("n_obs_regime_A") + 1
+    ib = P.SUPPORT_LAYERS.index("n_obs_regime_B") + 1
+    a_obs, b_obs = _read(d / rel, ia), _read(d / rel, ib)
+    cells = [tuple(int(x) for x in c) for c in np.argwhere((reason == 0) & (a_obs == 30) & (b_obs == 3))]
+    assert len(cells) >= 2
+    (r1, c1), (r2, c2) = cells[0], cells[1]
+
+    def f(ds):
+        ba, bb = ds.GetRasterBand(ia), ds.GetRasterBand(ib)
+        a, b = ba.ReadAsArray(), bb.ReadAsArray()
+        a[r1, c1], b[r1, c1] = 29, 4
+        a[r2, c2], b[r2, c2] = 31, 2
+        ba.WriteArray(a)
+        bb.WriteArray(b)
+    _recog(d / rel, f)
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL" and "Q0:historical:regime_observations" in c["R03"]["actual"]
+
+
+@pytest.mark.parametrize("metric", ["lst_q0_trend", "lst_q0_anomaly"])
+def test_r9_verify_run_rejects_unauthorized_metric_with_fresh_identity(produced, tmp_path, metric):
+    d = _vcopy(produced, tmp_path, "r9metric", metric)
+    assert P.verify_run(d)["ok"]
+    k = "evidence/results.json"
+    obj = json.loads((d / k).read_text("utf-8"))
+    rec = next(r for r in obj["records"] if r["identity"]["subtask_id"] == "period_composite"
+               and r["identity"]["parameters"].get("period") == "historical"
+               and r["identity"]["parameters"].get("quality") == "Q0")
+    old = rec["result_id"]
+    ident = rec["identity"]
+    ident["metric_id"] = metric
+    fp = P.fingerprint(ident)
+    rec["computation_fingerprint"] = fp
+    rec["result_id"] = ":".join(str(ident[x]) for x in ("analysis_id", "city_id", "checkpoint_id", "subtask_id")) + f":{fp[:24]}"
+    (d / k).write_text(json.dumps(obj), encoding="utf-8")
+    s = json.loads((d / "run_summary.json").read_text("utf-8"))
+    s["result_ids"] = [rec["result_id"] if i == old else i for i in s["result_ids"]]
+    (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
+    _refresh_manifest(d, {k, "run_summary.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "result_metric_unauthorized" in r["problems"]
+    assert "result_id_identity_mismatch" not in r["problems"]
+
+
+@pytest.mark.parametrize("field", ["min_complete_seasons", "years"])
+def test_r9_period_coverage_checks_summary_threshold_and_years(produced, tmp_path, field):
+    d = _vcopy(produced, tmp_path, "r9sum", field)
+    assert P.verify_run(d)["ok"]
+    s = json.loads((d / "run_summary.json").read_text("utf-8"))
+    a4 = next(p for p in s["products"] if p["product"] == "A4")
+    if field == "min_complete_seasons":
+        a4[field] = 1
+        want = "period_coverage:summary_min_complete_seasons_differs:A4"
+    else:
+        a4[field] = [a4[field][0] + 1, a4[field][1]]
+        want = "period_coverage:summary_years_differ:A4"
+    (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
+    _refresh_manifest(d, {"run_summary.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and want in r["problems"]

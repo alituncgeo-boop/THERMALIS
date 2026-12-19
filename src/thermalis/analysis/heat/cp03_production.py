@@ -476,6 +476,12 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
             # Gale-Ryser feasibility: the t most regime-rich cells need sum(degree) distinct (cell, regime)
             # assignments, and each regime supplies at most min(its observations, t) of them
             infeasible = sum(i * c for i, c in degs) < len(caps)   # every observed regime needs at least one histogram slot
+            # a single-regime published cell needs min_complete_seasons complete summers, all from the years of ONE regime
+            mcs_v = (pilot.get("periods") or {}).get(pid, {}).get("min_complete_seasons")
+            if len(hist) > 1 and hist[1] and isinstance(mcs_v, int) and not isinstance(mcs_v, bool):
+                yrs_by = {r_: sum(1 for y_ in range(int(yrs[0]), int(yrs[1]) + 1) if r_ in rby.get(y_, set())) for r_ in src}
+                if not any(n_ > 0 and yrs_by.get(r_, 0) >= mcs_v for r_, n_ in obs.items() if r_ != R.UNKNOWN):
+                    infeasible = True
             for t in sorted(x for x in pts if 0 < x <= total):
                 rem, lhs = t, 0
                 for i, c in degs:
@@ -545,7 +551,13 @@ def period_coverage(agg: Any, products: Any = None) -> dict[str, Any]:
         try:
             if p["published_cells"] != qual[p["quality"]]["periods"][p["period"]]["published"]:
                 problems.append(f"summary_published_cells_differ:{p['product']}")
-        except (KeyError, TypeError):
+            d_ = want[p["period"]]
+            mcs_s = p["min_complete_seasons"]
+            if isinstance(mcs_s, bool) or mcs_s != d_["min_complete_seasons"]:
+                problems.append(f"summary_min_complete_seasons_differs:{p['product']}")
+            if p["years"] != list(d_["years"]):
+                problems.append(f"summary_years_differ:{p['product']}")
+        except (KeyError, TypeError, AttributeError):
             problems.append("summary_product_period_unresolvable")
     return {"ok": not problems, "problems": problems}
 
@@ -1039,8 +1051,12 @@ class CP03ProductionRun:
                 want_o = {str(k_): int(v_) for k_, v_ in e["regime_obs_published"].items()}
             except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
                 want_o = None
+            caps_r = {nm: sum(1 for o_ in self.inp["obs"] if o_.get("regime") == nm
+                              and int(self.defs[pid]["years"][0]) <= int(o_["year"]) <= int(self.defs[pid]["years"][1]))
+                      for nm in ("A", "B", "C")}
             if want_o is None or (sum(rb.values())[pm0] != nob[pm0]).any() \
-                    or any(int(rb[nm][pm0].sum()) != want_o.get(nm, 0) for nm in rb):
+                    or any(int(rb[nm][pm0].sum()) != want_o.get(nm, 0) for nm in rb) \
+                    or any(int(rb[nm][pm0].max(initial=0)) > caps_r[nm] for nm in caps_r):
                 bad.append(f"{q}:{pid}:regime_observations")
             pm = fin & dom
             seen_n = sum((self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index(nm) + 1) > 0).astype(np.int64)
@@ -1393,6 +1409,17 @@ def verify_run(run: Path) -> dict[str, Any]:
             id_ok = r.get("result_id") == want_id and r.get("computation_fingerprint") == fp
         except Exception:
             id_ok = False
+        sub_id = ident.get("subtask_id")
+        if k is not None:
+            want_metric = f"lst_{k[1].lower()}_complete_summer_period_median"
+        elif sub_id == "monthly_median":
+            want_metric = "lst_q0_monthly_median"
+        elif sub_id == "annual_summer":
+            want_metric = "lst_q0_complete_summer_median"
+        else:
+            want_metric = None
+        if want_metric is None or ident.get("metric_id") != want_metric:
+            problems.append("result_metric_unauthorized")
         if not id_ok:
             problems.append("result_id_identity_mismatch")
         if not isinstance(dr, dict) or dr.get("anomaly_permitted") is not False or dr.get("trend_permitted") is not False \

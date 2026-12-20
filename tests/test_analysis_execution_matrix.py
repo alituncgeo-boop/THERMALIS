@@ -630,7 +630,10 @@ def test_v24_api_write_requires_local_channel_and_ids_are_validated(tmp_path, mo
     assert c.get("/api/analysis/v1/heat/istanbul/presentations/cp01-20260101T000000Z-abcdef/pres-zz/preview/m").status_code == 400
     assert c.get("/api/analysis/v1/heat/istanbul/runs/CP02").status_code == 404
     ov = c.get("/api/analysis/v1/heat/istanbul/overview").json()
-    assert ov["publication"] == "NOT_AUTHORIZED" and ov["active_job"] is None
+    # PKG-01: yayın durumu sabit değil, kabul kaydı + DATA defterinden türetilir; kabulsüz checkpoint'te yayın yok
+    assert ov["publication"] == {"model": "derived_per_checkpoint", "data_authority": "available"}
+    assert ov["active_job"] is None
+    assert all(c["publication"]["state"] == "no_accepted_result" for c in ov["checkpoints"])
 
 
 # ---- V25: checkpoint kaydı ------------------------------------------------------------------------------------------

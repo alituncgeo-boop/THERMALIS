@@ -140,7 +140,9 @@ Türetilmiş ürünler kaynak sürüm öneklerine (`releases/…`) yazılmaz.
   (`package_plan_integrity_failure`), planın hâlâ güncel kabul girdisine ait olduğunu (`package_plan_not_current`) ve
   girdinin bilinen kısıtlarını (kalıcı bayraklar + kaydedilmiş plan kapıları) birebir içerdiğini
   (`package_plan_restrictions_missing`) doğrular; bozuk kayıtlı plan da reddedilir.
-- *Kabul kaydı:* `publications[]` yalnız-ekleme (`record_publication`), kimlik özetine girmez; `publication_status` değişmez.
+- *Kabul kaydı:* `publications[]` yalnız-ekleme (`record_publication`), kimlik özetine girmez; `publication_status` değişmez
+  (kayıt anındaki tarihsel değer; API'de `publication_status_at_registration`). Güncel yayın durumu okuma anında kabul
+  kaydı + DATA sürüm defterinden türetilir — bkz. [analysis-lab/EXECUTION.md §9](analysis-lab/EXECUTION.md).
 - *CP01-D7:* İstanbul CP01 sabit karşılaştırma aralığı 15–55 °C ayrı karar olarak kodlandı; CP01-D4 dokunulmadan tarihsel
   kural kanıtı olarak kalır (sunum kimliği değişmez). Teknik doğrulamada `normalization_confirmed` =
   `APPROVED_RANGE_CONFIRMED` **veya** (`REQUIRES_OWNER_APPROVAL` ∧ D7 `ACCEPTED` ∧ onaylı aralık = D7 aralığı).

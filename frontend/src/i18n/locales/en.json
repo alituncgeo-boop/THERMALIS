@@ -424,9 +424,9 @@
         "assets_sub": "+ {{scenes}} satellite scenes ({{bands}} scene assets)",
         "temporal": "Documented date range",
         "verified": "Verified releases",
-        "verified_sub": "published to cloud and SHA-256 verified",
+        "verified_sub": "source releases published to cloud and SHA-256 verified; derived releases are listed separately",
         "cloud": "Permanent cloud data",
-        "cloud_sub": "{{objects}} objects · {{iec}} · catalog-derived",
+        "cloud_sub": "{{objects}} objects · {{iec}} · source releases only",
         "temporal_sub_one": "dates unknown for {{count}} collection",
         "temporal_sub_other": "dates unknown for {{count}} collections",
         "temporal_note": "earliest and latest documented dates; not continuous coverage"

@@ -142,13 +142,39 @@ def caption(res: Any, mapping: sym.ColorMapping, locale: str, projection_text: d
     ]
     if res.limitations:
         lines.append((tr.t("caption.limitations"), " | ".join(res.limitations)))
+    lang = "as recorded by the source result (not translated)"
+    ident = res.spec["identity"]
+    if (ident.get("analysis_stage"),ident.get("study_area_id")) == ("CP03","istanbul"):
+        count = ident["variable_id"] == "lst_n_complete_seasons"
+        if key == "tr":
+            terms, _ = registry.load("cp03_tr.json")
+            lines[2] = (lines[2][0], "30 m teslim ızgarası (TIRS termal ölçüm desteği yaklaşık 100 m)")
+            lines[3] = (lines[3][0], f"{S['analysis_period']} döneminde haziran, temmuz ve ağustos aylarının üçü de temsil edilen yazlar")
+            lines[9] = (lines[9][0], lines[9][1].replace("Transverse Mercator","Transversal Merkatör").replace("World Geodetic System 1984","Dünya Jeodezik Sistemi 1984"))
+            if res.limitations:
+                lines[-1] = (lines[-1][0], " | ".join(terms.get(t,t) for t in res.limitations))
+                lang = locale if all(t in terms for t in res.limitations) else "mixed: source restrictions retained"
+            if count:
+                lines[7] = (lines[7][0], "Tam sayı sınıfları" if key == "tr" else "Discrete integer classes")
+                lines[1] = (lines[1][0],"Tam yaz sayısı")
+                agg = "Her hücrede üç ayı da geçerli olan yazlar sayılır. Her yıl en çok bir kez sayılır."
+            else:
+                agg = "Geçerli gözlemler → aynı tarihin medyanı → ay medyanı → tam yaz medyanı → yıllara eşit ağırlık verilen dönem medyanı"
+            lines[6] = (lines[6][0],agg)
+        else:
+            if count:
+                lines[7] = (lines[7][0], "Tam sayı sınıfları" if key == "tr" else "Discrete integer classes")
+                lines[1] = (lines[1][0],"Complete-summer count")
+                lines[3] = (lines[3][0], f"Complete summers (June, July and August) in {S['analysis_period']}")
+                lines[6] = (lines[6][0],"Count summers with all three months valid per cell. Each year counts at most once.")
+            lines[10] = (lines[10][0],lines[10][1].replace("İstanbul Büyükşehir Belediyesi Coğrafi Bilgi Sistemi Müdürlüğü","Istanbul Metropolitan Municipality, Geographic Information System Directorate"))
     notes = []
     if res.spec["governance"]["output_class"] == "synthetic_fixture":
         notes.append(tr.t("caption.synthetic"))
     if res.spec["presentation"]["temporal_display_policy"] == "undated_caption_required":
         notes.append(tr.t("caption.time_context_required"))
     text = "\n".join(f"{a}: {b}" for a, b in lines) + ("\n\n" + "\n".join(notes) if notes else "") + "\n"
-    return {"locale": locale, "text": text, "limitations_language": "as recorded by the source result (not translated)",
+    return {"locale": locale, "text": text, "limitations_language": lang,
             "translation_keys_used": sorted(tr.used)}
 
 

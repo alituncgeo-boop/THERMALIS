@@ -1672,3 +1672,106 @@ def test_r11_unit_weights_reject_unset_analytical_id(tmp_path):
         else:
             ogr.DontUseExceptions()
     assert bool(ogr.GetUseExceptions()) == bool(prev_exc)
+
+
+
+
+# ---- R12 regression ------------------------------------------------------------------------------------------------
+
+_R12_KEY = "Q0:historical:regime_histogram_exceeds_observed_regimes"
+
+
+def test_r12_v10_k03_feasibility_applies_to_integral_float_threshold(produced, tmp_path):
+    import copy
+    pil = copy.deepcopy(produced["run"].pilot)
+    pe = pil["periods"]["historical"]
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    assert _R12_KEY not in P.regime_consistency(pil)["problems"]
+    e["regime_obs_published"] = {"A": e["published"], "B": e["published"], "C": e["published"], "unknown": 0}
+    pe["min_complete_seasons"] = 8
+    assert _R12_KEY in P.regime_consistency(pil)["problems"]
+    pe["min_complete_seasons"] = 8.0
+    assert _R12_KEY in P.regime_consistency(pil)["problems"]
+    pe["min_complete_seasons"] = 8.5
+    assert "Q0:historical:min_complete_seasons_malformed" in P.regime_consistency(pil)["problems"]
+    d = _vcopy(produced, tmp_path, "r12float")
+    assert P.verify_run(d)["ok"]
+    k = "evidence/aggregate_counts.json"
+    agg = json.loads((d / k).read_text("utf-8"))
+    agg["periods"]["historical"]["min_complete_seasons"] = 8.0
+    ae = agg["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    ae["regime_obs_published"] = {"A": ae["published"], "B": ae["published"], "C": ae["published"], "unknown": 0}
+    (d / k).write_text(json.dumps(agg), encoding="utf-8")
+    _refresh_manifest(d, {k})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "v10_regime_consistency_failed" in r["problems"]
+
+
+def test_r12_v10_subset_needs_enough_outside_observations_for_k03_summers(single_pilot):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    pil["regime_by_year"] = {str(y): (["B"] if y == 2023 else ["A"]) for y in range(2013, 2027)}
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    e["published"] = 1
+    e["n_regimes_published_hist"] = [0, 0, 1, 0]
+    e["regime_obs_published"] = {"A": 21, "B": 3, "C": 0, "unknown": 0}
+    assert _R12_KEY not in P.regime_consistency(pil)["problems"]
+    e["regime_obs_published"] = {"A": 1, "B": 23, "C": 0, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and _R12_KEY in v["problems"], v["problems"]
+
+
+def test_r12_r03_rejects_compensating_n_obs_transfer_between_cells(readback_copy):
+    run, d = readback_copy
+    rel = "period/Q0/historical_support.tif"
+    ids = [P.SUPPORT_LAYERS.index(n) + 1 for n in ("n_obs", "n_obs_regime_A")]
+
+    def f(ds):
+        for i in ids:
+            b = ds.GetRasterBand(i)
+            a = b.ReadAsArray()
+            x, y = int(a[0, 0]), int(a[1, 2])
+            a[0, 0], a[1, 2] = y, x
+            b.WriteArray(a)
+    _recog(d / rel, f)
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL" and "Q0:historical:observations_below_complete_summers" in c["R03"]["actual"]
+
+
+def test_r12_r03_rejects_infinite_value_outside_domain(readback_copy):
+    run, d = readback_copy
+
+    def f(ds):
+        b = ds.GetRasterBand(1)
+        a = b.ReadAsArray()
+        a[2, 0] = np.inf
+        b.WriteArray(a)
+    _recog(d / "period/Q0/historical.tif", f)
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL"
+
+
+def test_r12_verify_run_rejects_identity_season_months_conflict(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "r12season")
+    assert P.verify_run(d)["ok"]
+    k = "evidence/results.json"
+    obj = json.loads((d / k).read_text("utf-8"))
+    rec = next(r for r in obj["records"] if r["identity"]["subtask_id"] == "period_composite"
+               and r["identity"]["parameters"].get("period") == "historical"
+               and r["identity"]["parameters"].get("quality") == "Q0")
+    old = rec["result_id"]
+    ident = rec["identity"]
+    ident["temporal"]["season_months"] = [12, 1, 2]
+    fp = P.fingerprint(ident)
+    rec["computation_fingerprint"] = fp
+    rec["result_id"] = ":".join(str(ident[x]) for x in ("analysis_id", "city_id", "checkpoint_id", "subtask_id")) + f":{fp[:24]}"
+    (d / k).write_text(json.dumps(obj), encoding="utf-8")
+    s = json.loads((d / "run_summary.json").read_text("utf-8"))
+    s["result_ids"] = [rec["result_id"] if i == old else i for i in s["result_ids"]]
+    (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
+    _refresh_manifest(d, {k, "run_summary.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "result_identity_season_months_mismatch" in r["problems"]
+    assert "result_id_identity_mismatch" not in r["problems"]

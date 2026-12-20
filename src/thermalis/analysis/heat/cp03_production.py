@@ -485,8 +485,11 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
             # (b) for every subset S of observed regimes whose distinct source years are fewer than the K03 count, each
             #     published cell needs a regime outside S, so S can fill at most (degree - 1) slots per cell, every
             #     regime in S needs a slot, and regimes outside S must supply at least `pub` observations
-            mcs_v = (pilot.get("periods") or {}).get(pid, {}).get("min_complete_seasons")
-            if isinstance(mcs_v, int) and not isinstance(mcs_v, bool) and pub:
+            mcs_raw = (pilot.get("periods") or {}).get(pid, {}).get("min_complete_seasons")
+            mcs_v = int(mcs_raw) if (isinstance(mcs_raw, float) and math.isfinite(mcs_raw) and mcs_raw.is_integer()) else mcs_raw
+            if mcs_raw is not None and (isinstance(mcs_v, bool) or not isinstance(mcs_v, int) or mcs_v < 1):
+                problems.append(f"{key}:min_complete_seasons_malformed")
+            if isinstance(mcs_v, int) and not isinstance(mcs_v, bool) and mcs_v >= 1 and pub:
                 import itertools as _it
                 yr_rng = range(int(yrs[0]), int(yrs[1]) + 1)
                 obs_reg = sorted(r_ for r_, n_ in obs.items() if n_ > 0 and r_ != R.UNKNOWN and r_ in defined)
@@ -504,7 +507,9 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
                             continue
                         cap_s = sum(c_ * min(sz, d_ - 1) for d_, c_ in enumerate(hist) if d_ >= 1)
                         out_obs = sum(n_ for r_, n_ in obs.items() if r_ != R.UNKNOWN and r_ not in ss_)
-                        if cap_s < sz or out_obs < pub:
+                        # years outside the subset's source years carry no subset regime: every one of the (mcs - union_y)
+                        # complete summers needed there takes one outside-subset observation per season month, per published cell
+                        if cap_s < sz or out_obs < pub * (mcs_v - union_y) * len(T.SEASON_MONTHS):
                             infeasible = True
             for t in sorted(x for x in pts if 0 < x <= total):
                 rem, lhs = t, 0
@@ -559,6 +564,7 @@ def period_coverage(agg: Any, products: Any = None) -> dict[str, Any]:
     for pid, d in want.items():
         got = pers.get(pid)
         if not isinstance(got, dict) or got.get("years") != list(d["years"]) \
+                or type(got.get("min_complete_seasons")) is not int \
                 or got.get("min_complete_seasons") != d["min_complete_seasons"]:
             problems.append(f"period_definition_differs:{pid}")
     if set(qual) != set(C3.QUALITY_LEVELS):
@@ -577,7 +583,7 @@ def period_coverage(agg: Any, products: Any = None) -> dict[str, Any]:
                 problems.append(f"summary_published_cells_differ:{p['product']}")
             d_ = want[p["period"]]
             mcs_s = p["min_complete_seasons"]
-            if isinstance(mcs_s, bool) or mcs_s != d_["min_complete_seasons"]:
+            if type(mcs_s) is not int or mcs_s != d_["min_complete_seasons"]:
                 problems.append(f"summary_min_complete_seasons_differs:{p['product']}")
             if p["years"] != list(d_["years"]):
                 problems.append(f"summary_years_differ:{p['product']}")
@@ -1045,7 +1051,9 @@ class CP03ProductionRun:
             q, pid = p["quality"], p["period"]
             e = acc["quality"][q]["periods"][pid]
             v = self._read_band(f"period/{q}/{pid}.tif", 1)
-            fin = np.isfinite(v)
+            fin = ~np.isnan(v)          # +/-inf is not NoData: it stays "valid" here and is rejected explicitly
+            if np.isinf(v).any():
+                bad.append(f"{q}:{pid}:value_not_finite")
             reason = self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index("reason") + 1)
             ncs = self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index("n_complete_seasons") + 1)
             rh = np.bincount(reason[dom], minlength=3)[:3].tolist()
@@ -1085,6 +1093,8 @@ class CP03ProductionRun:
                   for nm in ("A", "B", "C", "unknown")}
             nob = self._read_band(sup_rel, SUPPORT_LAYERS.index("n_obs") + 1).astype(np.int64)
             pm0 = fin & dom
+            if (nob[pm0] < ncs[pm0].astype(np.int64) * len(T.SEASON_MONTHS)).any():
+                bad.append(f"{q}:{pid}:observations_below_complete_summers")
             try:
                 want_o = {str(k_): int(v_) for k_, v_ in e["regime_obs_published"].items()}
             except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
@@ -1106,7 +1116,7 @@ class CP03ProductionRun:
             got_h = got_h + [0] * max(0, len(want_h) - len(got_h))
             if (nrg[pm] != seen_n[pm]).any() or (nrg[pm] == 0).any() or got_h != want_h:
                 bad.append(f"{q}:{pid}:n_regimes")
-            vv = v[fin]
+            vv = v[fin & np.isfinite(v)]
             ranges[f"{q}:{pid}"] = {"min": float(vv.min()) if vv.size else None, "max": float(vv.max()) if vv.size else None,
                                      "below_display_min": int((vv < lo).sum()), "above_display_max": int((vv > hi).sum()),
                                      "valid_cells": int(vv.size)}
@@ -1115,16 +1125,19 @@ class CP03ProductionRun:
             k = f"{y}-{m:02d}"
             v = self._read_band("monthly/Q0/monthly_median.tif", i)
             c = self._read_band("monthly/Q0/monthly_obs_count.tif", i)
-            if int(np.isfinite(v).sum()) != mon[k]["valid"] or int((c[dom] == 1).sum()) != mon[k]["low_support"] \
-                    or not np.array_equal(np.isfinite(v)[dom], c[dom] > 0) or (np.isfinite(v) & ~dom).any() \
+            nn = ~np.isnan(v)
+            if np.isinf(v).any() or int(nn.sum()) != mon[k]["valid"] or int((c[dom] == 1).sum()) != mon[k]["low_support"] \
+                    or not np.array_equal(nn[dom], c[dom] > 0) or (nn & ~dom).any() \
                     or (c[~dom] != U16_NODATA).any() or (c[dom] == U16_NODATA).any():
                 bad.append(f"monthly:{k}")
         ann = acc["quality"]["Q0"]["annual"]
         for i, y in enumerate(self.years, start=1):
             v = self._read_band("annual/Q0/complete_summer_median.tif", i)
             s = self._read_band("annual/Q0/summer_status.tif", i)
-            if int((s[dom] == 2).sum()) != ann[str(y)]["complete"] or int((s[dom] == 1).sum()) != ann[str(y)]["partial"] \
-                    or not np.array_equal(np.isfinite(v), s == 2) or (s[~dom] != U16_NODATA).any() \
+            nn = ~np.isnan(v)
+            if np.isinf(v).any() or int((s[dom] == 2).sum()) != ann[str(y)]["complete"] \
+                    or int((s[dom] == 1).sum()) != ann[str(y)]["partial"] \
+                    or not np.array_equal(nn, s == 2) or (s[~dom] != U16_NODATA).any() \
                     or (s[dom] == U16_NODATA).any():
                 bad.append(f"annual:{y}")
         p90_bad = False
@@ -1412,6 +1425,10 @@ def verify_run(run: Path) -> dict[str, Any]:
             if not isinstance(tyrs, list) or not isinstance(pyrs, (list, tuple)) \
                     or any(isinstance(x_, bool) or not isinstance(x_, int) for x_ in tyrs) or tyrs != list(pyrs):
                 problems.append("result_identity_years_mismatch")
+            sm_ = tmp_.get("season_months") if isinstance(tmp_, dict) else None
+            if not isinstance(sm_, list) or any(isinstance(x_, bool) or not isinstance(x_, int) for x_ in sm_) \
+                    or sm_ != list(T.SEASON_MONTHS):
+                problems.append("result_identity_season_months_mismatch")
             if actual.get(k) != prm["period"]:
                 problems.append("summary_record_period_mismatch")
             exp_pairs = [(f"period/{k[1]}/{prm['period']}.tif", "period_value"),

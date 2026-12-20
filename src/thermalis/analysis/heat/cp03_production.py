@@ -499,12 +499,20 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
                     infeasible = True
                 if len(hist) > 1 and hist[1] and not any(v_ >= mcs_v for v_ in yrs_by.values()):
                     infeasible = True
-                # years whose source regime set holds a single observed regime need three observations of that same
-                # regime per complete summer; floor(obs/3) complete summers per regime caps incomplete month groups
-                if obs_reg and all(len(rby.get(y_, set()) & set(obs_reg)) <= 1 for y_ in yr_rng):
-                    cap_sum = sum(min(yrs_by[r_] * pub, obs[r_] // len(T.SEASON_MONTHS)) for r_ in obs_reg)
-                    if cap_sum < pub * mcs_v:
-                        infeasible = True
+                # complete summers need three same-year observations from regimes present in that year. Group observed
+                # regimes into components linked by shared source years; each component supplies at most
+                # floor(sum(obs)/3) complete summers and at most (its years x published cells)
+                comps: list[list[Any]] = []
+                for y_ in yr_rng:
+                    s_y = rby.get(y_, set()) & set(obs_reg)
+                    if not s_y:
+                        continue
+                    hit = [c_ for c_ in comps if c_[0] & s_y]
+                    comps = [c_ for c_ in comps if not (c_[0] & s_y)]
+                    comps.append([set(s_y).union(*[c_[0] for c_ in hit]), 1 + sum(c_[1] for c_ in hit)])
+                cap_sum = sum(min(c_[1] * pub, sum(obs[r_] for r_ in c_[0]) // len(T.SEASON_MONTHS)) for c_ in comps)
+                if cap_sum < pub * mcs_v:
+                    infeasible = True
                 for sz in range(1, len(obs_reg) + 1):
                     for sub in _it.combinations(obs_reg, sz):
                         ss_ = set(sub)

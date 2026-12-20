@@ -433,6 +433,39 @@ def _cp03_sha(value: Any) -> bool:
     return isinstance(value, str) and _CP03_SHA256_RE.fullmatch(value) is not None
 
 
+def _cp03_no_private_duplicates(man, files):
+    def _norm(h):
+        return h.strip().lower() if isinstance(h, str) else None
+
+    manifest_files = man.get("files") if isinstance(man, dict) else None
+    if not manifest_files:
+        _cp03_fail('cp03_private_duplicate')
+
+    by_path = {}
+    for entry in manifest_files:
+        path = entry.get("path")
+        if isinstance(path, str):
+            by_path[path] = _norm(entry.get("sha256"))
+
+    private_hashes = set()
+    for private_path in _CP03_LOCAL_ONLY_PATHS:
+        digest = by_path.get(private_path)
+        if not digest:
+            # A missing private reference means the check cannot be performed.
+            _cp03_fail('cp03_private_duplicate')
+        private_hashes.add(digest)
+
+    if len(_CP03_LOCAL_ONLY_PATHS) < 2:
+        _cp03_fail('cp03_private_duplicate')
+
+    for f in files:
+        digest = _norm(f.get("sha256"))
+        if not digest or digest in private_hashes:
+            _cp03_fail('cp03_private_duplicate')
+
+    return True
+
+
 def _cp03_scope(man: Any, acc: Any, entry: Any, gates: Any) -> list:
     """Return the exact manifest rows releasable for HEAT CP03, else raise."""
     if not isinstance(man, dict):
@@ -559,6 +592,7 @@ def _cp03_scope(man: Any, acc: Any, entry: Any, gates: Any) -> list:
     if len(applies) != len(set(applies)) or set(applies) != _CP03_GATE_SCOPE:
         _cp03_fail("cp03_gate_scope_mismatch")
 
+    _cp03_no_private_duplicates(man, selected)
     return selected
 
 
@@ -714,6 +748,8 @@ def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str
     })
     D.validate_records(dataset_id, version, records, [f["relpath"] for f in files])
 
+    if checkpoint == "CP03":
+        _cp03_no_private_duplicates(man, files + [{"sha256": fingerprint_bytes(raw)} for raw in records.values()])
     inv: dict[str, dict[str, int]] = {}
     for f in files:
         comp = f["relpath"].split("/", 1)[0]

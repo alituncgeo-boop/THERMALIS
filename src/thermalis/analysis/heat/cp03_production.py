@@ -499,6 +499,12 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
                     infeasible = True
                 if len(hist) > 1 and hist[1] and not any(v_ >= mcs_v for v_ in yrs_by.values()):
                     infeasible = True
+                # years whose source regime set holds a single observed regime need three observations of that same
+                # regime per complete summer; floor(obs/3) complete summers per regime caps incomplete month groups
+                if obs_reg and all(len(rby.get(y_, set()) & set(obs_reg)) <= 1 for y_ in yr_rng):
+                    cap_sum = sum(min(yrs_by[r_] * pub, obs[r_] // len(T.SEASON_MONTHS)) for r_ in obs_reg)
+                    if cap_sum < pub * mcs_v:
+                        infeasible = True
                 for sz in range(1, len(obs_reg) + 1):
                     for sub in _it.combinations(obs_reg, sz):
                         ss_ = set(sub)

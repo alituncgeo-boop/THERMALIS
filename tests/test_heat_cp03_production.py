@@ -1775,3 +1775,17 @@ def test_r12_verify_run_rejects_identity_season_months_conflict(produced, tmp_pa
     r = P.verify_run(d)
     assert r["ok"] is False and "result_identity_season_months_mismatch" in r["problems"]
     assert "result_id_identity_mismatch" not in r["problems"]
+
+
+def test_r13_v10_disjoint_year_regimes_cannot_complete_k03_summers(single_pilot):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    pil["regime_by_year"] = {str(y): (["B"] if y == 2023 else ["A"]) for y in range(2013, 2027)}
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    e["published"] = 1
+    e["n_regimes_published_hist"] = [0, 0, 1, 0]
+    e["regime_obs_published"] = {"A": 21, "B": 3, "C": 0, "unknown": 0}
+    assert _R12_KEY not in P.regime_consistency(pil)["problems"]
+    e["regime_obs_published"] = {"A": 22, "B": 2, "C": 0, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and _R12_KEY in v["problems"], v["problems"]

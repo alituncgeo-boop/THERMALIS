@@ -1,8 +1,8 @@
 # HEAT CP03 — Thermal Time Series (CP03-METHOD-01)
 
-> Durum: **kontrollü uygulama + salt okuma pilot.** Bağımsız inceleme `METHOD_CONDITIONAL_PASS` yalnız kontrollü
-> uygulama ve pilot içindir. Tam bilimsel üretim, sahip kabulü, R2 yayını ve CP04 ayrı sahip kapıları ister.
-> Gerçek raster pilot sonuçları ve parametre ayrıntıları özel rapordadır; bu belge yalnız sözleşmeyi tanımlar.
+> Durum: **kontrollü uygulama + salt okuma pilot + üretim yürütücüsü (CP03-PROD-AUTH-01).** Betimsel A1–A8 üretimi
+> yürütücünün bağımsız teknik kabulüne bağlıdır. Sahip kabulü, kayıt girdisi, R2 yayını ve CP04 ayrı sahip kapıları
+> ister. Gerçek raster sonuçları ve parametre ayrıntıları özel rapordadır; bu belge yalnız sözleşmeyi tanımlar.
 
 ## Kaynaklar
 
@@ -61,8 +61,61 @@
   karo kabul edilmiş okuyucunun karo özetiyle (geçerlilik deseni + geçerli değer baytları) karşılaştırılır, uyuşmazlık
   → ret.
 
+## Üretim yürütücüsü (CP03-PROD-AUTH-01)
+
+Sahip kararı CP03-PROD-AUTH-01 (2026-12-15): üretim yürütücüsünün geliştirilmesi onaylı (D2); A1–A8 üretimi yürütücünün
+bağımsız teknik kabulüne ve tüm önkoşullara bağlı (D3). Kayıt girdisi, R2 yayını ve erişim değişikliği **onaylı değil** (D8).
+Ürün eşlemesi ve engelli işler `resources/cp03_production.json` içindedir.
+
+| Modül | Sorumluluk |
+| --- | --- |
+| `cp03_production.py` | `CP03ProductionRun`: girdiler `resolve_inputs` ile; hesap `run_pilot(..., tile_sink=...)` ile pilotla AYNI yol (toplu sayımlar ve rasterler tek geçişte aynı dizilerden); COG yazımı, örtüşme ağırlıkları, sonuç kayıtları, doğrulama, manifest |
+| `presentation/heat_cp03.py` | SCE dönem LST paftaları + Q0 tam yaz sayısı paftaları (TR/EN) |
+
+- Ürünler: A1–A5 Q0 dönem medyanları (sabit referans ≥4/5, sabit referans duyarlılığı 5/5, son hareketli referans
+  penceresi, uzun dönem ≥8/14, PROTECT ≥6/10 — sayılar yalnız protokol K03'ünden), A6 aylık M(y,m) + tam yaz M(y)
+  (kısmi yaz yalnız `summer_status` durumudur, değer taşımaz), A7 eşlik katmanları (her dönem ürününün
+  `_support.tif` dosyası: neden kodu, tam/kısmi yaz sayısı, gözlem sayısı, düşük destekli ay, rejim başına gözlem,
+  rejim sayısı, katkı veren yıl bit maskesi), A8 Q1 duyarlılığı (sabit referans, uzun dönem, PROTECT; ayrı kimlik).
+- Engelli (üretilmez): anomali değerleri ve haritaları (OD-C9 koşullu, D5), eğilim, Q2 dönem ürünleri, CP03-D, birim
+  istatistikleri (CP03.unit kapısı `INSUFFICIENT_EVIDENCE`), CP04. Temporal P90 yalnız `diagnostics/` altında **özel
+  tanıdır** (D6): sonuç kaydı yoktur, manifestte `PRIVATE_DIAGNOSTIC_NOT_FOR_PUBLICATION` sınıfıyla işaretlenir.
+- Hücre–birim örtüşme ağırlıkları (`unit_weights/<katman>.parquet`; mahalle ve ilçe): OD-2 yetkili işlemiyle ızgara
+  CRS'ine taşınan birim poligonu ile her hücrenin kesin düzlemsel kesişim alanı (m²). İç hücreler (merkezi, yarım
+  köşegen + 0,5 m içeri çekilmiş poligonda) tam hücre alanını taşır; sınır hücreleri kesin kesişimle hesaplanır.
+  Doğrulama: birim başına alan kapanışı ≤ 1e-6, her ağırlık ≤ hücre alanı, her alan hücresi ağırlıklı. Birim
+  istatistiği üretilmez.
+- Rasterler kayıpsız DEFLATE COG, genel görünüm yok (değer/sayım yeniden örneklenmez); float32 NoData NaN, sayımlar
+  uint16 NoData 65535. Geçici dosya + `os.replace`; manifest her dosyanın SHA-256'sını taşır.
+- Üretim kipi temiz git çalışma ağacı ister (kirli → `production_requires_clean_git_tree`); commit özet ve manifestte.
+- Doğrulama (`evidence/checks.json`): P01 girdi kapıları, P02 karo özetleri, P03 V01–V10 (üretim toplayıcısında),
+  P04 kayıtlı pilotla birebir toplu sayım karşılaştırması (`--reference-pilot`), R01 ızgara/CRS/NoData, R02 COG, R03
+  raster geri okuma = toplu sayımlar ve alan dışı tam NoData, P05 eşikler = protokol, P06 engelli ürün yok, P07 git,
+  P08 ağırlıklar, P09 yayın/kayıt yok.
+- V10 (sahip kararı 2026-12-16, zorunlu): yayımlanan her dönem değerinin rejim bilgisi geçerli (en az bir tanımlı
+  rejim, `unknown` gözlem yok, histogram = yayımlanan), dönemin kaynak sahneleriyle tutarlı (kaynakta olmayan rejim veya
+  kaynaktan fazla rejim yok) ve kısıtlar korunmuş (türdeşlik kanıtı boş → rejimler arası anomali/eğilim alıkonur).
+  Çok rejimlilik ZORUNLU DEĞİLDİR: K03'ü tek rejimle karşılayan betimsel değer geçerlidir; bileşim yalnız tanısaldır.
+  `verify` eksik/boş envanteri reddeder; sonuç kimliği kabul edilmiş CP00/CP01 girdilerine, alan maskesine ve
+  CP01-G1 hücrelerine bağlıdır.
+- Komutlar: `pixi run analysis heat cp03 run --reference-pilot <json>`, `pixi run analysis heat cp03 present --run
+  <RUN_ID>`, `pixi run analysis heat cp03 verify --run <RUN_ID>`.
+
+### Harita gösterimi (D4)
+
+Tüm CP03 dönem LST paftaları sabit **15–55 °C** gösterim aralığını paylaşır (inferno, SCE stil 1.0.0). Bilimsel raster
+değerleri kırpılmaz veya değiştirilmez; aralık dışındaki hücreler uç renklerle çizilir (`extend_end_colors`, lejant
+üçgenleri) ve sayıları `evidence/value_ranges.json` ile sunum kaydında raporlanır. Politika:
+`presentation/resources/heat_cp03_presentation.json`.
+
+### Bildirim ve PR #35 bağımlılığı
+
+`checkpoint_implementations.json` CP03 bildirimi, `main`'deki mevcut şemaya (yayın `NOT_AUTHORIZED`) PR #35'ten
+bağımsız olarak eklenir; #35 birleştirilirse CP02 girdisiyle oluşacak metin çakışması yalnız iki bildirimin yan yana
+konmasıyla çözülür. Bu PR #35'i birleştirmez ve onun için yetki sayılmaz.
+
 ## Açık
 
-- Üretim yürütücüsü (raster çıktıları, manifest, kayıt girdisi), `checkpoint_implementations.json` CP03 bildirimi
-  (PKG-02 birleştirildikten sonra) ve SCE harita politikası (OD-C5/OD-C6) sonraki iş paketidir.
-- Birim istatistikleri için hücre–birim örtüşme ağırlıkları henüz üretilmiyor.
+- A1–A8'in gerçek veriyle üretimi, yürütücünün bağımsız teknik kabulünden sonra yapılır; sonuçlar ve QA kanıtı özel
+  teslim paketindedir. Kayıt girdisi ve yayın ayrı sahip kararı ister.
+- A6 aylık/yıllık ürünler için harita serisi bu politika sürümünde çizilmez (veri olarak teslim edilir).

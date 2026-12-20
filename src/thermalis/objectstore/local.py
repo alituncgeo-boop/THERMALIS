@@ -34,6 +34,30 @@ from .keys import INTERNAL_PREFIX, validate_key, validate_prefix
 STORE_DIR = ".thermalis-store"
 FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 LOCK_TIMEOUT_SECONDS = 10.0
+LOCK_PERMISSION_RETRIES = 50
+_WINDOWS = os.name == "nt"
+
+
+def _open_lock_fd(path: Path) -> int:
+    return os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+
+
+def _write_lock_fd(fd: int, data: bytes) -> int:
+    return os.write(fd, data)
+
+
+def _close_lock_fd(fd: int) -> None:
+    os.close(fd)
+
+
+def _unlink_lock(path: Path) -> None:
+    path.unlink(missing_ok=True)
+
+
+def _note(exc: BaseException, text: str) -> None:
+    add = getattr(exc, "add_note", None)
+    if add is not None:
+        add(text)
 
 
 def _is_link(path: Path) -> bool:
@@ -58,16 +82,42 @@ class _KeyLock:
     def __enter__(self) -> "_KeyLock":
         self.path.parent.mkdir(parents=True, exist_ok=True)
         deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+        denials = 0
         while True:
             try:
-                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                os.write(fd, str(os.getpid()).encode("ascii"))
-                os.close(fd)
-                return self
+                fd = _open_lock_fd(self.path)
             except FileExistsError:
                 if time.monotonic() > deadline:
                     raise TransientError("local_lock_busy", key=self.key)
                 time.sleep(0.02)
+                continue
+            except PermissionError:
+                # Windows: kilit dosyası başka yazarın silme/kapatma aşamasında geçici reddedilebilir.
+                denials += 1
+                if not _WINDOWS or denials >= LOCK_PERMISSION_RETRIES or time.monotonic() > deadline:
+                    raise
+                time.sleep(0.02)
+                if time.monotonic() > deadline:
+                    raise  # uyku sonrası süre doldu: özgün PermissionError, yeni açma denenmez
+                continue
+            try:
+                try:
+                    _write_lock_fd(fd, str(os.getpid()).encode("ascii"))
+                except BaseException as write_exc:
+                    try:
+                        _close_lock_fd(fd)
+                    except OSError as close_exc:
+                        _note(write_exc, f"lock close failed: {close_exc!r}")
+                    raise
+                _close_lock_fd(fd)
+            except BaseException as exc:
+                # Yalnız bu çağrının oluşturduğu kilit; yazma/kapatma/açma tekrar denenmez.
+                try:
+                    _unlink_lock(self.path)
+                except OSError as cleanup_exc:
+                    _note(exc, f"lock cleanup failed: {cleanup_exc!r}")  # özgün hata korunur
+                raise
+            return self
 
     def __exit__(self, *exc) -> None:
         self.path.unlink(missing_ok=True)

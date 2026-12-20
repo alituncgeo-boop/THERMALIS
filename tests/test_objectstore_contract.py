@@ -187,3 +187,206 @@ def test_cancellation_stops_long_operations(backend, tmp_path: Path) -> None:
     with pytest.raises(Cancelled):
         store.upload_file("c/big.bin", src, expected_sha256=_sha(src.read_bytes()), operation_id="op-c", cancel=token)
     assert not store.exists("c/big.bin")
+
+
+
+
+class _FakeTime:
+    """Sentetik saat: sleep saati ilerletir, gerçekte beklemez."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _lock_env(tmp_path: Path):
+    from thermalis.objectstore import local as local_mod
+
+    return local_mod, tmp_path / "locks" / "k.lock"
+
+
+def test_keylock_retries_transient_windows_denial_then_succeeds(tmp_path: Path, monkeypatch) -> None:
+    local_mod, lock_path = _lock_env(tmp_path)
+    real_open = local_mod._open_lock_fd
+    calls = {"n": 0}
+
+    def flaky(path):
+        calls["n"] += 1
+        if calls["n"] <= 2:
+            raise PermissionError(13, "denied")
+        return real_open(path)
+
+    with monkeypatch.context() as m:
+        m.setattr(local_mod, "_WINDOWS", True)
+        m.setattr(local_mod, "_open_lock_fd", flaky)
+        m.setattr(local_mod, "time", _FakeTime())
+        with local_mod._KeyLock(lock_path, "k"):
+            assert lock_path.exists()
+    assert calls["n"] == 3 and not lock_path.exists()
+
+
+def test_keylock_persistent_denial_is_bounded_and_raised(tmp_path: Path, monkeypatch) -> None:
+    local_mod, lock_path = _lock_env(tmp_path)
+    calls = {"n": 0}
+
+    def denied(path):
+        calls["n"] += 1
+        raise PermissionError(13, "denied")
+
+    with monkeypatch.context() as m:
+        m.setattr(local_mod, "_WINDOWS", True)
+        m.setattr(local_mod, "_open_lock_fd", denied)
+        m.setattr(local_mod, "time", _FakeTime())
+        with pytest.raises(PermissionError):
+            local_mod._KeyLock(lock_path, "k").__enter__()
+    assert calls["n"] == local_mod.LOCK_PERMISSION_RETRIES and not lock_path.exists()
+
+
+def test_keylock_permission_error_not_retried_off_windows(tmp_path: Path, monkeypatch) -> None:
+    local_mod, lock_path = _lock_env(tmp_path)
+    calls = {"n": 0}
+
+    def denied(path):
+        calls["n"] += 1
+        raise PermissionError(13, "denied")
+
+    with monkeypatch.context() as m:
+        m.setattr(local_mod, "_WINDOWS", False)
+        m.setattr(local_mod, "_open_lock_fd", denied)
+        m.setattr(local_mod, "time", _FakeTime())
+        with pytest.raises(PermissionError):
+            local_mod._KeyLock(lock_path, "k").__enter__()
+    assert calls["n"] == 1
+
+
+def test_keylock_denial_near_deadline_does_not_acquire_after_deadline(tmp_path: Path, monkeypatch) -> None:
+    local_mod, lock_path = _lock_env(tmp_path)
+    real_open = local_mod._open_lock_fd
+    calls = {"n": 0}
+    first = PermissionError(13, "denied")
+
+    def flaky(path):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise first
+        return real_open(path)
+
+    with monkeypatch.context() as m:
+        m.setattr(local_mod, "_WINDOWS", True)
+        m.setattr(local_mod, "_open_lock_fd", flaky)
+        m.setattr(local_mod, "time", _FakeTime())
+        m.setattr(local_mod, "LOCK_TIMEOUT_SECONDS", 0.01)  # tek uykudan kısa
+        with pytest.raises(PermissionError) as exc_info:
+            local_mod._KeyLock(lock_path, "k").__enter__()
+    assert exc_info.value is first
+    assert calls["n"] == 1
+    assert not lock_path.exists()
+
+
+def test_keylock_foreign_lock_times_out_with_transient_error_and_is_kept(tmp_path: Path, monkeypatch) -> None:
+    from thermalis.objectstore.errors import TransientError
+
+    local_mod, lock_path = _lock_env(tmp_path)
+    lock_path.parent.mkdir(parents=True)
+    lock_path.write_text("foreign")
+    clock = _FakeTime()
+    with monkeypatch.context() as m:
+        m.setattr(local_mod, "time", clock)
+        m.setattr(local_mod, "LOCK_TIMEOUT_SECONDS", 0.1)
+        with pytest.raises(TransientError):
+            local_mod._KeyLock(lock_path, "k").__enter__()
+    assert clock.now > 0.1
+    assert lock_path.read_text() == "foreign"
+
+
+@pytest.mark.parametrize("case", ["write", "close", "both"])
+def test_keylock_post_open_failure_reports_exact_error_once(tmp_path: Path, monkeypatch, case: str) -> None:
+    local_mod, lock_path = _lock_env(tmp_path)
+    orig_os_write = local_mod.os.write
+    orig_os_close = local_mod.os.close
+    real_open = local_mod._open_lock_fd
+    real_write = local_mod._write_lock_fd
+    real_close = local_mod._close_lock_fd
+    write_err = OSError(5, "write failed") if case in ("write", "both") else None
+    close_err = OSError(28, "close failed") if case in ("close", "both") else None
+    state = {"opens": 0, "writes": 0, "closes": 0}
+
+    def counting_open(path):
+        state["opens"] += 1
+        return real_open(path)
+
+    def fake_write(fd, data):
+        state["writes"] += 1
+        if write_err is not None:
+            raise write_err
+        return real_write(fd, data)
+
+    def fake_close(fd):
+        state["closes"] += 1
+        real_close(fd)  # tanıtıcı sızmasın
+        if close_err is not None:
+            raise close_err
+
+    with monkeypatch.context() as m:
+        m.setattr(local_mod, "_WINDOWS", True)
+        m.setattr(local_mod, "_open_lock_fd", counting_open)
+        m.setattr(local_mod, "_write_lock_fd", fake_write)
+        m.setattr(local_mod, "_close_lock_fd", fake_close)
+        m.setattr(local_mod, "time", _FakeTime())
+        assert local_mod.os.write is orig_os_write and local_mod.os.close is orig_os_close
+        with pytest.raises(OSError) as exc_info:
+            local_mod._KeyLock(lock_path, "k").__enter__()
+        assert local_mod.os.write is orig_os_write and local_mod.os.close is orig_os_close
+    expected = write_err if write_err is not None else close_err
+    assert exc_info.value is expected
+    assert state == {"opens": 1, "writes": 1, "closes": 1}
+    assert not lock_path.exists()
+
+
+def test_keylock_cleanup_failure_does_not_replace_original_write_error(tmp_path: Path, monkeypatch) -> None:
+    local_mod, lock_path = _lock_env(tmp_path)
+    orig_os_write = local_mod.os.write
+    orig_os_close = local_mod.os.close
+    real_close = local_mod._close_lock_fd
+    real_unlink = local_mod._unlink_lock
+    write_err = OSError(5, "write failed")
+    close_err = OSError(28, "close failed")
+    unlink_err = OSError(13, "unlink denied")
+    state = {"writes": 0, "closes": 0, "unlinks": 0}
+
+    def fake_write(fd, data):
+        state["writes"] += 1
+        raise write_err
+
+    def fake_close(fd):
+        state["closes"] += 1
+        real_close(fd)
+        raise close_err
+
+    def fake_unlink(path):
+        state["unlinks"] += 1
+        raise unlink_err
+
+    try:
+        with monkeypatch.context() as m:
+            m.setattr(local_mod, "_WINDOWS", True)
+            m.setattr(local_mod, "_write_lock_fd", fake_write)
+            m.setattr(local_mod, "_close_lock_fd", fake_close)
+            m.setattr(local_mod, "_unlink_lock", fake_unlink)
+            m.setattr(local_mod, "time", _FakeTime())
+            with pytest.raises(OSError) as exc_info:
+                local_mod._KeyLock(lock_path, "k").__enter__()
+        assert local_mod.os.write is orig_os_write and local_mod.os.close is orig_os_close
+        assert exc_info.value is write_err
+        assert state == {"writes": 1, "closes": 1, "unlinks": 1}
+        notes = getattr(exc_info.value, "__notes__", None)
+        if notes is not None:
+            assert any("cleanup failed" in n for n in notes)
+    finally:
+        real_unlink(lock_path)  # geçici kilit gerçek işlemle kaldırılır
+    assert not lock_path.exists()

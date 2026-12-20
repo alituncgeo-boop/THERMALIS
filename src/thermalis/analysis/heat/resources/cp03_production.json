@@ -1,0 +1,65 @@
+{
+ "schema": "thermalis.analysis.heat.cp03-production/1",
+ "checkpoint": "CP03",
+ "authorization": {
+  "id": "CP03-PROD-AUTH-01",
+  "decided_by": "owner",
+  "dated": "2026-12-15",
+  "record": "privately recorded owner decision; D1-D8 summarized here without restricted content",
+  "scope": "production of the authorized descriptive products A1-A8 for the city after independent technical acceptance of this runner; no registry entry, no publication, no access change",
+  "decisions": {
+   "D2": "development and testing of the CP03 production runner",
+   "D3": "production of A1-A8 conditional on independent technical acceptance of the runner and all prerequisites",
+   "D4": "fixed cartographic display range 15-55 degC for absolute LST maps; raw scientific raster values are never clipped or altered; out-of-range values and the display policy are documented",
+   "D5": "OD-C9 remains conditional; no anomaly publication authorization",
+   "D6": "temporal P90 only as a private diagnostic; not a scientific publication or derived collection",
+   "D7": "Q1 sensitivity products approved; Q0 remains the primary scientific profile",
+   "D8": "registry entry, R2 publication and access-authorization changes are NOT approved"
+  }
+ },
+ "products": {
+  "A1": {"quality": "Q0", "period": "fixed_reference", "kind": "period_median"},
+  "A2": {"quality": "Q0", "period": "fixed_reference_sensitivity", "kind": "period_median"},
+  "A3": {"quality": "Q0", "period": "rolling_reference", "kind": "period_median",
+         "note": "the latest rolling window resolved from the data (protocol length and K03 count); separate identity"},
+  "A4": {"quality": "Q0", "period": "historical", "kind": "period_median"},
+  "A5": {"quality": "Q0", "period": "protect_baseline", "kind": "period_median"},
+  "A6": {"quality": "Q0", "kind": "monthly_and_annual",
+         "note": "M(y,m) monthly medians and complete-summer M(y); partial summers are a separate support status, never a value"},
+  "A7": {"kind": "companion_layers",
+         "layers": ["reason", "n_complete_seasons", "n_partial_seasons", "n_obs", "n_low_support_months",
+                    "n_obs_regime_A", "n_obs_regime_B", "n_obs_regime_C", "n_obs_regime_unknown", "n_regimes",
+                    "complete_years_bitmask"],
+         "note": "mandatory companions of every period product (support, reason code, regime composition, contributing years)"},
+  "A8": {"quality": "Q1", "periods": ["fixed_reference", "historical", "protect_baseline"], "kind": "period_median",
+         "note": "sensitivity products with distinct identities; Q0 stays primary"}
+ },
+ "blocked": {
+  "B1": "anomaly A(y,m) values (OD-C9 conditional; withheld)",
+  "B2": "trend (TREND_TOO_FEW_YEARS; cross-regime homogeneity not demonstrated)",
+  "B3": "temporal P90 as a scientific or derived product (private diagnostic only, D6)",
+  "B4": "Q2 period products",
+  "B5": "CP03-D representativeness (CP06 dependency)",
+  "B6": "anomaly maps",
+  "B7": "administrative unit statistics (CP03.unit gate INSUFFICIENT_EVIDENCE); overlap weights are geometric infrastructure only",
+  "B8": "CP04"
+ },
+ "diagnostics": {
+  "temporal_p90": {"quality": "Q0", "period": "historical", "class": "PRIVATE_DIAGNOSTIC_NOT_FOR_PUBLICATION",
+                   "basis": "D6 and OD-C10 (conditional; observation-date weighted estimand)"}
+ },
+ "unit_weights": {
+  "layers": ["admin_neighborhoods", "admin_districts"],
+  "key": "analytical_id",
+  "rule": "exact planar overlap area (m2, grid CRS) between each grid cell and the unit polygon carried into the grid CRS by the OD-2 authorized operation; interior cells (centre inside the polygon shrunk by more than half the cell diagonal) carry the full cell area, boundary cells are intersected exactly",
+  "domain": "the CP00 administrative domain is the union of the units, so unit intersect domain equals the unit",
+  "status": "geometric infrastructure for CP03.unit; no unit statistic is produced"
+ },
+ "raster_format": {
+  "layout": "COG",
+  "compression": "DEFLATE",
+  "overviews": "none (no resampling of scientific values or counts)",
+  "block": 256,
+  "nodata": {"float32": "NaN", "uint16": 65535}
+ }
+}

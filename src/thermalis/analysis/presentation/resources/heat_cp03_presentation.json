@@ -1,0 +1,36 @@
+{
+  "schema": "thermalis.analysis.presentation.heat-cp03-policy/1",
+  "policy_id": "HEAT_CP03_THERMAL_PERIOD_PRESENTATION",
+  "policy_version": 1,
+  "status": "owner_decided",
+  "decision": "CP03-PROD-AUTH-01 D4 (owner, 2026-12-15): absolute LST period maps through the accepted SCE only, with a fixed cartographic display range of 15-55 degC shared by every CP03 period map; raw scientific raster values are never clipped or altered; values outside the range are drawn with the end colours (extend_end_colors, legend triangles) and counted in the presentation record; SCE style 1.0.0 with the inferno LST default; TR/EN; existing approved CP01 atlas composition",
+  "composition": "the approved CP01 final atlas composition (heat_cp01_presentation.json final_lst); presentation clipping only, never a physical mask",
+  "display_range_degC": [15.0, 55.0],
+  "palette_id": "inferno",
+  "under_over_policy": "extend_end_colors",
+  "comparison_group": "cp03-lst-periods",
+  "title": {"tr": "İstanbul Yer Yüzeyi Sıcaklığı — tam yaz dönem medyanı", "en": "Istanbul Land Surface Temperature — Complete-Summer Period Median"},
+  "quality_suffix": {"Q0": {"tr": "", "en": ""}, "Q1": {"tr": ", Q1 duyarlılık profili", "en": ", Q1 Sensitivity Profile"}},
+  "period_labels": {
+    "fixed_reference": {"tr": "sabit referans dönemi", "en": "fixed reference period", "slug": "fixref"},
+    "fixed_reference_sensitivity": {"tr": "sabit referans, tüm yazlar tam", "en": "fixed reference, all summers complete", "slug": "fixref-all"},
+    "historical": {"tr": "uzun dönem", "en": "long-term period", "slug": "hist"},
+    "protect_baseline": {"tr": "PROTECT referans dönemi", "en": "PROTECT baseline period", "slug": "protect"},
+    "rolling_reference": {"tr": "hareketli referans", "en": "rolling reference", "slug": "rolling"}
+  },
+  "map_id_note": "short period slugs keep SCE bundle paths below the Windows MAX_PATH limit",
+  "support": {
+    "layer": "n_complete_seasons",
+    "quality": "Q0",
+    "palette_id": "batlow",
+    "title_tr": "Tam yaz sayısı",
+    "title_en": "Complete-Summer Count",
+    "range_rule": "0 to the number of years in the period window (fixed theoretical maximum)"
+  },
+  "not_rendered": {
+    "monthly_and_annual": "A6 monthly and annual rasters are delivered as data; no map series is rendered for them in this policy version",
+    "anomaly": "withheld (OD-C9 conditional, D5); no anomaly map",
+    "temporal_p90": "private diagnostic only (D6); no map"
+  },
+  "restriction_note": "every CP03 map is descriptive on observed valid support; it spans processing regimes A/B/C without demonstrated homogeneity, so no map invites anomaly, trend or cross-period change reading"
+}

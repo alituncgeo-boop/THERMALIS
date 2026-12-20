@@ -119,3 +119,12 @@ konmasıyla çözülür. Bu PR #35'i birleştirmez ve onun için yetki sayılmaz
 - A1–A8'in gerçek veriyle üretimi, yürütücünün bağımsız teknik kabulünden sonra yapılır; sonuçlar ve QA kanıtı özel
   teslim paketindedir. Kayıt girdisi ve yayın ayrı sahip kararı ister.
 - A6 aylık/yıllık ürünler için harita serisi bu politika sürümünde çizilmez (veri olarak teslim edilir).
+
+## Özel arşiv kapsamı
+
+HEAT İstanbul için kabul edilen çalışmanın kaynak manifesti tanısal dosyalar dahil bütünüyle doğrulanır.
+Koleksiyon seçimi D03 kapsamındaki 20 raster, iki geometrik ağırlık tablosu ve sekiz raporla sınırlıdır.
+Kaynak manifesti izlenebilirlik için korunur. Özel P90 rasteri ve tanısal dağılımı içeren aggregate_counts.json
+koleksiyon üyesi değildir. Geometrik ağırlıklar sıcaklık istatistiği sağlamaz.
+Kabul kaydının sunum, çalışma, sınırlama ve tam üye listesi bağları zorunludur. Tüm rasterler karşılaştırma
+kapısı altındadır. Kayıt, aktarım, yayın ve erişim ayrı denetlenir. Plan oluşturmak aktarım yapmaz.

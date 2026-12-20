@@ -1559,3 +1559,116 @@ def test_r10_v10_subset_enumeration_bounded_by_trusted_regimes(single_pilot, sou
     assert all(set(items) <= trusted for items in seen), seen
     assert not v["ok"]
     assert any("Q0:historical:undeclared_regime_observations" in p for p in v["problems"]), v["problems"]
+
+
+
+
+def test_r11_v10_rejects_observation_total_below_complete_summer_minimum(single_pilot):
+    import copy
+    pil = copy.deepcopy(single_pilot)
+    e = pil["accumulators"]["quality"]["Q0"]["periods"]["historical"]
+    e["published"] = 1
+    e["n_regimes_published_hist"] = [0, 1, 0, 0]
+    e["regime_obs_published"] = {"A": 24, "B": 0, "C": 0, "unknown": 0}
+    assert "Q0:historical:regime_histogram_exceeds_observed_regimes" not in P.regime_consistency(pil)["problems"]
+    e["regime_obs_published"] = {"A": 1, "B": 0, "C": 0, "unknown": 0}
+    v = P.regime_consistency(pil)
+    assert not v["ok"] and "Q0:historical:regime_histogram_exceeds_observed_regimes" in v["problems"], v["problems"]
+
+
+def test_r11_r03_rejects_contradicting_complete_years_bitmask(readback_copy):
+    run, d = readback_copy
+    rel = "period/Q0/historical_support.tif"
+    reason = _read(d / rel, P.SUPPORT_LAYERS.index("reason") + 1)
+    r0, c0 = (int(x) for x in np.argwhere(reason == 0)[0])
+    idx = P.SUPPORT_LAYERS.index("complete_years_bitmask") + 1
+
+    def f(ds):
+        b = ds.GetRasterBand(idx)
+        a = b.ReadAsArray()
+        a[r0, c0] = 0
+        b.WriteArray(a)
+    _recog(d / rel, f)
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL" and "Q0:historical:bitmask" in c["R03"]["actual"]
+
+
+@pytest.mark.parametrize("val", [1.0, float("inf"), float("-inf")])
+def test_r11_r03_rejects_out_of_domain_p90_diagnostic_band(readback_copy, val):
+    run, d = readback_copy
+
+    def f(ds):
+        b = ds.GetRasterBand(2)
+        a = b.ReadAsArray()
+        a[2, 0] = val
+        b.WriteArray(a)
+    _recog(d / "diagnostics/temporal_p90_historical_Q0.tif", f)
+    c = _checks(run)
+    assert c["R01"]["result"] == c["R02"]["result"] == "PASS"
+    assert c["R03"]["result"] == "FAIL" and "diagnostic:temporal_p90_masking" in c["R03"]["actual"]
+
+
+def test_r11_verify_run_rejects_identity_years_conflicting_with_protocol(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "r11years")
+    assert P.verify_run(d)["ok"]
+    k = "evidence/results.json"
+    obj = json.loads((d / k).read_text("utf-8"))
+    rec = next(r for r in obj["records"] if r["identity"]["subtask_id"] == "period_composite"
+               and r["identity"]["parameters"].get("period") == "historical"
+               and r["identity"]["parameters"].get("quality") == "Q0")
+    old = rec["result_id"]
+    ident = rec["identity"]
+    ident["temporal"]["years"] = [2022, 2026]
+    fp = P.fingerprint(ident)
+    rec["computation_fingerprint"] = fp
+    rec["result_id"] = ":".join(str(ident[x]) for x in ("analysis_id", "city_id", "checkpoint_id", "subtask_id")) + f":{fp[:24]}"
+    (d / k).write_text(json.dumps(obj), encoding="utf-8")
+    s = json.loads((d / "run_summary.json").read_text("utf-8"))
+    s["result_ids"] = [rec["result_id"] if i == old else i for i in s["result_ids"]]
+    (d / "run_summary.json").write_text(json.dumps(s), encoding="utf-8")
+    _refresh_manifest(d, {k, "run_summary.json"})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "result_identity_years_mismatch" in r["problems"]
+    assert "result_id_identity_mismatch" not in r["problems"]
+
+
+def test_r11_verify_run_malformed_aggregate_years_do_not_raise(produced, tmp_path):
+    d = _vcopy(produced, tmp_path, "r11badyears")
+    assert P.verify_run(d)["ok"]
+    k = "evidence/aggregate_counts.json"
+    agg = json.loads((d / k).read_text("utf-8"))
+    agg["periods"]["historical"]["years"] = 2022
+    (d / k).write_text(json.dumps(agg), encoding="utf-8")
+    _refresh_manifest(d, {k})
+    r = P.verify_run(d)
+    assert r["ok"] is False and "result_identity_years_mismatch" in r["problems"]
+
+
+def test_r11_unit_weights_reject_unset_analytical_id(tmp_path):
+    from osgeo import ogr, osr
+    prev_exc = ogr.GetUseExceptions()
+    try:
+        ogr.UseExceptions()
+        p = tmp_path / "null_units.gpkg"
+        ds = ogr.GetDriverByName("GPKG").CreateDataSource(str(p))
+        s = osr.SpatialReference(); s.ImportFromEPSG(32635)
+        lay = ds.CreateLayer("admin_districts", s, ogr.wkbPolygon)
+        lay.CreateField(ogr.FieldDefn("analytical_id", ogr.OFTString))
+        f = ogr.Feature(lay.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt(
+            f"POLYGON(({X0} {Y0},{X0 + W * CELL} {Y0},{X0 + W * CELL} {Y0 - 60},{X0} {Y0 - 60},{X0} {Y0}))"))
+        lay.CreateFeature(f)
+        f = None
+        lay = None
+        ds = None
+        with pytest.raises(P.CP03ProductionError) as e:
+            P.unit_weights(p, _grid(), pipeline="+proj=noop", target_epsg=32635, layer="admin_districts",
+                           key="analytical_id")
+        assert e.value.code == "unit_key_missing_or_duplicate"
+    finally:
+        if prev_exc:
+            ogr.UseExceptions()
+        else:
+            ogr.DontUseExceptions()
+    assert bool(ogr.GetUseExceptions()) == bool(prev_exc)

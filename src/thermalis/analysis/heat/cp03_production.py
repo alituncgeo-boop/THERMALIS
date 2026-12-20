@@ -279,8 +279,9 @@ def unit_weights(spatial_reference: Path, grid: Any, *, pipeline: str, target_ep
     seen: set[str] = set()
     n = lay.GetFeatureCount()
     for i, f in enumerate(lay):
-        uid = str(f.GetField(key))
-        if not uid or uid in seen:
+        raw = f.GetField(key)
+        uid = "" if raw is None else str(raw)
+        if not uid.strip() or uid in seen:
             raise CP03ProductionError("unit_key_missing_or_duplicate", {"layer": layer, "key": uid})
         seen.add(uid)
         g = f.GetGeometryRef().Clone()
@@ -490,6 +491,9 @@ def regime_consistency(pilot: Mapping[str, Any]) -> dict[str, Any]:
                 yr_rng = range(int(yrs[0]), int(yrs[1]) + 1)
                 obs_reg = sorted(r_ for r_, n_ in obs.items() if n_ > 0 and r_ != R.UNKNOWN and r_ in defined)
                 yrs_by = {r_: sum(1 for y_ in yr_rng if r_ in rby.get(y_, set())) for r_ in obs_reg}
+                # every published cell needs >= min_complete_seasons complete summers, each with one observation per season month
+                if sum(n_ for r_, n_ in obs.items() if r_ != R.UNKNOWN) < pub * mcs_v * len(T.SEASON_MONTHS):
+                    infeasible = True
                 if len(hist) > 1 and hist[1] and not any(v_ >= mcs_v for v_ in yrs_by.values()):
                     infeasible = True
                 for sz in range(1, len(obs_reg) + 1):
@@ -1063,6 +1067,20 @@ class CP03ProductionRun:
             if (self._read_band(f"period/{q}/{pid}_support.tif", SUPPORT_LAYERS.index("n_obs_regime_unknown") + 1)[fin & dom] != 0).any():
                 bad.append(f"{q}:{pid}:regime_unknown_observations")
             sup_rel = f"period/{q}/{pid}_support.tif"
+            bm = self._read_band(sup_rel, SUPPORT_LAYERS.index("complete_years_bitmask") + 1).astype(np.int64)
+            ya, yb = int(self.defs[pid]["years"][0]), int(self.defs[pid]["years"][1])
+            allowed = sum(1 << (y_ - self.base_year) for y_ in self.years if ya <= y_ <= yb)
+            pcnt = np.array([bin(int(x)).count("1") for x in bm[dom]], np.int64)
+            bm_bad = bool((bm[dom] & ~np.int64(allowed)).any()) or not np.array_equal(pcnt, ncs[dom].astype(np.int64))
+            if q == "Q0" and not bm_bad:
+                want_bm = np.zeros(bm.shape, np.int64)
+                for y_ in self.years:
+                    if ya <= y_ <= yb:
+                        stt = self._read_band("annual/Q0/summer_status.tif", self.years.index(y_) + 1)
+                        want_bm |= (stt == SUMMER_STATUS["complete"]).astype(np.int64) << (y_ - self.base_year)
+                bm_bad = not np.array_equal(bm[dom], want_bm[dom])
+            if bm_bad:
+                bad.append(f"{q}:{pid}:bitmask")
             rb = {nm: self._read_band(sup_rel, SUPPORT_LAYERS.index(f"n_obs_regime_{nm}") + 1).astype(np.int64)
                   for nm in ("A", "B", "C", "unknown")}
             nob = self._read_band(sup_rel, SUPPORT_LAYERS.index("n_obs") + 1).astype(np.int64)
@@ -1109,9 +1127,17 @@ class CP03ProductionRun:
                     or not np.array_equal(np.isfinite(v), s == 2) or (s[~dom] != U16_NODATA).any() \
                     or (s[dom] == U16_NODATA).any():
                 bad.append(f"annual:{y}")
+        p90_bad = False
+        for b_ in range(1, len(P90_LAYERS) + 1):
+            pb = self._read_band("diagnostics/temporal_p90_historical_Q0.tif", b_)
+            # outside the domain every band must be NaN NoData (+/-inf is not NoData); no infinite value anywhere
+            if (~np.isnan(pb[~dom])).any() or np.isinf(pb).any():
+                p90_bad = True
         p90 = self._read_band("diagnostics/temporal_p90_historical_Q0.tif", 1)
         if int(np.isfinite(p90).sum()) != acc["temporal_p90_historical_Q0"]["eligible"]:
             bad.append("diagnostic:temporal_p90")
+        if p90_bad:
+            bad.append("diagnostic:temporal_p90_masking")
         add("R03", "raster read-back equals the aggregate counts (published cells, reason and complete-season histograms, "
                    "monthly valid/low-support, annual complete/partial, P90 eligibility); NoData exactly outside the domain",
             not bad, bad)
@@ -1380,6 +1406,12 @@ def verify_run(run: Path) -> dict[str, Any]:
             mcs = prm.get("min_complete_seasons")
             if not isinstance(pdef, dict) or isinstance(mcs, bool) or mcs != pdef.get("min_complete_seasons"):
                 problems.append("result_identity_parameters_mismatch")
+            tmp_ = ident.get("temporal")
+            tyrs = tmp_.get("years") if isinstance(tmp_, dict) else None
+            pyrs = pdef.get("years") if isinstance(pdef, dict) else None
+            if not isinstance(tyrs, list) or not isinstance(pyrs, (list, tuple)) \
+                    or any(isinstance(x_, bool) or not isinstance(x_, int) for x_ in tyrs) or tyrs != list(pyrs):
+                problems.append("result_identity_years_mismatch")
             if actual.get(k) != prm["period"]:
                 problems.append("summary_record_period_mismatch")
             exp_pairs = [(f"period/{k[1]}/{prm['period']}.tif", "period_value"),

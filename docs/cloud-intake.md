@@ -158,3 +158,35 @@ işaretlerden tam yeniden kurulum, sürüm çakışması reddi, yalnız işaretl
 - `pixi run storage cloud-intake off` bulut kabulünü durdurur; R2'deki hiçbir şey silinmez.
 - `data/_cloud/` türetilmiş yansıdır; silinebilir (dizin yeniden kurulur, bulut sürümleri katalogdan çıkar).
 - Hazırlık klasörü (`%LOCALAPPDATA%\THERMALIS\Cache\staging`) güvenle silinebilir; yarım kabul sonraki taramada baştan sürer.
+
+## Yerel entegrasyon kilidi (`<veri kökü>/data/_ingest/ingest.lock`)
+
+Yerel klasör entegrasyonu (`run_ingest`) aynı anda tek çalışır; kilit dosyası `{"pid", "started_at"}` taşır ve çökme
+sonrası kalan kilit **yalnız açık operatör komutuyla** kaldırılır (otomatik kaldırma yok).
+
+Kilit salt okunur biçimde sınıflanır (`thermalis.data.ingest.lock_status`):
+
+| Sınıf | Koşul | İzleyici `last_result` / `state` |
+|---|---|---|
+| `none` | kilit yok | — |
+| `active` (`owner_process_running`) | sahibi süreç çalışıyor (Windows: `OpenProcess`+`GetExitCodeProcess`; `os.kill(pid,0)` kullanılmaz) | `busy` / `locked_active` |
+| `active` (`owner_liveness_indeterminate`) | canlılık kanıtlanamadı (ör. Windows erişim reddi — yükseltilmiş sahip; `GetExitCodeProcess` hatası) — korumacı: kaldırma reddedilir | `busy` / `locked_active` |
+| `stale` (`owner_process_gone`) | kilidi alan süreç yok (Windows: yalnız `ERROR_INVALID_PARAMETER`) | `stale_lock` / `blocked_stale_lock` |
+| `stale` (`pid_reused`) | PID canlı ama süreç kilitten sonra başlamış (başlangıç: Windows `GetProcessTimes`; Linux `/proc/<pid>/stat` alan 22 + `btime` — klasör mtime'ı değil; kanıt yoksa `active`) | `stale_lock` / `blocked_stale_lock` |
+| `unknown` (`lock_unreadable`) | kilit okunamıyor/biçimsiz — bayat **sayılmaz** | `busy` / `locked_active` |
+
+Yaş tek başına bayatlık ölçütü değildir (uzun entegrasyon meşrudur); yalnız `age_seconds` olarak bildirilir.
+İzleyici durumu (`/api/data/intake` → `watcher.state`): `disabled` | `starting` | `ingesting` | `idle` |
+`locked_active` | `blocked_stale_lock` | `unavailable`; `watcher.lock` sınıflamayı yol içermeden taşır. Aynı bayat kilit
+olay günlüğüne bir kez yazılır (`stale_lock_detected`).
+
+Kurtarma (operatör kararı):
+
+```
+thermalis data ingest --lock-status           # salt okunur kanıt: sınıf, gerekçe, pid, başlangıç, yaş
+thermalis data ingest --release-stale-lock    # kilidi kaldırır; sahibi çalışan kilidi REDDEDER (çıkış 3)
+```
+
+Kaldırmadan önce `data/_staging` içeriği denetlenmelidir: kilit alındıktan sonraki ilk entegrasyon `recover()` ile
+terk edilmiş hazırlık klasörlerini `_failed` altına taşır (silmez). Kod düzeltmesi mevcut bir kilidi kaldırmaz;
+kaldırma ayrı bir operasyon kararıdır.

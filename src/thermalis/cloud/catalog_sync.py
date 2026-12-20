@@ -12,6 +12,7 @@ ve yansısı geçerli girdiler indirilmez. İşaretsiz, reddedilmiş veya yarım
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -25,7 +26,7 @@ from typing import Any
 from ..data import catalog
 from ..objectstore.base import CancelToken, ObjectStore
 from ..objectstore.errors import NotFound, PublicationError, StorageError
-from ..objectstore.publication import COMMIT_NAME, committed_releases, read_commit
+from ..objectstore.publication import COMMIT_NAME, commit_bytes_for_mirror, committed_releases, read_commit
 from ..storage import read_json, write_json_atomic
 from . import layout
 
@@ -125,10 +126,13 @@ def mirror_release(store: ObjectStore, data_root: Path, prefix: str, commit: dic
             obj = objects.get(key)
             if obj and doc.lower().endswith(document_suffixes) and obj["size"] <= MAX_DOCUMENT_BYTES:
                 _download_verified(store, key, obj, staging.joinpath("payload", *doc.split("/")))
-        (staging / COMMIT_NAME).write_text(json.dumps(commit, ensure_ascii=False, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+        # İşaret R2'deki baytlarıyla AYNEN saklanır (yeniden serileştirme platform satır sonu/biçim farkı doğururdu).
+        raw = commit_bytes_for_mirror(store, prefix, commit)
+        (staging / COMMIT_NAME).write_bytes(raw)
         write_json_atomic(staging / LOCATION_NAME, {
             "schema": LOCATION_SCHEMA, "backend": "r2", "provider": provider, "bucket": bucket, "namespace": namespace,
             "release_prefix": prefix, "committed_at": commit["committed_at"], "operation_id": commit["operation_id"],
+            "commit_sha256": hashlib.sha256(raw).hexdigest(),
             "object_count": len(commit["objects"]), "total_bytes": sum(o["size"] for o in commit["objects"]),
             "synced_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
         for p in staging.rglob("*"):
@@ -165,7 +169,10 @@ def _location_matches(folder: Path, commit_or_entry: dict[str, Any]) -> bool:
         loc = read_json(folder / LOCATION_NAME)
     except (OSError, ValueError):
         return False
-    return loc.get("operation_id") == commit_or_entry.get("operation_id") and (folder / "version.json").is_file()
+    # PKG-07: bayt kimliği (``commit_sha256``) olmayan eski yansılar "değişmedi" kısayolunu alamaz — tam eşitleme onları
+    # R2 baytlarıyla yeniden yazar (belgelenen geçiş güvencesi).
+    return loc.get("operation_id") == commit_or_entry.get("operation_id") and isinstance(loc.get("commit_sha256"), str) \
+        and (folder / "version.json").is_file()
 
 
 def verify_cloud_version(store: ObjectStore, data_root: Path, dataset_id: str, version: str):

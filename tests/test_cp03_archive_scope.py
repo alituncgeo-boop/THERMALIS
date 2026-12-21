@@ -225,3 +225,69 @@ def test_p90_class_required(label):
         row["class"] = label
     with pytest.raises(dp.PackageError):
         run(m, a, e, g)
+
+
+def _cp03_plan_case(tmp_path, monkeypatch, private, mode):
+    man, acc, entry, gates = make()
+    run_rel = f"HEAT/istanbul/CP03/runs/{RUN_ID}"
+    pres_rel = f"HEAT/istanbul/CP03/presentations/{RUN_ID}/{PRES_ID}"
+    entry.update({"run_dir": run_rel, "entry_id": "entry-test-001"})
+    from thermalis.cloud import derived
+    entry["checkpoint"] = "CP03"
+    members = {k: dict(regimes_present=["A", "B"], anomaly_permitted=False, trend_permitted=False,
+                       physical_change_inference_permitted=False, domain_wide_estimate_permitted=False)
+               for k in gates[0]["applies_to"]}
+    restrictions = dp._json_bytes(dict(schema=derived.RESTRICTIONS_SCHEMA, members=members, v4_status={}))
+    payload = restrictions if mode == "record" else b"local-only-payload"
+
+    def write(rel, data):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+
+    for row in man["files"]:
+        if row["path"] == private:
+            data = payload
+        elif row["path"] == "evidence/results.json":
+            data = b'{"records": []}'
+        else:
+            data = row["path"].encode()
+        write(f"{run_rel}/{row['path']}", data)
+        row["sha256"] = hashlib.sha256(data).hexdigest()
+        row["bytes"] = len(data)
+    raw = dp._json_bytes(man)
+    write(f"{run_rel}/manifest.json", raw)
+    entry["manifest_sha256"] = acc["archive_scope"]["run_manifest_sha256"] = dp.fingerprint_bytes(raw)
+
+    fig = payload if mode == "figure" else b"figure-bytes"
+    write(f"{pres_rel}/figure.png", fig)
+
+    pman = {"files": [{"path": "figure.png", "sha256": hashlib.sha256(fig).hexdigest(), "bytes": len(fig)}]}
+
+    raw = dp._json_bytes(pman)
+    write(f"{pres_rel}/manifest.json", raw)
+    acc["presentation"]["manifest_sha256"] = acc["archive_scope"]["presentation_manifest_sha256"] = dp.fingerprint_bytes(raw)
+    write("restrictions.json", restrictions)
+    acc["comparison_gate"] = {"id": "CP03-C1", "restrictions_file": {
+        "path": "restrictions.json", "sha256": dp.fingerprint_bytes(restrictions)}}
+    raw = dp._json_bytes(acc)
+    write("acceptance.json", raw)
+    entry["owner_decision"] = {"decision_ref": "acceptance.json#sha256=" + dp.fingerprint_bytes(raw)}
+    monkeypatch.setattr(dp, "_current_entry", lambda *a, **k: entry)
+    monkeypatch.setattr(dp, "_acceptance_ordinal", lambda *a, **k: 1)
+    return dp.plan(tmp_path, "istanbul", "CP03")
+
+
+@pytest.mark.parametrize("private", EXCLUDED)
+@pytest.mark.parametrize("mode", ["figure", "record"])
+def test_plan_rejects_private_duplicate_in_final_output(tmp_path, monkeypatch, private, mode):
+    with pytest.raises(dp.PackageError) as ei:
+        _cp03_plan_case(tmp_path, monkeypatch, private, mode)
+    assert "cp03_private_duplicate" in str(ei.value)
+
+
+@pytest.mark.parametrize("private", EXCLUDED)
+def test_plan_clean_control_has_no_private_duplicate(tmp_path, monkeypatch, private):
+    out = _cp03_plan_case(tmp_path, monkeypatch, private, "clean")
+    assert out["run_id"] == RUN_ID
+    assert out["publication"] == "NOT_AUTHORIZED"

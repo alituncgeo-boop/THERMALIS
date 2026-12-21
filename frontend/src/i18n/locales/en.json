@@ -1,4 +1,53 @@
 {
+  "cp03view": {
+    "title": "CP03 restricted results",
+    "subtitle": "Read-only and restricted. Descriptive land surface temperature support summary for Istanbul.",
+    "refresh": "Refresh",
+    "loading": "Loading…",
+    "state": "Acceptance state",
+    "states": {
+      "accepted_with_limitations": "Accepted with limitations"
+    },
+    "verification_pass": "All verification checks passed ({{count}})",
+    "verification_fail": "Verification not fully passed ({{passed}}/{{count}})",
+    "columns": {
+      "quality": "Quality",
+      "period": "Period",
+      "support": "Support",
+      "coverage": "Coverage",
+      "status": "Scientific status",
+      "rasters": "Raster names"
+    },
+    "seasons": "at least {{count}} complete seasons",
+    "months": "months",
+    "map": {
+      "title": "Map preview",
+      "select": "Map",
+      "language": "Language",
+      "tr": "Türkçe",
+      "en": "English",
+      "alt": "CP03 map preview",
+      "none": "No map preview is available for this release.",
+      "failed": "The map could not be loaded."
+    },
+    "limitations_title": "Mandatory limitations",
+    "limitations": {
+      "descriptive_support_only": "Descriptive support information only.",
+      "grid_30m_not_measurement": "The 30 m grid is not a measurement.",
+      "no_trend_anomaly_p90_q2_cross_regime_admin_stats": "No trend, anomaly, P90, Q2, cross-regime comparison or administrative statistics.",
+      "cp03d_waits_cp06": "CP03-D waits for CP06."
+    },
+    "errors": {
+      "verification_required": "Local verification is required for this view.",
+      "cp03_not_accepted": "CP03 is not currently accepted with limitations.",
+      "cp03_not_authorized": "Access to these results is not authorized.",
+      "cp03_stale": "The release is not current; please refresh.",
+      "cp03_integrity": "Result integrity could not be verified.",
+      "cp03_unavailable": "Results are currently unavailable.",
+      "map_not_found": "Map not found.",
+      "default": "Results could not be loaded."
+    }
+  },
   "app": {
     "tagline": "Urban Climate Intelligence Platform"
   },

@@ -45,6 +45,9 @@ class OwnerDecision(BaseModel):
 def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable[[int, str], Exception],
              verification_channel: Callable[[Request], str | None]) -> None:
     from .jobs import JobError, JobManager
+    from .cp03_view import register_view
+
+    register_view(app, analysis_root, verification_channel, error)
 
     managers: dict[str, JobManager] = {}
 

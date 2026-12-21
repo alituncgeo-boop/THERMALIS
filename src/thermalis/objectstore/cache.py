@@ -2,7 +2,7 @@
 
     <önbellek>/blobs/<ab>/<sha256>          doğrulanmış içerik (salt okunur)
     <önbellek>/tmp/<sha256>.<rastgele>.part  süren indirmeler (tamamlanınca atomik olarak blobs/ altına)
-    <önbellek>/leases/<sha256>.<rastgele>    kullanımdaki içerik (tahliye edilmez)
+    <önbellek>/leases/<sha256>.<rastgele>    kullanımdaki içerik (tahliye edilmez; süreli kira bitiş zamanını taşır)
     <önbellek>/materialized/<ad>-<özet>/     çok dosyalı veri setinin klasör yapısı (blob'lara sabit bağlantı)
 
 Kurallar:
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import threading
 import time
@@ -37,10 +38,21 @@ STALE_LEASE_SECONDS = 24 * 3600
 WINDOWS_MAX_PATH = 259
 MANIFEST_NAME = ".thermalis-materialized.json"
 RANGE_CHUNK = 8 * 1024 * 1024
+MAX_LEASE_SECONDS = 24 * 3600
+LEASE_ID_RE = re.compile(r"[0-9a-f]{24}")
 
 
 class CacheFull(StorageError):
     code = "cache_full"
+
+
+class LeaseNotActive(StorageError):
+    """Kira yok veya süresi dolmuş: canlandırılmaz (içerik arada tahliye edilmiş olabilir)."""
+    code = "lease_not_active"
+
+
+class LeaseContentNotCached(StorageError):
+    code = "lease_content_not_cached"
 
 
 @dataclass(frozen=True)
@@ -117,7 +129,7 @@ class ObjectCache:
                 continue
         for path in (self.root / "leases").iterdir():
             try:
-                if now - path.stat().st_mtime >= STALE_LEASE_SECONDS:
+                if path.name.endswith(".renew") or self._lease_expired(path, now):
                     path.unlink(missing_ok=True)
             except OSError:
                 continue
@@ -130,8 +142,80 @@ class ObjectCache:
                 total += path.stat().st_size
         return total
 
+    @staticmethod
+    def _lease_expired(path: Path, now: float) -> bool:
+        """Süreli kira (``acquire_lease``) içinde bitiş zamanını taşır; eski biçim (boş dosya) dosya zamanından
+        ``STALE_LEASE_SECONDS`` sonra bayatlar. Okunamayan kira bayat sayılmaz (tahliyeye karşı güvenli taraf)."""
+        try:
+            raw = path.read_bytes()
+            if raw:
+                return now >= float(json.loads(raw.decode("utf-8"))["expires_at"])
+            return now - path.stat().st_mtime >= STALE_LEASE_SECONDS
+        except FileNotFoundError:
+            return True
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
     def _leased(self) -> set[str]:
-        return {p.name.split(".", 1)[0] for p in (self.root / "leases").iterdir()}
+        now = time.time()
+        return {p.name.split(".", 1)[0] for p in (self.root / "leases").iterdir() if not self._lease_expired(p, now)}
+
+    # -- hesaplama süresince kira ------------------------------------------------------------------
+    def acquire_lease(self, sha256s: list[str] | tuple[str, ...], ttl_seconds: float) -> dict[str, object]:
+        """İçeriği hesaplama süresince tahliyeye karşı korur (``with`` bloğunu aşan, süreli kira).
+
+        Kira yalnız önbellekte DOĞRULANMIŞ olarak bulunan içeriğe verilir; süresi ``MAX_LEASE_SECONDS`` ile sınırlıdır ve
+        ``renew_lease`` ile uzatılır, ``release_lease`` ile hemen bırakılır. Süresi dolan kira kendiliğinden geçersizdir
+        (çöken bir süreç içeriği kalıcı olarak kilitleyemez).
+        """
+        if not sha256s:
+            raise InvalidKey("lease_requires_content")
+        if not (0 < ttl_seconds <= MAX_LEASE_SECONDS):
+            raise InvalidKey("invalid_lease_seconds", key=str(ttl_seconds))
+        shas = sorted(set(sha256s))
+        for sha in shas:
+            if not self.blob_path(sha).is_file():
+                raise LeaseContentNotCached(key=sha[:16])
+        lease_id = uuid.uuid4().hex[:24]
+        expires_at = time.time() + ttl_seconds
+        body = json.dumps({"expires_at": expires_at, "pid": os.getpid()}).encode("utf-8")
+        written: list[Path] = []
+        try:
+            for sha in shas:
+                path = self.root / "leases" / f"{sha}.{lease_id}"
+                path.write_bytes(body)
+                written.append(path)
+        except OSError:
+            for path in written:
+                path.unlink(missing_ok=True)
+            raise
+        return {"lease_id": lease_id, "expires_at": expires_at, "objects": len(shas)}
+
+    def _lease_files(self, lease_id: str) -> list[Path]:
+        if not LEASE_ID_RE.fullmatch(lease_id or ""):
+            raise InvalidKey("invalid_lease_id")
+        return [p for p in (self.root / "leases").iterdir() if p.name.split(".", 1)[-1] == lease_id]
+
+    def renew_lease(self, lease_id: str, ttl_seconds: float) -> dict[str, object]:
+        if not (0 < ttl_seconds <= MAX_LEASE_SECONDS):
+            raise InvalidKey("invalid_lease_seconds", key=str(ttl_seconds))
+        files = self._lease_files(lease_id)
+        now = time.time()
+        if not files or any(self._lease_expired(p, now) for p in files):
+            raise LeaseNotActive(key=lease_id)  # süresi dolmuş kira canlandırılmaz: içerik tahliye edilmiş olabilir
+        expires_at = now + ttl_seconds
+        body = json.dumps({"expires_at": expires_at, "pid": os.getpid()}).encode("utf-8")
+        for path in files:
+            tmp = path.with_name(path.name + ".renew")
+            tmp.write_bytes(body)
+            os.replace(tmp, path)
+        return {"lease_id": lease_id, "expires_at": expires_at, "objects": len(files)}
+
+    def release_lease(self, lease_id: str) -> int:
+        files = self._lease_files(lease_id)
+        for path in files:
+            path.unlink(missing_ok=True)
+        return len(files)
 
     @contextmanager
     def lease(self, sha256: str) -> Iterator[None]:

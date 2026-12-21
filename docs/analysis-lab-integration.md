@@ -47,6 +47,13 @@ sorumluluğundadır; ANALYSIS LAB yeni bir girdi ihtiyacını DATA'ya bildirir.
      `/collection/item` yanıtındaki `assets[].location.gdal_path` ile `/vsisubfile/` + `/vsis3/` aralıklı okuma
      (bu yol bu makinedeki R2 kimliğini gerektirir: `cloud/access.py: remote_raster_session`).
    - Önbellek kopyası tahliye edilebilir: her kullanım öncesi yeniden `materialize` isteyin; yolu kalıcı saklamayın.
+   - Hesaplama kirası: `materialize` isteğine `"lease_seconds"` (0 < s ≤ 86400) eklenirse bulut kopyası bu süre boyunca
+     tahliyeye karşı korunur; yanıt `compute_lease {lease_id, expires_at, objects}` taşır. Kira, malzemeleştirme kirası
+     bırakılmadan önce alınır (arada korumasız an yoktur). `POST /api/data/v1/materialize/lease {"lease_id",
+     "lease_seconds"}` uzatır, `{"lease_id"}` bırakır (yalnız bileşen anahtarıyla; süresi dolmuş kira canlandırılmaz →
+     409 `lease_not_active`, yeniden `materialize` isteyin). Süresi dolan kira kendiliğinden düşer; yerel sürümde kira
+     gerekmez (`not_applicable_local_release`). İstemci: `HttpDataSource.leased_member(...)` blok bitince bırakır.
+     `lease_seconds` verilmezse davranış değişmez.
 4. Kısıtlı (`RESTRICTED`/`UNKNOWN`) veri için istekler `X-Thermalis-Component-Token` başlığını taşır. Belirteç yerel
    kullanıcı yapılandırma klasöründen okunur; koda, günlüğe, çıktıya yazılmaz.
 

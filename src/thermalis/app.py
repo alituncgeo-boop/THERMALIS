@@ -91,6 +91,14 @@ class MaterializeRequest(BaseModel):
     # Raster koleksiyonu: tek sahnenin tek varlığı (arşiv üyesi adı veya bant kodu, ör. ST_B10). Yalnız o aralık indirilir.
     item: str | None = Field(default=None, max_length=200)
     asset: str | None = Field(default=None, max_length=300)
+    # Verilirse önbellek kopyası bu süre boyunca tahliyeye karşı kiralanır (hesaplama süresi); en çok 24 saat.
+    lease_seconds: float | None = Field(default=None, gt=0, le=24 * 3600)
+
+
+class LeaseRequest(BaseModel):
+    """Süreli önbellek kirasını uzat (``lease_seconds``) veya bırak."""
+    lease_id: str = Field(pattern=r"^[0-9a-f]{24}$")
+    lease_seconds: float | None = Field(default=None, gt=0, le=24 * 3600)
 
 
 class SemanticVerification(BaseModel):
@@ -694,14 +702,38 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
                 from .cloud.access import materialize_member
 
                 return _contract(lambda: materialize_member(root, store, cache, payload.id, payload.version, payload.item,
-                                                            payload.asset))
-            return _contract(lambda: materialize_asset(root, store, cache, payload.id, payload.version))
+                                                            payload.asset, lease_seconds=payload.lease_seconds))
+            return _contract(lambda: materialize_asset(root, store, cache, payload.id, payload.version,
+                                                       lease_seconds=payload.lease_seconds))
         except StorageError as exc:
             if exc.code in ("cache_capacity_exceeded", "insufficient_disk_space"):
                 raise _error(507, exc.code) from exc
             if exc.code in ("item_not_found", "asset_not_found", "not_a_raster_collection"):
                 raise _error(404, exc.code) from exc
             raise _error(503, "cloud_unavailable") from exc
+
+    @app.post("/api/data/v1/materialize/lease")
+    def v1_materialize_lease(payload: LeaseRequest, request: Request) -> dict:
+        """Hesaplama kirası: ``lease_seconds`` verilirse uzatılır, verilmezse bırakılır. Yalnız yerel bileşen anahtarıyla.
+
+        Süresi dolmuş kira canlandırılmaz (``lease_not_active``): içerik arada tahliye edilmiş olabilir; yeniden
+        ``/materialize`` isteyin."""
+        from .objectstore.errors import StorageError
+        from .objectstore.factory import object_cache
+
+        if not authorized(request):
+            raise _error(403, "component_token_required")
+        try:
+            cache = object_cache(load_settings())
+            if payload.lease_seconds is None:
+                return {"lease_id": payload.lease_id, "released": cache.release_lease(payload.lease_id)}
+            return cache.renew_lease(payload.lease_id, payload.lease_seconds)
+        except StorageError as exc:
+            if exc.code == "lease_not_active":
+                raise _error(409, exc.code) from exc
+            if exc.code == "invalid_key":
+                raise _error(400, "invalid_lease_request") from exc
+            raise _error(503, "cache_unavailable") from exc
 
     @app.get("/api/data/v1/collection")
     def v1_collection(id: str, version: str | None = None, start: str | None = None, end: str | None = None,

@@ -58,7 +58,7 @@ CELL_DECISIONS: dict[str, tuple[str, ...]] = {"CP01": ("CP01-D5",)}
 # Sonuca bağlı karşılaştırma kısıtları ZORUNLU checkpoint'ler (CP02-FINALIZATION-01: rejimler arası karşılaştırma, eğilim
 # ve fiziksel değişim kısıtları tüketicide kapalı-başarısız uygulanır). Kabul kaydında ``comparison_gate`` yoksa paket
 # uygun değildir.
-COMPARISON_GATED: tuple[str, ...] = ("CP02",)
+COMPARISON_GATED: tuple[str, ...] = ("CP02", "CP03")
 # Kabul kaydına bağlı türetilmiş ürün uzantıları (değişmez yürütmenin dışında; manifest SHA'sı kabul kaydında):
 # checkpoint → (kabul kaydı anahtarı, klasör kökü, paket içi alt yol öneki).
 EXTENSIONS: dict[str, tuple[str, str, str]] = {"CP02": ("temporal_extension", "extensions", "temporal")}
@@ -235,6 +235,15 @@ def _comparison_gate(analysis_root: Path, checkpoint: str, cg: dict[str, Any],
         body = D.parse_restrictions(raw, gid)
     except D.DerivedError as exc:
         raise PackageError("gate_restrictions_unreadable", exc.detail) from None
+    if checkpoint == "CP03":
+        if set(body["members"]) != _CP03_GATE_SCOPE or body["v4_status"] != {}:
+            _cp03_fail("cp03_comparison_scope")
+        for record in body["members"].values():
+            regs = record["regimes_present"]
+            if (not all(isinstance(r, str) and r in ("A", "B", "C") for r in regs)
+                    or len(set(regs)) < 2 or record.get("anomaly_permitted") is not False
+                    or record.get("domain_wide_estimate_permitted") is not False):
+                _cp03_fail("cp03_comparison_restriction")
     members = sorted(body["members"])
     if any(not m.startswith("scientific/") for m in members):
         raise PackageError("gate_restrictions_unreadable", f"{gid}:member_outside_scientific")
@@ -371,6 +380,222 @@ def _require_restrictions(gates: list[dict[str, Any]], required: list[dict[str, 
 
 
 # ---- plan --------------------------------------------------------------------------------------------------------
+_CP03_SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_CP03_PRESENTATION_ID_RE = re.compile(r"pres-[0-9a-f]{16}")
+
+_CP03_PERIOD_Q0 = (
+    "fixed_reference",
+    "fixed_reference_sensitivity",
+    "rolling_reference_2022_2026",
+    "historical",
+    "protect_baseline",
+)
+_CP03_PERIOD_Q1 = ("fixed_reference", "historical", "protect_baseline")
+
+_CP03_RASTER_PATHS = tuple(
+    [f"period/Q0/{n}{s}.tif" for n in _CP03_PERIOD_Q0 for s in ("", "_support")]
+    + [f"period/Q1/{n}{s}.tif" for n in _CP03_PERIOD_Q1 for s in ("", "_support")]
+    + [f"annual/Q0/{n}.tif" for n in ("complete_summer_median", "summer_status")]
+    + [f"monthly/Q0/{n}.tif" for n in ("monthly_median", "monthly_obs_count")]
+)
+_CP03_OTHER_PATHS = tuple(
+    [f"unit_weights/{n}.parquet" for n in ("admin_districts", "admin_neighborhoods")]
+    + ["run_summary.json"]
+    + [
+        f"evidence/{n}.json"
+        for n in (
+            "checks",
+            "inputs",
+            "reference_pilot_comparison",
+            "results",
+            "unit_weights",
+            "value_ranges",
+            "verification_v01_v10",
+        )
+    ]
+)
+_CP03_ALLOWED_PATHS = frozenset(_CP03_RASTER_PATHS + _CP03_OTHER_PATHS)
+_CP03_LOCAL_ONLY_PATHS = frozenset(
+    {
+        "diagnostics/temporal_p90_historical_Q0.tif",
+        "evidence/aggregate_counts.json",
+    }
+)
+_CP03_GATE_NAME = "comparison_restricted"
+_CP03_GATE_SCOPE = frozenset("scientific/" + p for p in _CP03_RASTER_PATHS)
+
+
+def _cp03_fail(reason: str) -> None:
+    raise PackageError("release_not_eligible", reason)
+
+
+def _cp03_sha(value: Any) -> bool:
+    return isinstance(value, str) and _CP03_SHA256_RE.fullmatch(value) is not None
+
+
+def _cp03_no_private_duplicates(man, files):
+    def _norm(h):
+        return h.strip().lower() if isinstance(h, str) else None
+
+    manifest_files = man.get("files") if isinstance(man, dict) else None
+    if not manifest_files:
+        _cp03_fail('cp03_private_duplicate')
+
+    by_path = {}
+    for entry in manifest_files:
+        path = entry.get("path")
+        if isinstance(path, str):
+            by_path[path] = _norm(entry.get("sha256"))
+
+    private_hashes = set()
+    for private_path in _CP03_LOCAL_ONLY_PATHS:
+        digest = by_path.get(private_path)
+        if not digest:
+            # A missing private reference means the check cannot be performed.
+            _cp03_fail('cp03_private_duplicate')
+        private_hashes.add(digest)
+
+    if len(_CP03_LOCAL_ONLY_PATHS) < 2:
+        _cp03_fail('cp03_private_duplicate')
+
+    for f in files:
+        digest = _norm(f.get("sha256"))
+        if not digest or digest in private_hashes:
+            _cp03_fail('cp03_private_duplicate')
+
+    return True
+
+
+def _cp03_scope(man: Any, acc: Any, entry: Any, gates: Any) -> list:
+    """Return the exact manifest rows releasable for HEAT CP03, else raise."""
+    if not isinstance(man, dict):
+        _cp03_fail("cp03_manifest_invalid")
+    if not isinstance(acc, dict):
+        _cp03_fail("cp03_acceptance_invalid")
+    if not isinstance(entry, dict):
+        _cp03_fail("cp03_entry_invalid")
+
+    run_id = man.get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        _cp03_fail("cp03_run_id_invalid")
+
+    access = man.get("derived_access")
+    if (
+        not isinstance(access, dict)
+        or access.get("classification") != "RESTRICTED"
+        or access.get("redistribution") != "not_permitted"
+    ):
+        _cp03_fail("cp03_access_not_restricted")
+
+    # Entry
+    if entry.get("state") != "accepted_with_limitations":
+        _cp03_fail("cp03_entry_state")
+    if entry.get("run_id") != run_id:
+        _cp03_fail("cp03_entry_run_mismatch")
+    man_sha = entry.get("manifest_sha256")
+    if not _cp03_sha(man_sha):
+        _cp03_fail("cp03_entry_manifest_sha")
+    origin = entry.get("origin")
+    pres_id = origin.get("presentation_id") if isinstance(origin, dict) else None
+    if not isinstance(pres_id, str) or not _CP03_PRESENTATION_ID_RE.fullmatch(pres_id):
+        _cp03_fail("cp03_presentation_id_invalid")
+
+    # Acceptance
+    if acc.get("status") != "ACCEPTED_WITH_LIMITATIONS":
+        _cp03_fail("cp03_acceptance_status")
+    if acc.get("run_id") != run_id:
+        _cp03_fail("cp03_acceptance_run_mismatch")
+    scope = acc.get("archive_scope")
+    if not isinstance(scope, dict):
+        _cp03_fail("cp03_archive_scope_missing")
+    if scope.get("decision_id") != "D03":
+        _cp03_fail("cp03_decision_mismatch")
+    if scope.get("approved") is not True:
+        _cp03_fail("cp03_not_approved")
+    if scope.get("access_class") != "RESTRICTED":
+        _cp03_fail("cp03_scope_access_class")
+    if scope.get("redistribution") != "not_permitted":
+        _cp03_fail("cp03_scope_redistribution")
+    if not _cp03_sha(scope.get("run_manifest_sha256")) or scope["run_manifest_sha256"] != man_sha:
+        _cp03_fail("cp03_run_manifest_sha_mismatch")
+    if scope.get("presentation_id") != pres_id:
+        _cp03_fail("cp03_scope_presentation_mismatch")
+    pres_sha = scope.get("presentation_manifest_sha256")
+    if not _cp03_sha(pres_sha):
+        _cp03_fail("cp03_presentation_sha_invalid")
+    pres = acc.get("presentation")
+    if not isinstance(pres, dict):
+        _cp03_fail("cp03_presentation_missing")
+    if pres.get("presentation_id") != pres_id:
+        _cp03_fail("cp03_presentation_id_mismatch")
+    if pres.get("manifest_sha256") != pres_sha:
+        _cp03_fail("cp03_presentation_sha_mismatch")
+
+    # Approval path list: exact, complete, no duplicates
+    approved_paths = scope.get("paths")
+    if not isinstance(approved_paths, list) or not all(
+        isinstance(p, str) for p in approved_paths
+    ):
+        _cp03_fail("cp03_approval_paths_invalid")
+    if len(approved_paths) != len(set(approved_paths)):
+        _cp03_fail("cp03_approval_paths_duplicate")
+    if set(approved_paths) != _CP03_ALLOWED_PATHS:
+        _cp03_fail("cp03_approval_paths_mismatch")
+
+    # Source manifest rows
+    files = man.get("files")
+    if not isinstance(files, list):
+        _cp03_fail("cp03_files_invalid")
+    seen = set()
+    selected = []
+    for row in files:
+        private = isinstance(row, dict) and row.get("path") == "diagnostics/temporal_p90_historical_Q0.tif"
+        columns = {"path", "sha256", "bytes", "class"} if private else {"path", "sha256", "bytes"}
+        if private and row.get("class") != "PRIVATE_DIAGNOSTIC_NOT_FOR_PUBLICATION":
+            _cp03_fail("cp03_diagnostic_class_invalid")
+        if not isinstance(row, dict) or set(row) != columns:
+            _cp03_fail("cp03_row_invalid")
+        path = row["path"]
+        if not isinstance(path, str) or not path:
+            _cp03_fail("cp03_row_invalid")
+        if not _cp03_sha(row["sha256"]):
+            _cp03_fail("cp03_row_sha_invalid")
+        size = row["bytes"]
+        if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+            _cp03_fail("cp03_row_bytes_invalid")
+        if path in seen:
+            _cp03_fail("cp03_manifest_duplicate")
+        seen.add(path)
+        if path in _CP03_ALLOWED_PATHS:
+            selected.append(row)
+        elif path not in _CP03_LOCAL_ONLY_PATHS:
+            _cp03_fail("cp03_manifest_unexpected")
+    if not _CP03_LOCAL_ONLY_PATHS <= seen:
+        _cp03_fail("cp03_local_only_missing")
+    if not _CP03_ALLOWED_PATHS <= seen:
+        _cp03_fail("cp03_manifest_missing")
+
+    # Gate
+    if not isinstance(gates, list):
+        _cp03_fail("cp03_gate_invalid")
+    matches = [
+        g
+        for g in gates
+        if isinstance(g, dict)
+        and g.get("enforcement") == _CP03_GATE_NAME
+    ]
+    if len(matches) != 1:
+        _cp03_fail("cp03_gate_count")
+    applies = matches[0].get("applies_to")
+    if not isinstance(applies, list) or not all(isinstance(p, str) for p in applies):
+        _cp03_fail("cp03_gate_scope_invalid")
+    if len(applies) != len(set(applies)) or set(applies) != _CP03_GATE_SCOPE:
+        _cp03_fail("cp03_gate_scope_mismatch")
+
+    _cp03_no_private_duplicates(man, selected)
+    return selected
+
+
 def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str = "HEAT", verify_files: bool = True,
          stale_products: tuple[str, ...] | list[str] | set[str] = ()) -> dict[str, Any]:
     """Salt okuma paket planı. ``_records`` (bayt) anahtarı plan kimliğine ve yazılan plana girmez."""
@@ -416,6 +641,13 @@ def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str
     gates = _merge_gates(gates, saved)
     _require_restrictions(gates, saved)  # aynı kimlik farklı içerik → çakışma
     acc = json.loads(acc_raw.decode("utf-8"))
+    if checkpoint == "CP03":
+        if analysis_id != "HEAT" or city_id != "istanbul":
+            _cp03_fail("cp03_unapproved_context")
+        permitted = {"scientific/" + r["path"] for r in _cp03_scope(man, acc, e, gates)}
+        files = [f for f in files if f["relpath"] in permitted or f["relpath"] == "scientific/manifest.json"]
+        if len(files) != len(permitted) + 1:
+            _cp03_fail("cp03_approved_files_missing")
     records: dict[str, bytes] = {"acceptance.json": acc_raw, **gate_records}
 
     # sunum (gözlem arşivi figürleri) — yalnız kayıt girdisinin bağlı olduğu, SHA'sı kabul kaydında olan paket
@@ -516,6 +748,8 @@ def plan(analysis_root: Path, city_id: str, checkpoint: str, *, analysis_id: str
     })
     D.validate_records(dataset_id, version, records, [f["relpath"] for f in files])
 
+    if checkpoint == "CP03":
+        _cp03_no_private_duplicates(man, files + [{"sha256": fingerprint_bytes(raw)} for raw in records.values()])
     inv: dict[str, dict[str, int]] = {}
     for f in files:
         comp = f["relpath"].split("/", 1)[0]
@@ -581,6 +815,10 @@ def release_inputs(analysis_root: Path, p: dict[str, Any]) -> tuple[list[Any], d
     if e["entry_id"] != p["entry_id"]:
         raise PackageError("package_plan_not_current", {"plan_entry_id": p["entry_id"], "current_entry_id": e["entry_id"]})
     _require_restrictions(p["gates"], _entry_input_gates(Path(analysis_root), p["analysis_id"], p["city_id"], e, None))
+    if e["checkpoint"] == "CP03":
+        current = plan(analysis_root, p["city_id"], "CP03", analysis_id=p["analysis_id"])
+        if public_plan(current) != body:
+            _cp03_fail("cp03_release_scope_changed")
     files = [ReleaseFile(f["relpath"], _under(analysis_root, f["source"]), f["sha256"], f["size"]) for f in p["files"]]
     return files, dict(records)
 
@@ -592,6 +830,8 @@ def _local(analysis_root: Path, analysis_id: str, city_id: str, checkpoint: str,
     ``bind`` None → yerelde güncel kabul bilinmiyor (kayıt yok / kabul yok); aksi hâlde türetilmiş sürüm bu kabul
     girdisine (``entry_id`` + yürütme manifest SHA'sı) bağlı OLMALIDIR. Yürütme klasörü hiç yoksa ``missing``
     (bağlı geri dönüş); klasör var ama manifest yok/SHA farklı → bozuk, geri dönüş yok (kapalı-başarısız)."""
+    if checkpoint == "CP03" and rel not in _CP03_ALLOWED_PATHS:
+        raise PackageError("accepted_product_member_not_found", rel)
     reg = AcceptedRegistry(analysis_root, analysis_id, city_id)
     if not reg.path.is_file():
         return {"local": None, "bind": None}

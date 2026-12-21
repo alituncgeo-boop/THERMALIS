@@ -17,6 +17,7 @@ from test_directory_source import DATASET, LAYER, VERSION, plan, source  # noqa:
 from thermalis.cloud.access import materialize_member
 from thermalis.cloud.catalog_sync import sync_catalog
 from thermalis.cloud.direct import publish_collection
+from thermalis.objectstore import cache as cache_module
 from thermalis.objectstore.cache import MAX_LEASE_SECONDS, CacheFull, ObjectCache
 from thermalis.objectstore.errors import InvalidKey, StorageError
 from thermalis.objectstore.local import LocalBackend
@@ -217,7 +218,8 @@ def test_guard_excludes_other_processes_and_is_released_on_crash(tmp_path: Path)
     code = ("import sys\nfrom pathlib import Path\nfrom thermalis.objectstore.cache import ObjectCache\n"
             "c = ObjectCache(Path(sys.argv[1]))\n"
             "with c._guard.hold(10):\n    print('held', flush=True)\n    sys.stdin.read()\n")
-    child = subprocess.Popen([sys.executable, "-c", code, str(cache.root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    env = {**os.environ, "PYTHONPATH": str(Path(cache_module.__file__).parents[2])}  # çocuk süreç aynı kaynak ağacını kullanır
+    child = subprocess.Popen([sys.executable, "-c", code, str(cache.root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
     try:
         assert child.stdout.readline().strip() == b"held"
         with pytest.raises(StorageError, match="cache_busy"):

@@ -1,3 +1,4 @@
+import Cp03View from "./Cp03View";
 import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Flame, Lock, Map as MapIcon, PlayCircle, RefreshCw, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -164,6 +165,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
           )}
         </div>
       </div>
+
+      {cp.checkpoint === "CP03" && <Cp03View />}
 
       {cp.checkpoint === "CP01" && cp.status === "implemented" && (
         <div className="heat-grid">

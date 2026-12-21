@@ -181,3 +181,13 @@ değiştirmez; üretim yürütmesi DATA'ya aynı yerel API ve bileşen anahtarı
 | Kalite sınıfı, hazırlık beyanı ve sınırlamalar kaynaktan, yükseltilmeden | Ortak ızgara/CRS'e uyumlaştırılmış veri |
 | Bilinmeyen değer `UNKNOWN`/`null` kalır | Eksik değerin sıfır sayılabileceği |
 | Etiketler ve kayıtlar boş kökten R2 ile yeniden kurulur | Önbellek kopyasının kalıcılığı |
+
+### HEAT CP03 · sınırlı kabulün yerel görünümü
+
+İstanbul HEAT ekranı, yerel arayüz oturumu veya bileşen yetkisi ile
+`GET /api/analysis/v1/heat/istanbul/cp03/results` üzerinden kabul durumunu, koleksiyon sürümünü,
+ürün ve destek özetlerini, raster adlarını, V01–V10 kontrollerini ve harita listesini okur.
+`GET /api/analysis/v1/heat/istanbul/cp03/maps/{map_id}` yalnızca bu sürüme bağlı TR/EN PNG önizlemesini verir.
+DATA türetilmiş sürüm okuyucusu üzerinden güncel durum, izin ve içerik özeti doğrulanır.
+Okuyucu erişilemezse sonuç sunulmaz. Oturum tek başına bilimsel erişim izni sağlamaz.
+CP03-C1 geçerlidir. Bu görünüm yeniden dağıtım, üretim veya bilimsel onay vermez.

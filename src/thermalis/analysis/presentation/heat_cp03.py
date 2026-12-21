@@ -152,6 +152,7 @@ def build_specs(run: Path, *, city_id: str, admin_union_result_id: str, admin_di
                           "separately from a valid count of zero"] + _gate_limitations(r) + list(extra_limitations or []))
         specs.append(s2)
     for s in specs:
+        s["presentation"]["layout_profile"] = "wide_atlas_cp03"
         s["governance"]["required_attribution"] = P.ATTRIBUTION
     out_of_range = {k: {x: v[x] for x in ("valid_cells", "below_display_min", "above_display_max", "min", "max")}
                     for k, v in (loaded["ranges"].get("products") or {}).items()}

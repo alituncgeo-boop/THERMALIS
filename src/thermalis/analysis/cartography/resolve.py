@@ -772,6 +772,10 @@ def resolve_map_inputs(spec: dict[str, Any], ctx: ResolveContext | None = None) 
             except CartographyError as exc:
                 ex[n] = {"en": None, "source": exc.code}
         context = dict(context or {})
+        if (spec["identity"].get("analysis_stage"),spec["identity"]["study_area_id"]) == ("CP03","istanbul"):
+            for n,v in {"BOĞAZ":"Bosphorus","HALİÇ":"Golden Horn"}.items():
+                if n in ex:
+                    ex[n] = dict(en=v,source="https://www.ktb.gov.tr/EN-120287/turkiye-on-the-world-heritage-list.html")
         context["exonyms"] = ex
         if any(v["en"] for v in ex.values()):
             context["exonym_resource"] = gctx.resource_ref("natural_earth.marine_polys_10m")

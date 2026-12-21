@@ -22,7 +22,8 @@ Ayrı oturumlar (DATA, ANALYSIS LAB, …) aynı repoda çalışır; bağlam konu
 1. Güncel durumu gör: `git fetch`, `git log --oneline -5 origin/main`, `git status`.
 2. Oku: [docs/README.md](docs/README.md) (dizin + doğruluk kaynakları) → [docs/project-context.md](docs/project-context.md)
    → ilgili sözleşme ([docs/data-architecture.md](docs/data-architecture.md),
-   [docs/analysis-lab-integration.md](docs/analysis-lab-integration.md), [docs/analysis-lab/HEAT.md](docs/analysis-lab/HEAT.md)).
+   [docs/analysis-lab-integration.md](docs/analysis-lab-integration.md), [docs/analysis-lab/HEAT.md](docs/analysis-lab/HEAT.md);
+   HEAT CP04–CP23 veri erişimi için [docs/analysis-lab/HEAT-DATA-ACCESS.md](docs/analysis-lab/HEAT-DATA-ACCESS.md)).
 3. Koleksiyonları canlı katalogdan keşfet (`/api/data/v1/catalog/collections`, `/api/data/v1/analyses/{id}/collections`);
    belgedeki anlık görüntülere değil, koda ve API'ye güven.
 4. Paylaşılan API, veri sözleşmesi, mimari sınır veya bilimsel erişim mekanizması değişirse ilgili belge **aynı PR'da**
@@ -37,6 +38,8 @@ Ayrı oturumlar (DATA, ANALYSIS LAB, …) aynı repoda çalışır; bağlam konu
   `not_applicable ≠ missing ≠ 0`.
 - **Veri repoya girmez.** Veriler makine başına ayarlanan *veri kökü* klasöründe durur.
   Kod veri yolunu asla sabit yazmaz.
+- **Buluttan ihtiyaca göre erişim.** Büyük kaynak koleksiyonu analiz için önceden tamamen indirilmez; erişim sırası,
+  bütünlük, önbellek kirası, maliyet ve devam kuralları [HEAT-DATA-ACCESS.md](docs/analysis-lab/HEAT-DATA-ACCESS.md)'dedir.
 - **Kullanıcı dosyaları salt okunur.** Üzerine yazma, silme, taşıma kullanıcı onayı ister.
 - **İki dil zorunlu (TR + EN).** Arayüzde sabit metin yok; tüm metinler
   `frontend/src/i18n/locales/{tr,en}.json` içinde. Anahtarlar iki dosyada birebir aynı olmalı (test kontrol eder).

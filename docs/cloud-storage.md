@@ -104,6 +104,12 @@ Varsayılan konum kullanıcı önbellek klasörü (`%LOCALAPPDATA%\THERMALIS\Cac
 Veri kökü veya gelen paket klasörüyle çakışan önbellek konumu reddedilir. Önbellek her zaman silinebilir;
 içerik depodan yeniden getirilir. Ayarlar: `settings.json → cache.cache_dir`, `cache.max_bytes`.
 
+Sınır bir veri seti boyutu değil, aynı anda yerelde tutulan çalışma kümesinin sınırıdır. Kiralı içerik tahliye edilmez:
+`materialize` blokları süresince içerik kiralanır; hesaplama süresince koruma için süreli kira (`acquire_lease`,
+`renew_lease`, `release_lease`; en çok 24 saat, bitiş zamanı kira dosyasında) kullanılır. Süresi dolan veya eski biçimde
+24 saati aşan kira geçersizdir; böylece çöken bir süreç içeriği kalıcı olarak kilitleyemez. Tahliye yalnız
+yeniden üretilebilir önbellek içeriğine dokunur.
+
 ## 6. Geri alma
 
 - Kod: PR'ı geri alın (`git revert <birleştirme commit'i>`). Veri kökü ve kayıt biçimleri değişmedi.

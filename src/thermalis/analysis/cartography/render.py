@@ -241,6 +241,37 @@ def _box_overlap(a: Sequence[float], b: Sequence[float], pad: float = 0.0) -> bo
     return not (a[2] + pad <= b[0] or b[2] + pad <= a[0] or a[3] + pad <= b[1] or b[3] + pad <= a[1])
 
 
+def _season_key(spec, lut, vmin, vmax):
+    """HEAT CP03 lst_n_complete_seasons için ayrık (ticks, colors); diğer her şey için None."""
+    if not isinstance(spec, dict):
+        return None
+    identity = spec.get("identity")
+    semantics = spec.get("semantics")
+    identity = identity if isinstance(identity, dict) else {}
+    semantics = semantics if isinstance(semantics, dict) else {}
+    if not (identity.get("analysis_id") == "HEAT"
+            and identity.get("analysis_stage") == "CP03"
+            and identity.get("variable_id") == "lst_n_complete_seasons"
+            and semantics.get("quantity_kind") == "complete_season_count"):
+        return None
+    if isinstance(vmin, bool) or isinstance(vmax, bool):
+        raise CartographyError("season_count_scale_invalid: bool")
+    try:
+        fmin, fmax = float(vmin), float(vmax)
+    except (TypeError, ValueError):
+        raise CartographyError("season_count_scale_invalid: non-numeric")
+    if not (math.isfinite(fmin) and math.isfinite(fmax)) or fmin != 0 or fmax != int(fmax) or not (1 <= fmax <= 31):
+        raise CartographyError(f"season_count_scale_invalid: vmin={vmin!r} vmax={vmax!r}")
+    vmax_i = int(fmax)
+    arr = np.asarray(lut)
+    if arr.ndim != 2 or arr.shape[1] != 4 or arr.dtype != np.uint8 or arr.shape[0] < 1:
+        raise CartographyError("season_count_lut_invalid: expected uint8 Nx4")
+    n = arr.shape[0]
+    # floor(t*N), t=k/vmax; tamsayı aritmetiği ile kayan nokta hatası olmadan, N-1'e kırpılır
+    idx = [min(n - 1, (k * n) // vmax_i) for k in range(vmax_i + 1)]
+    return list(range(vmax_i + 1)), np.ascontiguousarray(arr[idx], dtype=np.uint8)
+
+
 class Composer:
     def __init__(self, res: Any, mapping: sym.ColorMapping, locale: str, target_dpi: int, title_band_mm: float = 0.0,
                  force_title_band: bool = False):
@@ -1121,6 +1152,9 @@ class Composer:
         paftada kalır). Manifest ve altyazı tam listeyi korur."""
         from .resolve import UNVERIFIED_PROVIDER, UNVERIFIED_STEM
         ents = [a[key] for a in self.res.attribution]
+        ident = getattr(self.res, "spec", {}).get("identity", {})
+        if key == "en" and (ident.get("analysis_stage"), ident.get("study_area_id")) == ("CP03", "istanbul"):
+            ents = [e.replace("İstanbul Büyükşehir Belediyesi Coğrafi Bilgi Sistemi Müdürlüğü","Istanbul Metropolitan Municipality, Geographic Information System Directorate") for e in ents]
         suffix, stem = f": {UNVERIFIED_PROVIDER[key]}", UNVERIFIED_STEM[key]
         out, omitted = [], []
         for i, e in enumerate(ents):
@@ -1347,6 +1381,42 @@ class Composer:
             y = ty
         return y - pad
 
+    def _season_bar(self, x: float, w: float, y0: float, ytop: float, ticks, colors) -> float:
+        """Ayrık sezon sayısı lejantı: eşit yükseklikli kutular; sığmazsa her ikinci tamsayı etiketlenir."""
+        cols = np.asarray(colors)
+        n = len(ticks)
+        if n < 2 or cols.ndim != 2 or cols.shape != (n, 4) or cols.dtype != np.uint8:
+            raise CartographyError("season_bar_invalid_input: ticks/colors mismatch")
+        if list(ticks) != list(range(n)) or any(int(v) != v for v in ticks):
+            raise CartographyError("season_bar_invalid_ticks: expected integers 0..vmax")
+        h = ytop - y0
+        bin_h = h / n
+        need = self.line_h("legend_label")
+        if h <= 0:
+            raise CartographyError(f"season_bar_insufficient_space: non-positive height {h:.2f} mm")
+        if bin_h + 1e-9 >= need:
+            step = 1
+        elif (n - 1) % 2 == 0 and 2 * bin_h + 1e-9 >= need:
+            # her ikinci tamsayı, iki uç nokta dahil (vmax çift)
+            step = 2
+        else:
+            raise CartographyError(
+                f"season_bar_insufficient_space: {n} classes need {need * n:.2f} mm "
+                f"(every second label needs {need * (n - 1) / 2:.2f} mm for even maximum), available {h:.2f} mm")
+        labelled = list(range(0, n, step))
+        # origin='upper': ilk satır üstte; yüksek sayı üstte olsun diye satırlar ters çevrilir
+        img = cols[::-1][:, None, :]
+        self.page.imshow(img, extent=(x, x + w, y0, ytop), origin="upper", interpolation="none", zorder=22,
+                         aspect="auto")
+        self.page.add_patch(Rectangle((x, y0), w, h, fill=False, ec=self.C["secondary_ink"], lw=lw(0.1), zorder=23))
+        for k in labelled:
+            yy = y0 + (k + 0.5) * bin_h
+            self.page.plot([x + w, x + w + 1.0], [yy, yy], color=self.C["secondary_ink"], lw=lw(0.12), zorder=23)
+            self.text(x + w + 1.8, yy, str(int(k)), "legend_label", va="center_baseline", container="legend")
+        self.sheet.record.setdefault("legend_colorbar", {"ticks": labelled, "labelled_ticks": labelled, "box_mm": [x, y0, x + w, ytop],
+                                                         "discrete_classes": n})
+        return y0 - 1.0
+
     def _colorbar(self, x: float, ytop: float, w: float, h: float) -> float:
         m = self.mapping
         lut = m.lut[::-1][:, None, :]  # üstte yüksek değer
@@ -1356,6 +1426,9 @@ class Composer:
         ytop -= pad_top
         h -= pad_top
         y0 = ytop - h
+        key = _season_key(self.spec, m.lut, m.norm["vmin"], m.norm["vmax"])
+        if key is not None:
+            return self._season_bar(x, w, y0, ytop, *key)
         self.page.imshow(np.repeat(lut, 2, axis=1), extent=(x, x + w, y0, ytop), interpolation="none", zorder=22,
                          aspect="auto")
         self.page.add_patch(Rectangle((x, y0), w, h, fill=False, ec=self.C["secondary_ink"], lw=lw(0.1), zorder=23))
@@ -2045,6 +2118,37 @@ class Composer:
             plain = upper(name, self.locale)
             s = self._tracked(plain)
             w, h, _ = self.measure(s, "water_label")
+            ident = self.spec["identity"]
+            if (ident.get("analysis_stage"), ident.get("study_area_id")) == ("CP03", "istanbul") and n in ("BOĞAZ", "HALİÇ"):
+                north = n == "BOĞAZ"
+                x, y = (679000, 4575500) if north else (659000, 4531600)
+                mx, my = self._to_mm(x, y)
+                box = [mx-w/2-.8, my-h/2-.6, mx+w/2+.8, my+h/2+.6]
+                field = next(z["label_field"] for z in lays if z["layer_id"] == lid)
+                water = {a[field]: _valid(g) for g, a in self._vec(lid).features}
+                dest = "KARADENİZ" if north else "MARMARA DENİZİ"
+                path = [(679000,4565000)] if north else [(666300,4542800),(667800,4542800),(668000,4540000)]
+                path.append((x,y+(-1 if north else 1)*(h/2+.7)/self.mm_per_unit))
+                line = ogr.Geometry(ogr.wkbLineString)
+                for u,v in path:
+                    line.AddPoint_2D(u,v)
+                anchor = ogr.Geometry(ogr.wkbPoint)
+                anchor.AddPoint_2D(*path[0])
+                rest = line
+                for key in dict.fromkeys((n,"BOĞAZ",dest)):
+                    rest = rest.Difference(water[key])
+                if (not anchor.Within(water[n]) or not rest.IsEmpty() or line.Intersects(_valid(self.study_union))
+                        or not self._rect_display(box).Within(water[dest]) or self._overlap_area(box)>0
+                        or any(_box_overlap(box,o,.8) for o in obstacles + placed)):
+                    raise ValueError(f"CP03 water leader conflict {n} {box} {rest.Length()}")
+                xs, ys = zip(*(self._to_mm(*p) for p in path))
+                self.page.plot(xs,ys,color=self.C["water_label"],lw=lw(.16),zorder=21,
+                               marker="o",markersize=lw(.52),markeredgewidth=0,markevery=[0])
+                self.text(mx,my,s,"water_label",ha="center",va="center",color=self.C["water_label"],container="map_frame")
+                placed.append(box)
+                rec["placed"].append(dict(feature=fid,text=plain,tracking=self.style["typography"].get("water_label_tracking","none"),
+                    rule="water-only leader to interior anchor, label outside study area",leader_utm35n=path,box_mm=box))
+                continue
             if -neg * self.mm_per_unit ** 2 < w * h * 2.0:
                 rec["unplaced"].append({"feature": fid, "reason": "feature_too_small_at_scale"}); continue
             c = part.Centroid()

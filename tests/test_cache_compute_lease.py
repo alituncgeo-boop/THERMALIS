@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -139,3 +143,88 @@ def test_legacy_context_lease_still_protects(tmp_path: Path) -> None:
     with cache.lease(sha):
         assert sha in cache._leased()  # boş kira dosyası: eski biçim, dosya zamanına göre
     assert sha not in cache._leased()
+
+def _cached(tmp_path: Path) -> tuple[LocalBackend, ObjectCache, str]:
+    store = LocalBackend(tmp_path / "remote")
+    cache = ObjectCache(tmp_path / "cache", 1 * MIB)
+    sha, size = _put(store, "a/x.bin", b"x" * 1000)
+    cache.fetch(store, "a/x.bin", sha, size)
+    return store, cache, sha
+
+
+def test_new_cache_instance_keeps_inflight_renewal_file(tmp_path: Path, monkeypatch) -> None:
+    _, cache, sha = _cached(tmp_path)
+    lease = cache.acquire_lease([sha], 60)
+    real, openers = os.replace, []
+
+    def replace(src, dst):
+        if str(src).endswith(".renew"):  # tam bu anda başka bir istek yeni bir önbellek örneği kurar
+            thread = threading.Thread(target=ObjectCache, args=(cache.root, 1 * MIB))
+            thread.start()
+            thread.join(0.3)
+            openers.append(thread)
+        return real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    renewed = cache.renew_lease(lease["lease_id"], 600)
+    for thread in openers:
+        thread.join(10)
+    assert openers and renewed["expires_at"] > lease["expires_at"]
+    assert sha in cache._leased()
+
+
+def test_eviction_cannot_interleave_with_renewal(tmp_path: Path, monkeypatch) -> None:
+    store, cache, sha = _cached(tmp_path)
+    filler_sha, filler_size = _put(store, "filler/big.bin", b"f" * (MIB - 4))
+    other = ObjectCache(cache.root, 1 * MIB)
+    lease = cache.acquire_lease([sha], 0.4)
+    real, errors, threads = Path.write_bytes, [], []
+
+    def evict() -> None:
+        try:
+            other.fetch(store, "filler/big.bin", filler_sha, filler_size)
+        except StorageError as exc:
+            errors.append(exc.code)
+
+    def write_bytes(self, data):
+        if self.name.endswith(".renew"):
+            time.sleep(0.6)  # eski süre, etkinlik denetiminden sonra ve yeni bitiş yazılmadan önce dolar
+            thread = threading.Thread(target=evict)
+            thread.start()
+            thread.join(0.3)
+            threads.append(thread)
+        return real(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    cache.renew_lease(lease["lease_id"], 600)
+    for thread in threads:
+        thread.join(10)
+    assert threads and errors == ["cache_full"]
+    assert cache.contains(sha) and sha in cache._leased()
+
+
+def test_renewal_is_refused_when_content_is_gone(tmp_path: Path) -> None:
+    _, cache, sha = _cached(tmp_path)
+    lease = cache.acquire_lease([sha], 60)
+    os.chmod(cache.blob_path(sha), 0o600)
+    cache.blob_path(sha).unlink()
+    with pytest.raises(StorageError, match="lease_not_active"):
+        cache.renew_lease(lease["lease_id"], 60)
+
+
+def test_guard_excludes_other_processes_and_is_released_on_crash(tmp_path: Path) -> None:
+    _, cache, sha = _cached(tmp_path)
+    code = ("import sys\nfrom pathlib import Path\nfrom thermalis.objectstore.cache import ObjectCache\n"
+            "c = ObjectCache(Path(sys.argv[1]))\n"
+            "with c._guard.hold(10):\n    print('held', flush=True)\n    sys.stdin.read()\n")
+    child = subprocess.Popen([sys.executable, "-c", code, str(cache.root)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        assert child.stdout.readline().strip() == b"held"
+        with pytest.raises(StorageError, match="cache_busy"):
+            with cache._guard.hold(0.2):
+                pass
+        ObjectCache(cache.root, 1 * MIB)  # temizlik fırsatçıdır: meşgul kilit açılışı engellemez
+    finally:
+        child.kill()
+        child.communicate()
+    assert cache.acquire_lease([sha], 60)["objects"] == 1

@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .base import CHUNK, CancelToken, ObjectStore, is_sha256_hex, sha256_path
-from .errors import ChecksumMismatch, InvalidKey, StorageError
+from .errors import ChecksumMismatch, InvalidKey, StorageError, TransientError
 from .keys import validate_key
 
 DEFAULT_MAX_BYTES = 20 * 1024 ** 3
@@ -40,6 +40,9 @@ MANIFEST_NAME = ".thermalis-materialized.json"
 RANGE_CHUNK = 8 * 1024 * 1024
 MAX_LEASE_SECONDS = 24 * 3600
 LEASE_ID_RE = re.compile(r"[0-9a-f]{24}")
+GUARD_NAME = ".guard.lock"
+GUARD_TIMEOUT_SECONDS = 60.0
+CLEANUP_GUARD_TIMEOUT_SECONDS = 1.0
 
 
 class CacheFull(StorageError):
@@ -88,6 +91,94 @@ def _writable_unlink(path: Path) -> None:
     path.unlink(missing_ok=True)
 
 
+def _try_os_lock(fd: int) -> bool:
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except (BlockingIOError, PermissionError):
+        return False
+
+
+def _os_unlock(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+class _CacheGuard:
+    """Aynı önbellek kökünü kullanan tüm ``ObjectCache`` örnekleri ve süreçleri arasında kira/tahliye kilidi.
+
+    Süreç içinde yeniden girilebilir; süreçler arasında işletim sistemi dosya kilidi kullanılır (süreç çökerse
+    kendiliğinden bırakılır). Yalnız kısa kira/tahliye/temizlik adımlarında tutulur, indirme sırasında tutulmaz.
+    """
+
+    _registry: dict[str, "_CacheGuard"] = {}
+    _registry_lock = threading.Lock()
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._thread_lock = threading.RLock()
+        self._depth = 0
+        self._fd = -1
+
+    @classmethod
+    def for_root(cls, root: Path) -> "_CacheGuard":
+        path = root.resolve() / GUARD_NAME
+        with cls._registry_lock:
+            return cls._registry.setdefault(os.path.normcase(str(path)), cls(path))
+
+    @contextmanager
+    def hold(self, timeout_seconds: float) -> Iterator[None]:
+        deadline = time.monotonic() + timeout_seconds
+        if not self._thread_lock.acquire(timeout=timeout_seconds):
+            raise TransientError("cache_busy")
+        try:
+            if self._depth == 0:
+                self._open(deadline)
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+                if self._depth == 0:
+                    self._close()
+        finally:
+            self._thread_lock.release()
+
+    def _open(self, deadline: float) -> None:
+        fd = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            while not _try_os_lock(fd):
+                if time.monotonic() > deadline:
+                    raise TransientError("cache_busy")
+                time.sleep(0.02)
+        except BaseException:
+            os.close(fd)
+            raise
+        self._fd = fd
+
+    def _close(self) -> None:
+        fd, self._fd = self._fd, -1
+        try:
+            _os_unlock(fd)
+        finally:
+            os.close(fd)
+
+
 class ObjectCache:
     def __init__(self, root: Path, max_bytes: int = DEFAULT_MAX_BYTES, *, protected_roots: tuple[Path, ...] | list[Path] = ()) -> None:
         self.root = Path(root)
@@ -102,6 +193,7 @@ class ObjectCache:
         self._fetch_locks: dict[str, threading.Lock] = {}
         for sub in ("blobs", "tmp", "leases", "materialized"):
             (self.root / sub).mkdir(parents=True, exist_ok=True)
+        self._guard = _CacheGuard.for_root(self.root)
         self.cleanup_incomplete()
 
     # -- yollar ---------------------------------------------------------------------------------
@@ -127,12 +219,17 @@ class ObjectCache:
                     removed += 1
             except OSError:
                 continue
-        for path in (self.root / "leases").iterdir():
-            try:
-                if path.name.endswith(".renew") or self._lease_expired(path, now):
-                    path.unlink(missing_ok=True)
-            except OSError:
-                continue
+        try:
+            with self._guard.hold(CLEANUP_GUARD_TIMEOUT_SECONDS):  # kilit bizdeyken kalan .renew dosyası terk edilmiştir
+                now = time.time()
+                for path in (self.root / "leases").iterdir():
+                    try:
+                        if path.name.endswith(".renew") or self._lease_expired(path, now):
+                            path.unlink(missing_ok=True)
+                    except OSError:
+                        continue
+        except TransientError:
+            pass  # başka bir örnek kira/tahliye yapıyor: fırsatçı temizlik sonraki açılışa kalır
         return removed
 
     def usage(self) -> int:
@@ -173,6 +270,10 @@ class ObjectCache:
         if not (0 < ttl_seconds <= MAX_LEASE_SECONDS):
             raise InvalidKey("invalid_lease_seconds", key=str(ttl_seconds))
         shas = sorted(set(sha256s))
+        with self._guard.hold(GUARD_TIMEOUT_SECONDS):  # varlık denetimi ile kira yazımı arasında tahliye olamaz
+            return self._acquire_lease_guarded(shas, ttl_seconds)
+
+    def _acquire_lease_guarded(self, shas: list[str], ttl_seconds: float) -> dict[str, object]:
         for sha in shas:
             if not self.blob_path(sha).is_file():
                 raise LeaseContentNotCached(key=sha[:16])
@@ -199,10 +300,16 @@ class ObjectCache:
     def renew_lease(self, lease_id: str, ttl_seconds: float) -> dict[str, object]:
         if not (0 < ttl_seconds <= MAX_LEASE_SECONDS):
             raise InvalidKey("invalid_lease_seconds", key=str(ttl_seconds))
+        with self._guard.hold(GUARD_TIMEOUT_SECONDS):  # etkinlik denetimi ile yeni bitiş yazımı arasında tahliye/temizlik olamaz
+            return self._renew_lease_guarded(lease_id, ttl_seconds)
+
+    def _renew_lease_guarded(self, lease_id: str, ttl_seconds: float) -> dict[str, object]:
         files = self._lease_files(lease_id)
         now = time.time()
         if not files or any(self._lease_expired(p, now) for p in files):
             raise LeaseNotActive(key=lease_id)  # süresi dolmuş kira canlandırılmaz: içerik tahliye edilmiş olabilir
+        if not all(self.blob_path(p.name.split(".", 1)[0]).is_file() for p in files):
+            raise LeaseNotActive(key=lease_id)  # içerik artık yok (ör. bozuk bulunup çıkarıldı)
         expires_at = now + ttl_seconds
         body = json.dumps({"expires_at": expires_at, "pid": os.getpid()}).encode("utf-8")
         for path in files:
@@ -212,10 +319,11 @@ class ObjectCache:
         return {"lease_id": lease_id, "expires_at": expires_at, "objects": len(files)}
 
     def release_lease(self, lease_id: str) -> int:
-        files = self._lease_files(lease_id)
-        for path in files:
-            path.unlink(missing_ok=True)
-        return len(files)
+        with self._guard.hold(GUARD_TIMEOUT_SECONDS):  # eşzamanlı yenileme bırakılan kirayı geri yazamaz
+            files = self._lease_files(lease_id)
+            for path in files:
+                path.unlink(missing_ok=True)
+            return len(files)
 
     @contextmanager
     def lease(self, sha256: str) -> Iterator[None]:
@@ -228,7 +336,7 @@ class ObjectCache:
             path.unlink(missing_ok=True)
 
     def _evict(self, needed: int) -> None:
-        with self._lock:
+        with self._lock, self._guard.hold(GUARD_TIMEOUT_SECONDS):
             if needed > self.max_bytes:
                 raise CacheFull(f"object_larger_than_cache:{needed}")
             blobs = [p for p in (self.root / "blobs").rglob("*") if p.is_file()]

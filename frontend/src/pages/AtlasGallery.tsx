@@ -1,0 +1,117 @@
+import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { atlasRows, atlasUrl, type AtlasListing } from "./atlasModel";
+
+const ZOOMS = [1, 1.5, 2, 3];
+
+/** HEAT final atlası: tüm paftalar küçük önizleme; tam çözünürlük yalnız tıklanan pafta için yüklenir. */
+export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (ready: boolean) => void }) {
+  const { t, i18n } = useTranslation();
+  const uiLang: "tr" | "en" = i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en";
+  const [data, setData] = useState<AtlasListing | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [loc, setLoc] = useState<"tr" | "en" | "">("");
+  const [open, setOpen] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const locale = loc || uiLang;
+
+  useEffect(() => {
+    const ac = new AbortController();
+    setData(null); setFailed(false); setOpen(null); onState?.(false);
+    fetch(atlasUrl(cp), { credentials: "same-origin", cache: "no-store", signal: ac.signal })
+      .then((r) => { if (!r.ok) throw new Error("atlas"); return r.json() as Promise<AtlasListing>; })
+      .then((j) => { setData(j); onState?.(j.items.length > 0); })
+      .catch((e) => { if (e?.name !== "AbortError") setFailed(true); });
+    return () => ac.abort();
+  }, [cp, onState]);
+
+  const count = data?.items.length ?? 0;
+  useEffect(() => {
+    if (open === null) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(null);
+      else if (e.key === "ArrowRight") { setOpen((open + 1) % count); setZoom(1); }
+      else if (e.key === "ArrowLeft") { setOpen((open + count - 1) % count); setZoom(1); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, count]);
+
+  if (failed) return <section className="panel"><p role="alert">{t("atlas.unavailable")}</p></section>;
+  if (!data) return <section className="panel"><p role="status">{t("heatrelease.loading")}</p></section>;
+  if (!count) return <section className="panel"><p className="muted">{t("atlas.empty")}</p></section>;
+
+  const title = (i: number) => (locale === "tr" ? data.items[i].title_tr : data.items[i].title_en);
+  const nf = (n: number) => n.toLocaleString(i18n.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rows = atlasRows(data);
+  const item = open === null ? null : data.items[open];
+
+  return (
+    <section className="panel" aria-labelledby={`atlas-${cp}`}>
+      <h3 className="panel-title" id={`atlas-${cp}`}>{t("atlas.title", { cp })}</h3>
+      <div className="chip-row">
+        <span className="chip">{t("atlas.count", { count })}</span>
+        <span className="badge badge-warn">{t("atlas.pending")}</span>
+        <label className="small">
+          {t("cp03view.map.language")}{" "}
+          <select value={locale} onChange={(e) => setLoc(e.target.value as "tr" | "en")}>
+            {(["tr", "en"] as const).map((l) => <option key={l} value={l}>{t(`cp03view.map.${l}`)}</option>)}
+          </select>
+        </label>
+      </div>
+      <p className="muted small">{t("atlas.lead")}</p>
+      <ul className="atlas-grid">
+        {data.items.map((m, i) => (
+          <li key={m.id}>
+            <button type="button" onClick={() => { setOpen(i); setZoom(1); }}>
+              <img src={atlasUrl(cp, m.id, "thumb", locale)} alt="" loading="lazy" decoding="async" width={520} height={266} />
+              <span>{title(i)}</span>
+              {m.qa_status === "FAIL" && <span className="badge badge-warn">{t("atlas.qa_flag")}</span>}
+              {typeof m.coverage_pct === "number" && m.coverage_pct < 95 && <span className="badge badge-warn">{t("atlas.low_coverage")}</span>}
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <details>
+        <summary className="small">{t("atlas.method_title")}</summary>
+        <p className="small">{t(`atlas.method.${cp}`)}</p>
+        <p className="small">{t(`atlas.limits.${cp}`)}</p>
+      </details>
+      <details>
+        <summary className="small">{t("atlas.qa_title")}</summary>
+        <div className="table-scroll">
+          <table className="data-table compact">
+            <thead><tr><th>{t("atlas.col_product")}</th><th>{t("atlas.col_coverage")}</th><th>{t("atlas.col_p0")}</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.product}><td>{r.product}</td><td>{nf(r.coverage)}</td><td>{r.p0 === null ? "—" : nf(r.p0)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      {item && open !== null && (
+        <div role="dialog" aria-modal="true" aria-label={title(open)} className="atlas-viewer">
+          <div className="atlas-toolbar">
+            <strong>{title(open)}</strong>
+            <span>{open + 1} / {count}</span>
+            <button type="button" className="ghost-button" onClick={() => { setOpen((open + count - 1) % count); setZoom(1); }}>{t("atlas.prev")}</button>
+            <button type="button" className="ghost-button" onClick={() => { setOpen((open + 1) % count); setZoom(1); }}>{t("atlas.next")}</button>
+            {ZOOMS.map((z) => (
+              <button key={z} type="button" aria-pressed={zoom === z} className={zoom === z ? "primary-button" : "ghost-button"}
+                onClick={() => setZoom(z)}>{z === 1 ? t("atlas.fit") : `${z}×`}</button>
+            ))}
+            <a className="ghost-button" href={atlasUrl(cp, item.id, "sheet", locale)} download={`${item.id}_${locale}.png`}>{t("heatrelease.download")}</a>
+            <button type="button" className="ghost-button" onClick={() => setOpen(null)}>{t("heatrelease.close")}</button>
+          </div>
+          <div className="atlas-stage">
+            <img src={atlasUrl(cp, item.id, "sheet", locale)} alt={title(open)} style={{ width: `${zoom * 100}%` }}
+              onClick={() => setZoom(zoom === 1 ? 2 : 1)} />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

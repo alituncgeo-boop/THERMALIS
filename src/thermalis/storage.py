@@ -5,8 +5,21 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
+
+
+def _replace(src: str, dst: Path, attempts: int = 8) -> None:
+    """``os.replace``; Windows'ta hedef o an başka bir okuyucu/yazarda açıksa kısa süre yeniden dener."""
+    for attempt in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1))
 
 
 def write_json_atomic(path: Path, data: Any) -> None:
@@ -20,7 +33,7 @@ def write_json_atomic(path: Path, data: Any) -> None:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
             json.dump(data, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
-        os.replace(tmp_name, path)
+        _replace(tmp_name, path)
     except BaseException:
         Path(tmp_name).unlink(missing_ok=True)
         raise

@@ -372,6 +372,27 @@ def test_verification_requires_v01_to_v10_exactly_once(env):
     assert _all_pass(env, {"all_pass": True, "checks": checks + [{"id": "V11", "status": "PASS"}]}) is False
     assert _all_pass(env, {"all_pass": True, "checks": []}) is False
 
+def test_map_spec_explains_selected_sheet_only(env):
+    spec = {"identity": {"map_id": SLUG, "variable_id": "lst_period_median", "product_id": "cp03-lst-q0-x",
+                         "analysis_stage": "CP03"},
+            "semantics": {"unit": "degC", "analysis_period": "2013-2017 JJA", "measurement_support": "30 m grid"},
+            "presentation": {"title_tr": "Tam yaz dönemi medyanı", "title_en": "Complete summer period median"}}
+    env.files[f"archive_figures/pres-{PRES_A}/mapspecs/{SLUG}.json"] = json.dumps(spec).encode()
+    c = client(env)
+    ids = maps_by_locale(c)
+    env.calls.clear()
+    assert c.get(f"{BASE}/maps/{ids['tr']}/spec").status_code == 403 and env.calls == []
+    r = c.get(f"{BASE}/maps/{ids['tr']}/spec", headers=AUTH)
+    assert r.status_code == 200 and r.headers["cache-control"] == "private, no-store"
+    b = r.json()
+    assert b["title"]["en"] == "Complete summer period median" and b["variable_id"] == "lst_period_median"
+    assert b["unit"] == "degC" and b["analysis_period"] == "2013-2017 JJA"
+    assert env.calls == [f"archive_figures/pres-{PRES_A}/mapspecs/{SLUG}.json"]   # PNG okunmadı
+    spec["identity"]["map_id"] = "other"
+    env.files[f"archive_figures/pres-{PRES_A}/mapspecs/{SLUG}.json"] = json.dumps(spec).encode()
+    assert c.get(f"{BASE}/maps/{maps_by_locale(c)['tr']}/spec", headers=AUTH).status_code == 502
+
+
 def test_registry_stale_blocks_view(env):
     env.flags = ["changed"]
     assert client(env).get(BASE + "/results", headers=AUTH).status_code == 409

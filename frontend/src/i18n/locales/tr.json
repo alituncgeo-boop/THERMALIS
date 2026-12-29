@@ -12,7 +12,8 @@
     "verification_fail": "Doğrulama tam geçmedi ({{passed}}/{{count}})",
     "columns": {
       "quality": "Kalite",
-      "period": "Dönem",
+      "metric": "Metrik (birim)",
+      "period": "Ürün · dönem",
       "support": "Destek",
       "coverage": "Kapsam",
       "status": "Bilimsel durum",
@@ -22,6 +23,7 @@
     "months": "aylar",
     "map": {
       "title": "Harita önizlemesi",
+      "count": "Bu sürümde {{count}} arşiv paftası var. Yalnız seçtiğiniz pafta yüklenir.",
       "select": "Harita",
       "language": "Dil",
       "tr": "Türkçe",
@@ -47,6 +49,96 @@
       "map_not_found": "Harita bulunamadı.",
       "default": "Sonuçlar yüklenemedi."
     }
+  },
+  "heatrelease": {
+    "title": "{{cp}} kabul edilmiş çıktılar (yayımlanmış DATA sürümü)",
+    "lead": "Salt okunur. Kabul edilmiş ve yayımlanmış sürümün tüm çıktıları kategoriye göre listelenir. Seçmeden hiçbir şey indirilmez; yalnız seçilen tek pafta yüklenir.",
+    "refresh": "Yenile",
+    "loading": "Yükleniyor…",
+    "version": "Sürüm {{version}}",
+    "objects": "{{count}} sürüm nesnesi",
+    "stale": "STALE bayrağı kayıtlı",
+    "restrictions": "Sürüm kapıları ve sınırlılıklar ({{count}})",
+    "category": "Kategori",
+    "map": "Pafta",
+    "item": "Öğe",
+    "choose": "— seçin —",
+    "select_prompt": "Görüntülemek için bir öğe seçin.",
+    "figure_failed": "Seçilen pafta yüklenemedi.",
+    "enlarge": "Büyüt",
+    "enlarge_hint": "Büyütmek için paftaya tıklayın (Esc kapatır).",
+    "close": "Kapat",
+    "item_path": "Sürüm içi yol",
+    "item_size": "Boyut",
+    "item_note": "Yalnız seçtiğiniz öğe okunur. Sürüm kısıtlıdır; indirdiğiniz kopyayı yeniden dağıtmayın.",
+    "truncated": "Liste kısaltıldı; toplam nesne sayısı yukarıda.",
+    "status": {
+      "authorized_current": "Yetkili güncel"
+    },
+    "cat": {
+      "atlas_sheet": "Atlas paftaları (haritalar)",
+      "atlas_export": "Paftaların baskı çıktıları",
+      "atlas_record": "Pafta kayıtları (MapSpec, altyazı, manifest)",
+      "raster": "Bilimsel rasterler",
+      "evidence": "Kanıt belgeleri (JSON)",
+      "table": "Tablolar",
+      "document": "Belgeler",
+      "release_record": "Sürüm kayıtları (kabul, kapılar, kararlar)",
+      "other": "Diğer"
+    },
+    "family": {
+      "lst": "Yüzey sıcaklığı (LST)",
+      "qa": "Kalite (QA) gösterimi",
+      "seasons": "Tam yaz sayısı (destek)",
+      "valid": "Geçerli gözlem oranı",
+      "ndvi": "NDVI (bitki örtüsü)",
+      "ndmi": "NDMI (nem)",
+      "mndwi": "MNDWI (su)",
+      "other": "Diğer"
+    },
+    "spec": {
+      "variable": "Değişken",
+      "quantity": "Nicelik",
+      "unit": "Birim",
+      "period": "Analiz dönemi",
+      "temporal_support": "Zamansal destek",
+      "acquisition_time": "Çekim zamanı",
+      "aggregation": "Toplama",
+      "measurement_support": "Ölçüm desteği (platform / ızgara)",
+      "product": "Ürün",
+      "stage": "Checkpoint",
+      "comparison_group": "Karşılaştırma grubu",
+      "display_range": "Gösterim aralığı",
+      "palette": "Palet",
+      "acceptance": "Bilimsel durum",
+      "limitations": "Paftada kayıtlı sınırlılıklar ({{count}})",
+      "source_note": "Sürümdeki paftanın MapSpec kaydından gösterilir; yeniden hesaplama yoktur.",
+      "attribution": "Kaynak atfı"
+    },
+    "errors": {
+      "verification_required": "Bu görünüm için yerel doğrulama gerekir.",
+      "release_not_accepted": "Bu checkpoint için güncel kabul girdisi yok.",
+      "release_not_recorded": "Güncel kabul girdisine bağlı yayımlanmış sürüm kaydı yok.",
+      "release_stale": "Yerel sürüm kaydı kabul girdisiyle eşleşmiyor; yenileyin.",
+      "release_not_authorized": "Bu sürüme erişim yetkisi yok.",
+      "release_integrity": "Sürüm bütünlüğü doğrulanamadı.",
+      "release_unavailable": "Sürüm şu anda kullanılamıyor (yerel yansı yok veya okunamıyor).",
+      "checkpoint_not_found": "Checkpoint bulunamadı.",
+      "map_not_found": "Pafta bulunamadı.",
+      "spec_unavailable": "Bu pafta için sürümde MapSpec kaydı yok.",
+      "cp03_not_accepted": "CP03 henüz sınırlamalarla kabul edilmiş durumda değil.",
+      "cp03_not_authorized": "Bu sonuçlara erişim yetkisi yok.",
+      "cp03_stale": "Yayın güncel değil; yenileyin.",
+      "cp03_integrity": "Sonuç bütünlüğü doğrulanamadı.",
+      "cp03_unavailable": "Sonuçlar şu anda kullanılamıyor.",
+      "default": "Sürüm yüklenemedi."
+    },
+    "download": "İndir (yerel kopya)",
+    "no_preview": "Bu dosya türü ekranda önizlenmez; yalnız indirirseniz okunur.",
+    "preview_truncated": "Önizleme kısaltıldı; tamamı için dosyayı indirin.",
+    "gated": "Kapı uygulanır",
+    "rows_shown": "{{shown}} / {{total}} satır gösteriliyor",
+    "objects_split": "{{payload}} çıktı + {{records}} sürüm kaydı"
   },
   "app": {
     "tagline": "Kentsel İklim Zekâsı Platformu"
@@ -1427,6 +1519,134 @@
     "maps_empty_title": "Üretim paftası yok",
     "maps_empty_body": "Paftalar yalnız tamamlanmış bir üretim yürütmesinin ayrı sunum kaydından gösterilir. Henüz yetkilendirilmiş bir üretim yürütmesi yapılmadı.",
     "normalization_status": "Normalizasyon: {{status}}",
-    "compositions": "{{count}} ana kompozisyon"
+    "compositions": "{{count}} ana kompozisyon",
+    "maps_select_lead": "{{count}} pafta. Açmak için tek bir pafta seçin; diğerleri yalnız başlık olarak kalır.",
+    "map_item_label": "İçerik",
+    "map_validation": "Doğrulama",
+    "map_id": "Pafta kimliği",
+    "map_item": {
+      "lst_scene": "Tek sahne yüzey sıcaklığı",
+      "qa_display": "Kalite (QA) gösterim sınıfları",
+      "valid_observation_fraction": "Geçerli gözlem oranı"
+    },
+    "accepted_no_runner": "Bu checkpoint'in uygulama içi çalıştırıcısı yok; uygulama dışında üretilip kabul edildi. Kayıttaki güncel kabul ve yayımlanmış sürüm salt okunur gösterilir.",
+    "review_only": "Bu checkpoint için uygulama içi çalıştırıcı ve kabul kaydı yok. Aşağıdaki özel inceleme paketi bilimsel kabul beklemektedir."
+  },
+  "cp04review": {
+    "title": "CP04 · MODIS bölgesel yüzey sıcaklığı — özel inceleme",
+    "lead": "İstanbul için bölgesel ölçekte yüzey sıcaklığı bağlamı. Kabul edilmiş sonuç değildir; yeniden dağıtılmaz.",
+    "not_accepted": "Bilimsel kabul bekliyor",
+    "unavailable": "İnceleme paketi bu veri kökünde bulunamadı veya bütünlük denetimini geçmedi.",
+    "method_title": "Yöntem (K04, geçici)",
+    "method": {
+      "data": "NASA LP DAAC MOD11A2.061 (Terra) ve MYD11A2.061 (Aqua) 8 günlük bileşimleri; iki platform ayrı işlenir.",
+      "grid": "Özgün sinüzoidal ızgara, yaklaşık 927 m hücre; yeniden örnekleme ve boşluk doldurma yok.",
+      "quality": "Ana sonuç zorunlu kalite 00; 01 ayrı duyarlılık ürünü. Alan, geçerli maske ve veri kalitesi koşulları uygulanır.",
+      "scale": "Sıcaklık = DN × 0,02 − 273,15 (°C). DN 0 dolgu değeridir.",
+      "season": "2013–2026, haziran–ağustos içine tam giren 11 pencere; bir yaz için en az 6 geçerli pencere.",
+      "period": "Dönem değeri: en az 10/14 geçerli yazın yazlık medyanlarının medyanı. Eşikler sezgisel kapsam kuralıdır.",
+      "contrast": "Gündüz − gece farkı aynı platform, hücre ve pencere eşlenerek hesaplanır (K).",
+      "diagnostics": "Birleşik kalite ve hata ≤ 2 K profilleri yalnız karşılaştırma içindir."
+    },
+    "limits_title": "Kayıtlı sınırlamalar ({{count}})",
+    "limits": {
+      "pending": "Sahibin bilimsel kabulü yok; üretim veya yayın girdisi olarak kullanılamaz.",
+      "heuristic": "6/11 ve 10/14 eşikleri belirsizliğe karşı doğrulanmamıştır.",
+      "selective": "Bulut, kalite bayrağı ve yüzey türü nedeniyle destek mekânsal olarak seçicidir; desteksiz hücreler boştur.",
+      "platforms": "Terra ve Aqua'nın örnekleme ve geçiş saatleri farklıdır.",
+      "no_local": "Mahalle veya bina ölçeğinde sıcaklık derecelendirmesi yapılamaz.",
+      "no_daily": "Günlük sıcaklık, günlük uç değer veya günlük gündüz–gece farkı çıkarılamaz.",
+      "no_trend": "Eğilim, anomali ve risk çıkarımı yapılmaz.",
+      "not_air": "Yüzey sıcaklığı hava sıcaklığı değildir.",
+      "area": "İdari birim kesişimleri yalnız kaba bağlamdır; temsil veya yalnız-kara iddiası yoktur.",
+      "datum": "Kaynak sinüzoidal koordinat sisteminin datum adını belirtmez."
+    },
+    "regional_title": "Bölgesel özet (ana kalite, destekli hücreler)",
+    "regional_note": "Yüzdelikler yalnız yeterli destekli hücreler arasındadır; İstanbul'un tamamını temsil etmez.",
+    "maps_title": "Paftalar",
+    "kind": {
+      "absolute": "Yüzey sıcaklığı",
+      "contrast": "Gündüz eksi gece",
+      "support": "Eşleşen yaz sayısı",
+      "admin": "İdari kapsam paneli"
+    },
+    "phase": {
+      "day": "Gündüz",
+      "night": "Gece",
+      "dayminusnight": "Gündüz − gece",
+      "support": "Destek"
+    },
+    "metric": {
+      "absolute": "Yazlık medyanların dönem medyanı",
+      "contrast": "Eşlenik gündüz − gece farkının dönem medyanı",
+      "support": "En az 6 geçerli gündüz–gece çifti bulunan yaz sayısı",
+      "admin": "10 yaz eşiğini karşılayan hücrelerin idari kapsamı"
+    },
+    "unit": {
+      "absolute": "°C",
+      "contrast": "K",
+      "support": "yaz sayısı (0–14)",
+      "admin": "hücre ve ilçe sayısı"
+    },
+    "period": "2013–2026, haziran–ağustos",
+    "support_text": "Yaklaşık 927 m MODIS hücresi, 8 günlük bileşim",
+    "field": {
+      "title": "Başlık",
+      "metric": "Metrik",
+      "period": "Dönem",
+      "unit": "Birim",
+      "support": "Ölçüm desteği",
+      "source": "Kaynak ve not"
+    },
+    "coverage_title": "İdari birim desteği (ana kalite)",
+    "coverage_note": "Desteği hiç olmayan ve yarıdan az olan birim sayıları. Birim sıcaklık değeri bilerek gösterilmez.",
+    "col": {
+      "product": "Ürün",
+      "unit": "Birim",
+      "cells": "Destekli hücre",
+      "p10": "P10",
+      "p50": "Medyan",
+      "p90": "P90",
+      "layer": "Katman",
+      "units": "Birim sayısı",
+      "absent": "Desteksiz",
+      "half": "Yarıdan az"
+    },
+    "layer": {
+      "admin_districts": "İlçe",
+      "admin_neighborhoods": "Mahalle"
+    },
+    "files_title": "Raster ve tablolar",
+    "files_note": "Yalnız seçip indirdiğiniz dosya okunur. Birim tabloları kaba bağlam içerir; mahalle sıralaması için kullanmayın."
+  },
+  "atlas": {
+    "title": "{{cp}} harita atlası",
+    "count": "{{count}} pafta",
+    "pending": "Sahip bilimsel kabulü ve yayın bekliyor",
+    "lead": "Bir paftaya tıklayın: yalnız o pafta tam çözünürlükte açılır ve yakınlaştırılabilir.",
+    "empty": "Bu checkpoint için yeni atlas henüz üretilmedi.",
+    "unavailable": "Atlas okunamadı (yerel doğrulama gerekli olabilir).",
+    "qa_flag": "Renk ayrımı uyarısı",
+    "prev": "Önceki",
+    "next": "Sonraki",
+    "fit": "Sığdır",
+    "method_title": "Yöntem ve sınırlamalar",
+    "qa_title": "Kapsama ve kalite",
+    "col_product": "Ürün",
+    "col_coverage": "Geçerli alan (%)",
+    "col_p0": "P0 tamamlayıcı (%)",
+    "method": {
+      "CP01": "Her yaz (1 Haziran–31 Ağustos) için geçerli Q0 Landsat yüzey sıcaklığı gözlemleri aynı tarihte birleştirilir, sonra tarihlerin piksel medyanı alınır. Revizyon 3’te üç sahne (2014-08-02, 2018-06-01, 2018-08-29) gerekçeli olarak kabul dışıdır. 2018’e Landsat 8 180/032 (13 Ağustos) eklenmiştir; Landsat 7 (4 Temmuz) yalnız Landsat 8 gözlemi olmayan hücrelerde kullanılır. Bu kararlar sahip incelemesi bekliyor.",
+      "CP02": "Sahne bazında NDVI, NDMI ve MNDWI; yaz medyanı. P1 birincildir; bir pikselde yaz boyunca P1 gözlemi yoksa P0 tamamlayıcı kullanılır ve kalite katmanında işaretlenir.",
+      "CP03": "İki ayrı ürün ailesi. “Tam Yaz”: onaylı CP03 kuralı (aylık medyan, Haz–Tem–Ağu tam yaz, en az 4/5, 8/14, 6/10 tam yaz). “Gözlenen Yaz”: yıllık gözlenen yaz medyanlarının yıllar eşit ağırlıklı betimsel medyanı.",
+      "CP04": "MODIS 8 günlük bileşimler, hata sınıfı ≤2 K. Yaz içi medyan, sonra yazların medyanı; en az 6/11 pencere ve 10/14 yaz. Terra ve Aqua ayrı."
+    },
+    "limits": {
+      "CP01": "Yüzey sıcaklığıdır, hava sıcaklığı değildir. Landsat termal doğal çözünürlüğü yaklaşık 100 m’dir. Ay desteği yıllara göre eşit değildir (paftada yazılıdır); yıllar arası fark gözlem tarihini de yansıtır. 2018’de alanın %3,77’si tek tarihli Landsat 7 ölçümüdür; sensörler arası sapma düzeltilmemiştir. Eğilim veya nedensel sonuç değildir.",
+      "CP02": "P0 piksellerinde aerosol kalitesi daha belirsizdir. Bulut, gölge ve geçersiz ölçümler doldurulmaz. İl dışı ve iç su tonları indeks haritalarında daha koyudur.",
+      "CP03": "Gözlenen yaz medyanı tam Haz–Tem–Ağu temsili değildir. Tarihsel ve PROTECT tam yaz ürünlerinin kapsaması düşüktür. Anomali, eğilim veya P90 üretilmez.",
+      "CP04": "Yaklaşık 1 km bölgesel bağlamdır; bina veya mahalle ayrıntısı ve sıralaması üretilemez. Gündüz−gece farkı günlük sıcaklık aralığı ya da insan maruziyeti değildir."
+    },
+    "low_coverage": "Kapsama %95 altında"
   }
 }

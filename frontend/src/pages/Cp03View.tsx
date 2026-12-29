@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { SingleFigure, SpecPanel } from "./ReleaseArchive";
+import { groupFigures, mapLabel } from "./releaseModel";
 
 const BASE = "/api/analysis/v1/heat/istanbul/cp03";
 const LIMITS = [
@@ -42,8 +44,6 @@ export default function Cp03View() {
   const [tick, setTick] = useState(0);
   const [slug, setSlug] = useState<string | null>(null);
   const [loc, setLoc] = useState<"tr" | "en">(i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en");
-  const [mapUrl, setMapUrl] = useState<string | null>(null);
-  const [mapErr, setMapErr] = useState(false);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -66,30 +66,19 @@ export default function Cp03View() {
     return () => ac.abort();
   }, [tick]);
 
-  const slugs = useMemo(() => Array.from(new Set((data?.maps ?? []).map((m) => m.map))), [data]);
-  const curSlug = slug && slugs.includes(slug) ? slug : slugs[0] ?? null;
+  const slugs = useMemo(() => Array.from(new Set((data?.maps ?? []).map((m) => m.map))).sort(), [data]);
+  const groups = useMemo(
+    () => groupFigures(slugs.map((s) => ({ map: s, family: /-cp03-([a-z0-9]+)-/.exec(s)?.[1] ?? "other", locales: {} }))),
+    [slugs],
+  );
+  // Varsayılan seçim yok: kullanıcı seçmeden hiçbir pafta indirilmez.
+  const curSlug = slug && slugs.includes(slug) ? slug : null;
   const locales = useMemo(
     () => (data?.maps ?? []).filter((m) => m.map === curSlug).map((m) => m.locale),
     [data, curSlug],
   );
   const curLoc = locales.includes(loc) ? loc : locales[0] ?? null;
   const mapId = (data?.maps ?? []).find((m) => m.map === curSlug && m.locale === curLoc)?.id ?? null;
-
-  useEffect(() => {
-    setMapUrl(null);
-    setMapErr(false);
-    if (!mapId) return;
-    const ac = new AbortController();
-    let url: string | null = null;
-    fetch(`${BASE}/maps/${mapId}`, { credentials: "same-origin", cache: "no-store", signal: ac.signal })
-      .then((r) => {
-        if (!r.ok || r.headers.get("content-type") !== "image/png") throw new Error("map");
-        return r.blob();
-      })
-      .then((b) => { url = URL.createObjectURL(b); setMapUrl(url); })
-      .catch((e) => { if (e?.name !== "AbortError") setMapErr(true); });
-    return () => { ac.abort(); if (url) URL.revokeObjectURL(url); };
-  }, [mapId]);
 
   const refresh = useCallback(() => setTick((n) => n + 1), []);
   const nf = (n: number | null) => (n === null ? "—" : n.toLocaleString(i18n.language));
@@ -131,6 +120,7 @@ export default function Cp03View() {
             <thead>
               <tr>
                 <th align="left">{t("cp03view.columns.quality")}</th>
+                <th align="left">{t("cp03view.columns.metric")}</th>
                 <th align="left">{t("cp03view.columns.period")}</th>
                 <th align="left">{t("cp03view.columns.support")}</th>
                 <th align="left">{t("cp03view.columns.coverage")}</th>
@@ -142,7 +132,8 @@ export default function Cp03View() {
               {data.records.map((r, i) => (
                 <tr key={`${r.quality}-${r.period}-${i}`}>
                   <td>{r.quality}</td>
-                  <td>{r.product} · {r.period ?? r.metric_id}</td>
+                  <td><code>{r.metric_id}</code>{r.unit ? ` (${r.unit})` : ""}</td>
+                  <td>{r.product} · {r.period ?? "—"}</td>
                   <td>
                     {r.min_complete_seasons !== null
                       ? t("cp03view.seasons", { count: r.min_complete_seasons })
@@ -162,27 +153,32 @@ export default function Cp03View() {
           </table>
 
           <h4>{t("cp03view.map.title")}</h4>
-          {mapId ? (
+          {slugs.length > 0 ? (
             <>
+              <p className="muted small">{t("cp03view.map.count", { count: slugs.length })}</p>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                {slugs.length > 1 && (
+                <label>
+                  {t("cp03view.map.select")}{" "}
+                  <select value={curSlug ?? ""} onChange={(e) => setSlug(e.target.value || null)}>
+                    <option value="">{t("heatrelease.choose")}</option>
+                    {groups.map((g) => (
+                      <optgroup key={g.family} label={t(`heatrelease.family.${g.family}`)}>
+                        {g.maps.map((m) => <option key={m.map} value={m.map}>{mapLabel(m.map)}</option>)}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
+                {locales.length > 0 && (
                   <label>
-                    {t("cp03view.map.select")}{" "}
-                    <select value={curSlug ?? ""} onChange={(e) => setSlug(e.target.value)}>
-                      {slugs.map((s) => <option key={s} value={s}>{s}</option>)}
+                    {t("cp03view.map.language")}{" "}
+                    <select value={curLoc ?? ""} onChange={(e) => setLoc(e.target.value as "tr" | "en")}>
+                      {locales.map((l) => <option key={l} value={l}>{t(`cp03view.map.${l}`)}</option>)}
                     </select>
                   </label>
                 )}
-                <label>
-                  {t("cp03view.map.language")}{" "}
-                  <select value={curLoc ?? ""} onChange={(e) => setLoc(e.target.value as "tr" | "en")}>
-                    {locales.map((l) => <option key={l} value={l}>{t(`cp03view.map.${l}`)}</option>)}
-                  </select>
-                </label>
               </div>
-              {mapUrl && <img src={mapUrl} alt={t("cp03view.map.alt")} style={{ maxWidth: "100%" }} />}
-              {!mapUrl && !mapErr && <p role="status">{t("cp03view.loading")}</p>}
-              {mapErr && <p role="alert">{t("cp03view.map.failed")}</p>}
+              <SpecPanel url={mapId ? `${BASE}/maps/${mapId}/spec` : null} />
+              <SingleFigure url={mapId ? `${BASE}/maps/${mapId}` : null} alt={t("cp03view.map.alt")} />
             </>
           ) : (
             <p>{t("cp03view.map.none")}</p>

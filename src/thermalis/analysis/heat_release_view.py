@@ -23,6 +23,7 @@ import hashlib
 import io
 import json
 import re
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
@@ -149,6 +150,27 @@ def _records(ctx: dict) -> dict[str, tuple[str, int, Path]]:
     return out
 
 
+def _lease(ctx: dict, objs: dict, rel: str) -> AbstractContextManager:
+    """Üye baytları okunup bitene dek önbellekten tahliyeyi engeller (``materialize`` kendi kirasını dönüşte bırakır)."""
+    meta = objs.get(rel)
+    cache = V._stores(ctx["settings"])[1] if meta else None
+    return cache.lease(meta[0]) if cache is not None else nullcontext()
+
+
+class _LeasedFileResponse(FileResponse):
+    """Önbellek kirasını yanıt bitince (hata veya bağlantı kopması dahil) bırakır."""
+
+    def __init__(self, *args: Any, lease: AbstractContextManager, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._lease = lease
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._lease.__exit__(None, None, None)
+
+
 def _materialize(ctx: dict, objs: dict, rel: str, limit: int) -> Path:
     meta = objs.get(rel)
     if not meta:
@@ -171,7 +193,8 @@ def _read(ctx: dict, objs: dict, rel: str, limit: int) -> bytes:
     meta = objs.get(rel)
     if not meta or meta[1] > limit:
         raise V._Fail(502, "release_integrity")
-    data = _materialize(ctx, objs, rel, limit).read_bytes()
+    with _lease(ctx, objs, rel):
+        data = _materialize(ctx, objs, rel, limit).read_bytes()
     if len(data) != meta[1] or hashlib.sha256(data).hexdigest() != meta[0]:
         raise V._Fail(502, "release_integrity")
     return data
@@ -349,15 +372,23 @@ def _item(root: Path, cp: str, item_id: str) -> dict:
     return {**out, **_preview_body(rel, data)}
 
 
-def _file(root: Path, cp: str, item_id: str) -> tuple[Path, str, str]:
+def _file(root: Path, cp: str, item_id: str) -> tuple[Path, str, str, AbstractContextManager]:
+    """Yol, tür, ad ve ALINMIŞ kira: çağıran yanıt bitince kirayı bırakır."""
     ctx, objs, records, rel = _member(root, cp, item_id)
     if rel in records:
         _record_bytes(records[rel])
-        path = records[rel][2]
+        path, lease = records[rel][2], nullcontext()
+        lease.__enter__()
     else:
-        path = _materialize(ctx, objs, rel, FILE_LIMIT)   # materialize blob'u tam SHA ile doğrular
+        lease = _lease(ctx, objs, rel)
+        lease.__enter__()
+        try:
+            path = _materialize(ctx, objs, rel, FILE_LIMIT)   # materialize blob'u tam SHA ile doğrular
+        except BaseException:
+            lease.__exit__(None, None, None)
+            raise
     media = "image/png" if rel.lower().endswith(".png") else "application/octet-stream"
-    return path, media, PurePosixPath(rel).name
+    return path, media, PurePosixPath(rel).name, lease
 
 
 def register_release_view(app: FastAPI, analysis_root: Callable[[], Path],
@@ -394,8 +425,8 @@ def register_release_view(app: FastAPI, analysis_root: Callable[[], Path],
     @app.get(base + "/item/{item_id}/file")
     def heat_release_file(cp: str, item_id: str, request: Request) -> Response:
         guard(request)
-        path, media, name = run(lambda: _file(Path(analysis_root()), cp, item_id))
-        return FileResponse(path, media_type=media, filename=name, headers=V.HEADERS)
+        path, media, name, lease = run(lambda: _file(Path(analysis_root()), cp, item_id))
+        return _LeasedFileResponse(path, media_type=media, filename=name, headers=V.HEADERS, lease=lease)
 
     @app.get(base + "/figure/{fig_id}")
     def heat_release_figure(cp: str, fig_id: str, request: Request) -> Response:

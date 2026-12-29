@@ -36,7 +36,7 @@ async function errorCode(r: Response): Promise<string> {
   return "default";
 }
 
-export default function Cp03View() {
+export default function Cp03View({ hideSheets = false }: { hideSheets?: boolean }) {
   const { t, i18n } = useTranslation();
   const [data, setData] = useState<Results | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -152,8 +152,8 @@ export default function Cp03View() {
             </tbody>
           </table>
 
-          <h4>{t("cp03view.map.title")}</h4>
-          {slugs.length > 0 ? (
+          {!hideSheets && <h4>{t("cp03view.map.title")}</h4>}
+          {hideSheets ? null : slugs.length > 0 ? (
             <>
               <p className="muted small">{t("cp03view.map.count", { count: slugs.length })}</p>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>

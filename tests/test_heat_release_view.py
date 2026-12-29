@@ -172,6 +172,32 @@ def test_item_preview_reads_only_selected_and_never_rasters(env):
     assert c.get(url + "0" * 32, headers=AUTH).status_code == 404
 
 
+def test_download_keeps_cache_lease_until_response_ends(env, tmp_path, monkeypatch):
+    from thermalis.objectstore.cache import ObjectCache
+
+    cache = ObjectCache(tmp_path / "cache", 1 << 20)
+    monkeypatch.setattr(V, "_stores", lambda s: (None, cache))
+    seen = []
+    orig = R.FileResponse.__call__
+
+    async def spy(self, scope, receive, send):
+        seen.append(set(cache._leased()))
+        await orig(self, scope, receive, send)
+    monkeypatch.setattr(R.FileResponse, "__call__", spy)
+    c = client(env)
+    ids = {i["path"]: i["id"] for i in c.get(BASE + "/CP02", headers=AUTH).json()["items"]}
+    rel = "scientific/period/NDVI.tif"
+    assert c.get(f"{BASE}/CP02/item/{ids[rel]}/file", headers=AUTH).content == b"tif"
+    assert seen == [{h(b"tif")}]                       # gönderim sırasında kira duruyor
+    assert cache._leased() == set()                    # yanıt bitince bırakıldı
+
+    def fail(*a, **k):
+        raise OSError("synthetic")
+    monkeypatch.setattr(V._derived(), "materialize", staticmethod(fail))
+    assert c.get(f"{BASE}/CP02/item/{ids[rel]}/file", headers=AUTH).status_code == 503
+    assert cache._leased() == set()                    # hata yolunda da sızmaz
+
+
 def test_stale_flag_is_reported_not_hidden(env):
     env.flags = [{"key": "x"}]
     assert client(env).get(BASE + "/CP02", headers=AUTH).json()["stale"] is True

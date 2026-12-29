@@ -185,7 +185,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       </div>
 
       {ATLAS_CPS.includes(cp.checkpoint) && <AtlasGallery key={cp.checkpoint} cp={cp.checkpoint} onState={setAtlasReady} />}
-      {cp.checkpoint === "CP03" && !atlasReady && <Cp03View />}
+      {cp.checkpoint === "CP03" && <Cp03View hideSheets={atlasReady} />}
       {cp.checkpoint === "CP03" && <ReleaseArchive cp="CP03" exclude={NO_SHEETS} />}
       {cp.checkpoint === "CP02" && <ReleaseArchive cp="CP02" exclude={atlasReady ? NO_SHEETS : undefined} />}
       {cp.checkpoint === "CP04" && <Cp04Review hideSheets={atlasReady} />}

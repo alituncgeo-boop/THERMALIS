@@ -161,24 +161,78 @@ export function checkpointStale(cp: HeatCheckpoint, report: StaleReport | null) 
 /** The explicitly verified rev4 annual atlas is not the old 80-sheet presentation.
  * Only the legacy presentation configuration reason moves to history; upstream and other reasons remain active.
  */
-export function splitLegacyPresentation(cp: HeatCheckpoint, ev: StaleEval | undefined, atlas: AtlasListing | null) {
+export function splitLegacyPresentation(cp: HeatCheckpoint, ev: StaleEval | undefined, atlas: AtlasListing | null | undefined) {
   const active = staleProducts(ev);
   const archived: { product: string; codes: string[] }[] = [];
+  const pending: { product: string; codes: string[] }[] = [];
   const old = cp.entries.find(e => e.entry_id === cp.current_entry);
-  const verified = cp.checkpoint === "CP01" && ev?.entry_id === "CP01:cp01-20261208T131212Z-b94a6d"
+  const exactLegacy = cp.checkpoint === "CP01" && ev?.entry_id === "CP01:cp01-20261208T131212Z-b94a6d"
     && old?.origin?.presentation_id === "pres-bd504ca490187bcb"
-    && atlas?.checkpoint === "CP01" && atlas.items.length === 14
+    && ev.products["CP01.maps"]?.unverifiable.length === 0;
+  const verified = exactLegacy && atlas?.checkpoint === "CP01" && atlas.items.length === 14
     && atlas.release?.dataset_id === "THERMALIS_DERIVED/HEAT_CP01_04/ISTANBUL"
     && atlas.release?.release_id === "581ca10848f3dcaf06e98e8829dcfbb47e4c805604581dde5ff954bea738b145"
     && atlas.release?.version === "4.0.0" && atlas.release?.status === "authorized_current"
     && atlas.release?.acceptance === "accepted_with_limitations";
-  if (!verified) return { active, archived };
+  // undefined: independent Atlas listing pending. null: failed/unavailable; real reason remains active.
+  // Only the exact legacy presentation configuration reason can be held pending; every other warning remains visible.
+  if (!verified && !(exactLegacy && atlas === undefined)) return { active, archived, pending };
   const m = active.find(x => x.product === "CP01.maps");
   if (m?.codes.includes("presentation_config_changed")) {
-    archived.push({ product: m.product, codes: ["presentation_config_changed"] });
+    (verified ? archived : pending).push({ product: m.product, codes: ["presentation_config_changed"] });
     m.codes = m.codes.filter(c => c !== "presentation_config_changed");
   }
-  return { active: active.filter(x => x.codes.length), archived };
+  return { active: active.filter(x => x.codes.length), archived, pending };
+}
+
+/** Only CP00/CP01 registry identities influence their online report; unrelated checkpoint writes do not. */
+export function heatStatusScope(overview: HeatOverview): string {
+  return JSON.stringify(overview.checkpoints.filter(c => c.checkpoint === "CP00" || c.checkpoint === "CP01")
+    .map(c => [c.checkpoint, c.current_entry, c.entries.map(e => [e.entry_id, e.state, e.origin?.presentation_id ?? null])]));
+}
+
+/** Delayed preliminary responses must not overwrite a verified online result for the same identity. */
+export function mergePreliminaryStatus(previous: StaleReport | null, incoming: StaleReport, sameScope: boolean): StaleReport {
+  return sameScope && previous && !previous.offline ? previous : incoming;
+}
+
+/** Offline results are incomplete diagnostics, not confirmed active warning counts. */
+export function verifiedStatus(report: StaleReport | null): StaleReport | null {
+  return report && !report.offline ? report : null;
+}
+
+export const VERIFIED_STATUS_RECHECK_GRACE_MS = 60_000;
+export interface VerifiedStatusSnapshot { city: string; scope: string; checkedAt: number; report: StaleReport }
+type StatusStorage = Pick<Storage, "getItem" | "setItem">;
+const snapshotKey = (city: string) => `thermalis:heat:verified-status:v1:${city}`;
+
+export function readVerifiedStatusSnapshot(storage: StatusStorage, city: string, scope: string, now = Date.now()): VerifiedStatusSnapshot | null {
+  try {
+    const raw = storage.getItem(snapshotKey(city));
+    if (!raw) return null;
+    const v = JSON.parse(raw) as VerifiedStatusSnapshot;
+    if (v.city !== city || v.scope !== scope || !Number.isFinite(v.checkedAt) || v.checkedAt <= 0 || v.checkedAt > now
+      || v.report?.offline !== false || !v.report?.checkpoints || typeof v.report.checkpoints !== "object") return null;
+    // The scope encodes the relevant immutable current entry identities; require the result to match them.
+    const rows = JSON.parse(scope) as [string, string | null, unknown][];
+    for (const [cp, current] of rows) {
+      if (!current) continue;
+      const results = cp === "CP00" ? [v.report.checkpoints.CP00] : v.report.checkpoints.CP01 ?? [];
+      if (!results.some(r => r?.entry_id === current && typeof r.stale === "boolean" && r.products && typeof r.products === "object")) return null;
+    }
+    return v;
+  } catch { return null; }
+}
+
+export function saveVerifiedStatusSnapshot(storage: StatusStorage, city: string, scope: string, report: StaleReport, checkedAt = Date.now()): VerifiedStatusSnapshot | null {
+  if (report.offline !== false) return null;
+  const snapshot = { city, scope, checkedAt, report };
+  try { storage.setItem(snapshotKey(city), JSON.stringify(snapshot)); } catch { /* quota/privacy: live state works without persistence */ }
+  return snapshot;
+}
+
+export function statusRecheckDelay(snapshot: VerifiedStatusSnapshot | null, manual: boolean, now = Date.now()): number {
+  return manual || !snapshot ? 0 : Math.max(0, VERIFIED_STATUS_RECHECK_GRACE_MS - (now - snapshot.checkedAt));
 }
 
 export function progressFraction(job: HeatJob | null): number | null {

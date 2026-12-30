@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { api, ApiError, errorKey } from "../api";
 import { EmptyState, StatusPill } from "../components/common";
 import {
-  checkpointState, checkpointStale, codeKey, ENTRY_STATES, JOB_STATES, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation,
+  checkpointState, checkpointStale, codeKey, ENTRY_STATES, JOB_STATES, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, mergePreliminaryStatus, verifiedStatus, readVerifiedStatusSnapshot, saveVerifiedStatusSnapshot, statusRecheckDelay,
   type HeatCheckpoint, type HeatJob, type HeatOverview, type HeatPlan, type HeatPresentation, type StaleReport,
 } from "./heatModel";
 
@@ -28,10 +28,15 @@ function StateIcon({ state }: { state: ReturnType<typeof checkpointState> }) {
 
 export function HeatWorkspace({ accent }: { accent: string }) {
   const { t, i18n } = useTranslation();
-  const lastRegistry = useRef<number | null>(null);
+  const lastScope = useRef<string | null>(null);
+  const loadSequence = useRef(0);
   const [overview, setOverview] = useState<HeatOverview | null>(null);
   const [stale, setStale] = useState<StaleReport | null>(null);
   const [onlineRefresh, setOnlineRefresh] = useState(0);
+  const [onlineChecking, setOnlineChecking] = useState(true);
+  const [onlineFailed, setOnlineFailed] = useState(false);
+  const [verifiedAt, setVerifiedAt] = useState<number | null>(null);
+  const [restoredSnapshot, setRestoredSnapshot] = useState(false);
   const [jobs, setJobs] = useState<HeatJob[]>([]);
   const [plan, setPlan] = useState<HeatPlan | null>(null);
   const [execution, setExecution] = useState<(typeof EXECUTIONS)[number]>("initial");
@@ -43,41 +48,72 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [presRun, setPresRun] = useState<string | null>(null);
   const [atlasSel, setAtlasSel] = useState("");
   const [atlasLocSel, setAtlasLocSel] = useState<"" | "tr" | "en">("");
-  const [cp01Atlas, setCp01Atlas] = useState<AtlasListing | null>(null);
+  const [cp01Atlas, setCp01Atlas] = useState<AtlasListing | null | undefined>(undefined);
   const [atlasReady, setAtlasReady] = useState(false);
   const [atlasAccepted, setAtlasAccepted] = useState(false);
   const onAtlas = useCallback((ready: boolean, accepted: boolean) => { setAtlasReady(ready); setAtlasAccepted(accepted); }, []);
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     try {
-      const [o, s, j, sess] = await Promise.all([
-        api.heatOverview(CITY), api.heatStale(CITY, true), api.heatJobs(CITY), api.session(),
+      const [o, j, sess] = await Promise.all([
+        api.heatOverview(CITY), api.heatJobs(CITY), api.session(),
       ]);
-      const changedRegistry = lastRegistry.current !== o.registry_version;
-      lastRegistry.current = o.registry_version;
-      setOverview(o); setStale(previous => !changedRegistry && previous && !previous.offline ? previous : s); setJobs(j.jobs); setCanWrite(sess.verification_allowed); setError(null);
+      if (sequence !== loadSequence.current) return;
+      const scope = heatStatusScope(o);
+      const sameScope = lastScope.current === scope;
+      lastScope.current = scope;
+      if (!sameScope) {
+        setCp01Atlas(undefined);
+        const snapshot = readVerifiedStatusSnapshot(window.sessionStorage, CITY, scope);
+        setOnlineChecking(true); setOnlineFailed(false);
+        setVerifiedAt(snapshot?.checkedAt ?? null); setRestoredSnapshot(!!snapshot);
+        setStale(snapshot?.report ?? null);
+      }
+      setOverview(o); setJobs(j.jobs); setCanWrite(sess.verification_allowed); setError(null);
+      // Preliminary diagnostics must never block hydration of an already verified snapshot.
+      if (!sameScope) void api.heatStale(CITY, true).then(s => {
+        if (lastScope.current === scope) setStale(previous => mergePreliminaryStatus(previous, s, true));
+      }).catch(() => {});
       const cp01 = o.checkpoints.find((c) => c.checkpoint === "CP01");
       const prod = cp01?.entries.filter((e) => e.production_mode === "production") ?? [];
       const run = prod.length ? prod[prod.length - 1].run_id : null;
       setPresRun(run);
-      setPresentation(run ? await api.heatPresentation(CITY, run) : null);
+      const pres = run ? await api.heatPresentation(CITY, run) : null;
+      if (sequence === loadSequence.current) setPresentation(pres);
     } catch (e) {
-      setError(errorKey(e));
+      if (sequence === loadSequence.current) setError(errorKey(e));
     }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
   // Fetch online DATA-dependent state separately so a slow catalogue query never blocks the first render.
+  const onlineScope = overview ? heatStatusScope(overview) : null;
   useEffect(() => {
-    if (!overview) return;
+    if (!onlineScope) return;
     let cancelled = false;
-    void api.heatStale(CITY, false).then(s => { if (!cancelled) setStale(s); }).catch(() => {});
+    setOnlineChecking(true); setOnlineFailed(false);
+    const cached = readVerifiedStatusSnapshot(window.sessionStorage, CITY, onlineScope);
+    const delay = statusRecheckDelay(cached, onlineRefresh > 0);
+    const timer = window.setTimeout(() => {
+      void api.heatStale(CITY, false).then(s => {
+        if (!cancelled) {
+          if (s.offline) setOnlineFailed(true);
+          else {
+            const checkedAt = Date.now();
+            saveVerifiedStatusSnapshot(window.sessionStorage, CITY, onlineScope, s, checkedAt);
+            setStale(s); setVerifiedAt(checkedAt); setRestoredSnapshot(false);
+          }
+          setOnlineChecking(false);
+        }
+      }).catch(() => { if (!cancelled) { setOnlineChecking(false); setOnlineFailed(true); } });
+    }, delay);
     const ac = new AbortController();
     void fetch(atlasUrl("CP01"), { credentials: "same-origin", cache: "no-store", signal: ac.signal })
       .then(r => { if (!r.ok) throw Error("atlas"); return r.json() as Promise<AtlasListing>; })
       .then(x => { if (!cancelled) setCp01Atlas(x); }).catch(() => { if (!cancelled) setCp01Atlas(null); });
-    return () => { cancelled = true; ac.abort(); };
-  }, [overview?.registry_version, onlineRefresh]);
+    return () => { cancelled = true; window.clearTimeout(timer); ac.abort(); };
+  }, [onlineScope, onlineRefresh]);
   const active = overview?.active_job ?? null;
   useEffect(() => {
     if (!active) return undefined;
@@ -112,10 +148,11 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const atlasItems = Array.from(new Set(atlasMaps.map((m) => m.item ?? "—")));
   const atlasMap = atlasMaps.find((m) => m.map_id === atlasSel) ?? null;
   const atlasLoc = i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en";
-  const currentStale = (c: HeatCheckpoint) => checkpointStale(c, stale);
-  const cpStale = (c: HeatCheckpoint) => splitLegacyPresentation(c, currentStale(c).current, cp01Atlas).active;
+  const currentStale = (c: HeatCheckpoint) => checkpointStale(c, verifiedStatus(stale));
+  const cpPresentationStatus = (c: HeatCheckpoint) => splitLegacyPresentation(c, currentStale(c).current, cp01Atlas);
+  const cpStale = (c: HeatCheckpoint) => cpPresentationStatus(c).active;
   const selectedStale = currentStale(cp);
-  const archivedPresentation = splitLegacyPresentation(cp, selectedStale.current, cp01Atlas).archived;
+  const archivedPresentation = cpPresentationStatus(cp).archived;
   const otherStale = selectedStale.other.filter((e) => staleProducts(e).length > 0);
   const fmtDate = (s: string | null | undefined) => (s ? new Date(s).toLocaleString(i18n.language === "tr" ? "tr-TR" : "en-GB") : "—");
 
@@ -125,13 +162,14 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       <div className="panel">
         <div className="panel-head">
           <h2 className="panel-title"><Flame size={20} aria-hidden /> {t("heat.title", { city: "İstanbul" })}</h2>
-          <button type="button" className="ghost-button" onClick={() => { setStale(null); setOnlineRefresh(n => n + 1); void load(); }}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
+          <button type="button" className="ghost-button" onClick={() => { if (!onlineChecking) { setOnlineChecking(true); setOnlineFailed(false); setOnlineRefresh(n => n + 1); } void load(); }}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
         </div>
         <p className="panel-lead">{t("heat.lead")}</p>
         <div className="chip-row">
           <span className="chip">{t("heat.registry_version", { version: overview.registry_version })}</span>
           <span className="chip">{t("heat.publication_not_authorized")}</span>
-          <span className="chip">{t(stale?.offline ? "heat.stale_offline" : "heat.stale_online")}</span>
+          <span className="chip">{t(onlineChecking ? (verifiedAt ? "heat.stale_rechecking" : "heat.stale_checking") : onlineFailed ? (verifiedStatus(stale) ? "heat.stale_last_verified" : "heat.stale_offline") : verifiedStatus(stale) ? "heat.stale_online" : "heat.stale_offline")}</span>
+          {verifiedAt && <span className="chip">{t("heat.stale_checked_at", { time: new Date(verifiedAt).toLocaleTimeString(i18n.language === "tr" ? "tr-TR" : "en-GB") })}</span>}
         </div>
       </div>
 
@@ -151,8 +189,10 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                       <td><strong>{c.checkpoint}</strong> <span className="muted small">{c.title}</span></td>
                       <td><span className="status-pill"><StateIcon state={st} /> {t(`heat.cp_state.${st}`)}</span></td>
                       <td>{sp.length ? <span className="badge badge-warn"><AlertTriangle size={12} aria-hidden /> {t("heat.stale_count", { count: sp.length })}</span>
-                        : currentStale(c).supported && c.current_entry && (!currentStale(c).current || currentStale(c).current?.stale == null)
-                          ? <span className="muted">{t("heat.stale_unknown")}</span>
+                        : cpPresentationStatus(c).pending.length > 0
+                          ? <span className="muted">-</span>
+                          : currentStale(c).supported && c.current_entry && (!currentStale(c).current || currentStale(c).current?.stale == null)
+                          ? <span className="muted">{t(onlineChecking ? "heat.stale_checking" : "heat.stale_unknown")}</span>
                           : <span className="muted">-</span>}</td>
                     </tr>
                   );
@@ -194,7 +234,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
               )}
               {ATLAS_CPS.includes(cp.checkpoint) && <p className="muted small">{t("heat.atlas_lifecycle_scope")}</p>}
               {selectedStale.supported && cp.current_entry && (!selectedStale.current || selectedStale.current.stale == null) &&
-                <p className="muted small">{t("heat.stale_unknown")}</p>}
+                <p className="muted small">{t(onlineChecking ? "heat.stale_checking" : "heat.stale_unknown")}</p>}
               {cpStale(cp).length > 0 && (
                 <>
                   <h4 className="small muted" style={{ marginTop: 18 }}>{t("heat.stale_reasons")}</h4>
@@ -206,7 +246,17 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   <p className="muted small">{t("heat.stale_note")}</p>
                 </>
               )}
-              {stale?.offline && <p className="muted small">{t("heat.stale_offline")}</p>}
+              {onlineChecking && <p className="muted small" role="status">{t(verifiedAt || restoredSnapshot ? "heat.stale_rechecking" : "heat.stale_checking")}</p>}
+              {onlineFailed && <p className="notice-warn">{t(verifiedStatus(stale) ? "heat.stale_last_verified" : "heat.stale_offline")}</p>}
+              {stale?.offline && (
+                <details style={{ marginTop: 18 }}>
+                  <summary className="small">{t("heat.stale_preliminary")}</summary>
+                  <p className="muted small">{t("heat.stale_offline")}</p>
+                  <ul className="heat-reasons">{staleProducts(checkpointStale(cp, stale).current).map(s => (
+                    <li key={s.product}><code>{s.product}</code> - {s.codes.map(c => t(codeKey("heat.stale_code", c, STALE_CODES))).join(", ")}</li>
+                  ))}</ul>
+                </details>
+              )}
               {selectedStale.current?.technical_revalidation && <p className="muted small">{t("heat.technical_revalidation")}</p>}
               {archivedPresentation.length > 0 && (
                 <details style={{ marginTop: 18 }}>

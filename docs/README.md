@@ -22,6 +22,10 @@ birbirlerinin konuşma geçmişine değil, **bu belgelere + canlı kataloğa** d
 | [analysis-lab/HEAT-CP04.md](analysis-lab/HEAT-CP04.md) | HEAT CP04 MODIS çok ölçekli LST: inceleme durumu ve sınırlar |
 | [analysis-lab/cartography/README.md](analysis-lab/cartography/README.md) | Scientific Cartographic Engine (SCE): ortak bilimsel pafta motoru, MapSpec, QA, kabul durumu |
 
+## 3D CITY ENGINE
+
+[city3d-engine.md](city3d-engine.md) — bağımsız, doğrulanmış model alıcısı ve yerel görüntüleme.
+
 ## Ayrıntılı DATA belgeleri (konu başına tek kaynak)
 
 | Belge | Konu |

@@ -195,6 +195,7 @@
     "data_root_note": "Proje şu veri kökünde oluşturulacak: {{path}}"
   },
   "errors": {
+    "city3d_asset_not_found": "Model varlığı bulunamadı veya doğrulanamadı.",
     "project_name_exists": "Bu adda bir proje zaten var.",
     "project_not_found": "Proje bulunamadı.",
     "data_root_not_absolute": "Tam bir klasör yolu girin (örn. D:\\THERMALIS_DATA).",
@@ -264,8 +265,14 @@
       "assessment_empty_body": "Bütünleşik değerlendirme, en az bir analiz modülü doğrulanmış sonuç ürettiğinde oluşturulabilecek."
     },
     "city3d": {
-      "empty_title": "Kent modeli henüz yüklenmedi",
-      "empty_body": "3B kent geometrisi, mahalle ve ilçe sınırları ve risk katmanları bu bileşen geliştirildiğinde burada görüntülenecek."
+      "empty_title": "Doğrulanmış kent modeli kurulmadı",
+      "empty_body": "Özel depodan tamamlanmış bir modeli veya doğrulanmış yerel ZIP paketini kurup listeyi yenileyin. Model geometrisi aktif analiz projesinden bağımsızdır.",
+      "subtitle": "Doğrulanmış yerel geometri · bilimsel risk sonuçlarından bağımsız",
+      "loading": "Doğrulanmış model listesi yükleniyor…",
+      "select_model": "Kurulu kent modeli ve sürümü",
+      "refresh": "Model listesini yenile",
+      "verified": "Doğrulanmış {{runtime}} · {{count}} varlık",
+      "viewer_title": "3B kent modeli: {{city}}"
     },
     "intelligence": {
       "empty_title": "Sorgulanacak sonuç yok",

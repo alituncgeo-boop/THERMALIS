@@ -1,4 +1,6 @@
 import { ArrowLeft, ArrowRight, Box, Layers, MessageSquare, Send, Sparkle } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { api, errorKey, type City3dModel } from "../api";
 import { useTranslation } from "react-i18next";
 import { Link, Navigate, useParams } from "react-router-dom";
 import { EmptyState, StatusPill } from "../components/common";
@@ -88,12 +90,59 @@ export function RiskPage() {
 
 export function City3dPage() {
   const { t } = useTranslation();
+  const { settings } = useApp();
+  const [models, setModels] = useState<City3dModel[]>([]);
+  const [selected, setSelected] = useState("");
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await api.city3dModels();
+      setModels(result.models);
+      setSelected(previous => result.models.some(m => m.city + "/" + m.release === previous)
+        ? previous : result.models.length ? result.models[0].city + "/" + result.models[0].release : "");
+    } catch (err) {
+      setError(errorKey(err));
+      setModels([]);
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  useEffect(() => { void load(); }, [load, settings?.data_root]);
+  const model = models.find(m => m.city + "/" + m.release === selected);
+  const viewer = model?.viewer_url.startsWith("/api/city3d/v1/viewer/") && !model.viewer_url.includes("..")
+    ? model.viewer_url : null;
   return (
     <RequireProject>
-      <PageHeader lead="THERMALIS" accent="3D CITY ENGINE" />
-      <div className="panel panel-tall">
-        <EmptyState icon={Box} accent="var(--c-city3d)" title={t("pages.city3d.empty_title")} body={t("pages.city3d.empty_body")} />
+      <PageHeader lead="THERMALIS" accent="3D CITY ENGINE" subtitle={t("pages.city3d.subtitle")} />
+      <div className="panel city3d-controls">
+        {error && <p role="alert" className="form-error">{t(error)}</p>}
+        {busy && <p role="status" className="muted">{t("pages.city3d.loading")}</p>}
+        {models.length > 0 && (
+          <label className="field">
+            <span>{t("pages.city3d.select_model")}</span>
+            <select value={selected} onChange={e => setSelected(e.target.value)}>
+              {models.map(m => <option key={m.city + "/" + m.release} value={m.city + "/" + m.release}>{m.city} · {m.release}</option>)}
+            </select>
+          </label>
+        )}
+        <button type="button" className="ghost-button" disabled={busy} onClick={() => void load()}>
+          {t("pages.city3d.refresh")}
+        </button>
+        {model && <p className="muted small">{t("pages.city3d.verified", { runtime: model.runtime, count: model.asset_count })}</p>}
       </div>
+      {viewer && model ? (
+        <div className="panel city3d-viewport">
+          <iframe key={viewer} src={viewer} title={t("pages.city3d.viewer_title", { city: model.city })} allowFullScreen />
+        </div>
+      ) : !busy && !error ? (
+        <div className="panel panel-tall">
+          <EmptyState icon={Box} accent="var(--c-city3d)" title={t("pages.city3d.empty_title")} body={t("pages.city3d.empty_body")} />
+          <code>pixi run city3d pull --city &lt;CITY&gt; --release &lt;RELEASE&gt;</code>
+        </div>
+      ) : null}
     </RequireProject>
   );
 }

@@ -195,6 +195,7 @@
     "data_root_note": "The project will be created in this data root: {{path}}"
   },
   "errors": {
+    "city3d_asset_not_found": "Model asset was not found or could not be verified.",
     "project_name_exists": "A project with this name already exists.",
     "project_not_found": "Project not found.",
     "data_root_not_absolute": "Enter a full folder path (e.g. D:\\THERMALIS_DATA).",
@@ -264,8 +265,14 @@
       "assessment_empty_body": "An integrated assessment can be generated once at least one analysis module produces validated results."
     },
     "city3d": {
-      "empty_title": "City model not loaded yet",
-      "empty_body": "3D city geometry, neighborhood and district boundaries and risk layers will be displayed here once this component is developed."
+      "empty_title": "No verified city model installed",
+      "empty_body": "Install a committed model from private storage or a verified local ZIP, then refresh. Model geometry is independent of the active analysis project.",
+      "subtitle": "Verified local geometry · independent of scientific risk results",
+      "loading": "Loading verified model inventory…",
+      "select_model": "Installed city model and release",
+      "refresh": "Refresh model list",
+      "verified": "Verified {{runtime}} · {{count}} assets",
+      "viewer_title": "3D city model: {{city}}"
     },
     "intelligence": {
       "empty_title": "No results to query",

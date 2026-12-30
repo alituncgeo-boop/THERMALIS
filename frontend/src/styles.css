@@ -702,6 +702,13 @@ th.num .sort-button { justify-content: flex-end; width: 100%; }
 .derived-raw { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }.derived-table th, .derived-table td { white-space: nowrap; }
 .derived-detail-head .group-title .cell-muted { text-transform: none; letter-spacing: 0; }
 
+/* The local 3D renderer stays independent of analysis result presentation. */
+.city3d-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.city3d-controls .field { flex: 1; min-width: min(100%, 320px); }
+.city3d-controls .small { flex-basis: 100%; margin: 0; }
+.city3d-viewport { padding: 0; overflow: hidden; }
+.city3d-viewport iframe { display: block; width: 100%; height: clamp(560px, 75vh, 1200px); border: 0; }
+
 .atlas-grid { list-style: none; margin: 12px 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
 .atlas-grid button { width: 100%; padding: 6px; cursor: zoom-in; text-align: left; font: inherit; color: inherit; background: none; border: 1px solid rgba(127,127,127,0.35); border-radius: 8px; }
 .atlas-grid img { display: block; width: 100%; height: auto; }

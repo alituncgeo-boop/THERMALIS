@@ -81,6 +81,24 @@ describe("legacy atlas separation", () => {
     expect(parts.archived).toEqual([{ product: "CP01.maps", codes: ["presentation_config_changed"] }]);
     expect(parts.active).toEqual([{ product: "CP01.maps", codes: ["upstream_stale"] }]);
   });
+  it("cached legacy presentation waits neutrally for Atlas without hiding upstream warnings", () => {
+    const waiting = splitLegacyPresentation(cp, ev, undefined);
+    expect(waiting.pending).toEqual([{ product: "CP01.maps", codes: ["presentation_config_changed"] }]);
+    expect(waiting.archived).toEqual([]);
+    expect(waiting.active).toEqual([{ product: "CP01.maps", codes: ["upstream_stale"] }]);
+    const confirmed = splitLegacyPresentation(cp, ev, atlas);
+    expect(confirmed.pending).toEqual([]);
+    expect(confirmed.archived).toEqual(waiting.pending);
+    const failed = splitLegacyPresentation(cp, ev, null);
+    expect(failed.pending).toEqual([]);
+    expect(failed.active).toEqual(staleProducts(ev));
+    const onlyLegacy = { ...ev, products: { "CP01.maps": { stale:true, unverifiable:[], reasons: [{ product:"CP01.maps", code:"presentation_config_changed", detail:null }] } } };
+    expect(splitLegacyPresentation(cp, onlyLegacy, undefined).active).toEqual([]);
+    expect(splitLegacyPresentation(cp, onlyLegacy, atlas).active).toEqual([]);
+    const unverifiable = { ...onlyLegacy, products: { "CP01.maps": { ...onlyLegacy.products["CP01.maps"], unverifiable: ["source"] } } };
+    expect(splitLegacyPresentation(cp, unverifiable, undefined).active).toEqual(staleProducts(unverifiable));
+    expect(splitLegacyPresentation(cp, unverifiable, atlas).active).toEqual(staleProducts(unverifiable));
+  });
   it("fails closed when no verified exact release, item count or presentation identity", () => {
     for (const x of [null, { ...atlas, items: atlas.items.slice(1) }, { ...atlas, release: { ...atlas.release, release_id: "new" } }]) {
       expect(splitLegacyPresentation(cp, ev, x).archived).toEqual([]);

@@ -48,7 +48,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [presRun, setPresRun] = useState<string | null>(null);
   const [atlasSel, setAtlasSel] = useState("");
   const [atlasLocSel, setAtlasLocSel] = useState<"" | "tr" | "en">("");
-  const [cp01Atlas, setCp01Atlas] = useState<AtlasListing | null>(null);
+  const [cp01Atlas, setCp01Atlas] = useState<AtlasListing | null | undefined>(undefined);
   const [atlasReady, setAtlasReady] = useState(false);
   const [atlasAccepted, setAtlasAccepted] = useState(false);
   const onAtlas = useCallback((ready: boolean, accepted: boolean) => { setAtlasReady(ready); setAtlasAccepted(accepted); }, []);
@@ -64,6 +64,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       const sameScope = lastScope.current === scope;
       lastScope.current = scope;
       if (!sameScope) {
+        setCp01Atlas(undefined);
         const snapshot = readVerifiedStatusSnapshot(window.sessionStorage, CITY, scope);
         setOnlineChecking(true); setOnlineFailed(false);
         setVerifiedAt(snapshot?.checkedAt ?? null); setRestoredSnapshot(!!snapshot);
@@ -148,9 +149,10 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const atlasMap = atlasMaps.find((m) => m.map_id === atlasSel) ?? null;
   const atlasLoc = i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en";
   const currentStale = (c: HeatCheckpoint) => checkpointStale(c, verifiedStatus(stale));
-  const cpStale = (c: HeatCheckpoint) => splitLegacyPresentation(c, currentStale(c).current, cp01Atlas).active;
+  const cpPresentationStatus = (c: HeatCheckpoint) => splitLegacyPresentation(c, currentStale(c).current, cp01Atlas);
+  const cpStale = (c: HeatCheckpoint) => cpPresentationStatus(c).active;
   const selectedStale = currentStale(cp);
-  const archivedPresentation = splitLegacyPresentation(cp, selectedStale.current, cp01Atlas).archived;
+  const archivedPresentation = cpPresentationStatus(cp).archived;
   const otherStale = selectedStale.other.filter((e) => staleProducts(e).length > 0);
   const fmtDate = (s: string | null | undefined) => (s ? new Date(s).toLocaleString(i18n.language === "tr" ? "tr-TR" : "en-GB") : "—");
 
@@ -187,7 +189,9 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                       <td><strong>{c.checkpoint}</strong> <span className="muted small">{c.title}</span></td>
                       <td><span className="status-pill"><StateIcon state={st} /> {t(`heat.cp_state.${st}`)}</span></td>
                       <td>{sp.length ? <span className="badge badge-warn"><AlertTriangle size={12} aria-hidden /> {t("heat.stale_count", { count: sp.length })}</span>
-                        : currentStale(c).supported && c.current_entry && (!currentStale(c).current || currentStale(c).current?.stale == null)
+                        : cpPresentationStatus(c).pending.length > 0
+                          ? <span className="muted">-</span>
+                          : currentStale(c).supported && c.current_entry && (!currentStale(c).current || currentStale(c).current?.stale == null)
                           ? <span className="muted">{t(onlineChecking ? "heat.stale_checking" : "heat.stale_unknown")}</span>
                           : <span className="muted">-</span>}</td>
                     </tr>

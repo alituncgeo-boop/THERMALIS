@@ -161,24 +161,28 @@ export function checkpointStale(cp: HeatCheckpoint, report: StaleReport | null) 
 /** The explicitly verified rev4 annual atlas is not the old 80-sheet presentation.
  * Only the legacy presentation configuration reason moves to history; upstream and other reasons remain active.
  */
-export function splitLegacyPresentation(cp: HeatCheckpoint, ev: StaleEval | undefined, atlas: AtlasListing | null) {
+export function splitLegacyPresentation(cp: HeatCheckpoint, ev: StaleEval | undefined, atlas: AtlasListing | null | undefined) {
   const active = staleProducts(ev);
   const archived: { product: string; codes: string[] }[] = [];
+  const pending: { product: string; codes: string[] }[] = [];
   const old = cp.entries.find(e => e.entry_id === cp.current_entry);
-  const verified = cp.checkpoint === "CP01" && ev?.entry_id === "CP01:cp01-20261208T131212Z-b94a6d"
+  const exactLegacy = cp.checkpoint === "CP01" && ev?.entry_id === "CP01:cp01-20261208T131212Z-b94a6d"
     && old?.origin?.presentation_id === "pres-bd504ca490187bcb"
-    && atlas?.checkpoint === "CP01" && atlas.items.length === 14
+    && ev.products["CP01.maps"]?.unverifiable.length === 0;
+  const verified = exactLegacy && atlas?.checkpoint === "CP01" && atlas.items.length === 14
     && atlas.release?.dataset_id === "THERMALIS_DERIVED/HEAT_CP01_04/ISTANBUL"
     && atlas.release?.release_id === "581ca10848f3dcaf06e98e8829dcfbb47e4c805604581dde5ff954bea738b145"
     && atlas.release?.version === "4.0.0" && atlas.release?.status === "authorized_current"
     && atlas.release?.acceptance === "accepted_with_limitations";
-  if (!verified) return { active, archived };
+  // undefined: independent Atlas listing pending. null: failed/unavailable; real reason remains active.
+  // Only the exact legacy presentation configuration reason can be held pending; every other warning remains visible.
+  if (!verified && !(exactLegacy && atlas === undefined)) return { active, archived, pending };
   const m = active.find(x => x.product === "CP01.maps");
   if (m?.codes.includes("presentation_config_changed")) {
-    archived.push({ product: m.product, codes: ["presentation_config_changed"] });
+    (verified ? archived : pending).push({ product: m.product, codes: ["presentation_config_changed"] });
     m.codes = m.codes.filter(c => c !== "presentation_config_changed");
   }
-  return { active: active.filter(x => x.codes.length), archived };
+  return { active: active.filter(x => x.codes.length), archived, pending };
 }
 
 /** Only CP00/CP01 registry identities influence their online report; unrelated checkpoint writes do not. */

@@ -1,15 +1,16 @@
 import Cp03View from "./Cp03View";
 import Cp04Review from "./Cp04Review";
 import AtlasGallery from "./AtlasGallery";
+import { atlasUrl, type AtlasListing } from "./atlasModel";
 import ReleaseArchive, { SingleFigure } from "./ReleaseArchive";
 import { mapLabel, type ReleaseCategory } from "./releaseModel";
 import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Flame, Lock, Map as MapIcon, PlayCircle, RefreshCw, XCircle } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { api, ApiError, errorKey } from "../api";
 import { EmptyState, StatusPill } from "../components/common";
 import {
-  checkpointState, codeKey, ENTRY_STATES, JOB_STATES, progressFraction, STALE_CODES, staleProducts,
+  checkpointState, checkpointStale, codeKey, ENTRY_STATES, JOB_STATES, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation,
   type HeatCheckpoint, type HeatJob, type HeatOverview, type HeatPlan, type HeatPresentation, type StaleReport,
 } from "./heatModel";
 
@@ -27,6 +28,7 @@ function StateIcon({ state }: { state: ReturnType<typeof checkpointState> }) {
 
 export function HeatWorkspace({ accent }: { accent: string }) {
   const { t, i18n } = useTranslation();
+  const lastRegistry = useRef<number | null>(null);
   const [overview, setOverview] = useState<HeatOverview | null>(null);
   const [stale, setStale] = useState<StaleReport | null>(null);
   const [jobs, setJobs] = useState<HeatJob[]>([]);
@@ -40,6 +42,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [presRun, setPresRun] = useState<string | null>(null);
   const [atlasSel, setAtlasSel] = useState("");
   const [atlasLocSel, setAtlasLocSel] = useState<"" | "tr" | "en">("");
+  const [cp01Atlas, setCp01Atlas] = useState<AtlasListing | null>(null);
   const [atlasReady, setAtlasReady] = useState(false);
   const [atlasAccepted, setAtlasAccepted] = useState(false);
   const onAtlas = useCallback((ready: boolean, accepted: boolean) => { setAtlasReady(ready); setAtlasAccepted(accepted); }, []);
@@ -49,7 +52,9 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       const [o, s, j, sess] = await Promise.all([
         api.heatOverview(CITY), api.heatStale(CITY, true), api.heatJobs(CITY), api.session(),
       ]);
-      setOverview(o); setStale(s); setJobs(j.jobs); setCanWrite(sess.verification_allowed); setError(null);
+      const changedRegistry = lastRegistry.current !== o.registry_version;
+      lastRegistry.current = o.registry_version;
+      setOverview(o); setStale(previous => !changedRegistry && previous && !previous.offline ? previous : s); setJobs(j.jobs); setCanWrite(sess.verification_allowed); setError(null);
       const cp01 = o.checkpoints.find((c) => c.checkpoint === "CP01");
       const prod = cp01?.entries.filter((e) => e.production_mode === "production") ?? [];
       const run = prod.length ? prod[prod.length - 1].run_id : null;
@@ -61,6 +66,17 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+  // Fetch online DATA-dependent state separately so a slow catalogue query never blocks the first render.
+  useEffect(() => {
+    if (!overview) return;
+    let cancelled = false;
+    void api.heatStale(CITY, false).then(s => { if (!cancelled) setStale(s); }).catch(() => {});
+    const ac = new AbortController();
+    void fetch(atlasUrl("CP01"), { credentials: "same-origin", cache: "no-store", signal: ac.signal })
+      .then(r => { if (!r.ok) throw Error("atlas"); return r.json() as Promise<AtlasListing>; })
+      .then(x => { if (!cancelled) setCp01Atlas(x); }).catch(() => { if (!cancelled) setCp01Atlas(null); });
+    return () => { cancelled = true; ac.abort(); };
+  }, [overview?.registry_version]);
   const active = overview?.active_job ?? null;
   useEffect(() => {
     if (!active) return undefined;
@@ -95,9 +111,11 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const atlasItems = Array.from(new Set(atlasMaps.map((m) => m.item ?? "—")));
   const atlasMap = atlasMaps.find((m) => m.map_id === atlasSel) ?? null;
   const atlasLoc = i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en";
-  const cpStale = (c: HeatCheckpoint) =>
-    c.checkpoint === "CP00" ? staleProducts(stale?.checkpoints.CP00)
-      : c.checkpoint === "CP01" ? (stale?.checkpoints.CP01 ?? []).flatMap((x) => staleProducts(x)) : [];
+  const currentStale = (c: HeatCheckpoint) => checkpointStale(c, stale);
+  const cpStale = (c: HeatCheckpoint) => splitLegacyPresentation(c, currentStale(c).current, cp01Atlas).active;
+  const selectedStale = currentStale(cp);
+  const archivedPresentation = splitLegacyPresentation(cp, selectedStale.current, cp01Atlas).archived;
+  const otherStale = selectedStale.other.filter((e) => staleProducts(e).length > 0);
   const fmtDate = (s: string | null | undefined) => (s ? new Date(s).toLocaleString(i18n.language === "tr" ? "tr-TR" : "en-GB") : "—");
 
   return (
@@ -131,7 +149,10 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                       onClick={() => setSelected(c.checkpoint)} onKeyDown={(e) => { if (e.key === "Enter") setSelected(c.checkpoint); }}>
                       <td><strong>{c.checkpoint}</strong> <span className="muted small">{c.title}</span></td>
                       <td><span className="status-pill"><StateIcon state={st} /> {t(`heat.cp_state.${st}`)}</span></td>
-                      <td>{sp.length ? <span className="badge badge-warn"><AlertTriangle size={12} aria-hidden /> {t("heat.stale_count", { count: sp.length })}</span> : <span className="muted">—</span>}</td>
+                      <td>{sp.length ? <span className="badge badge-warn"><AlertTriangle size={12} aria-hidden /> {t("heat.stale_count", { count: sp.length })}</span>
+                        : currentStale(c).supported && c.current_entry && (!currentStale(c).current || currentStale(c).current?.stale == null)
+                          ? <span className="muted">{t("heat.stale_unknown")}</span>
+                          : <span className="muted">-</span>}</td>
                     </tr>
                   );
                 })}
@@ -170,6 +191,9 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   </tbody>
                 </table>
               )}
+              {ATLAS_CPS.includes(cp.checkpoint) && <p className="muted small">{t("heat.atlas_lifecycle_scope")}</p>}
+              {selectedStale.supported && cp.current_entry && (!selectedStale.current || selectedStale.current.stale == null) &&
+                <p className="muted small">{t("heat.stale_unknown")}</p>}
               {cpStale(cp).length > 0 && (
                 <>
                   <h4 className="small muted" style={{ marginTop: 18 }}>{t("heat.stale_reasons")}</h4>
@@ -180,6 +204,33 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   </ul>
                   <p className="muted small">{t("heat.stale_note")}</p>
                 </>
+              )}
+              {stale?.offline && <p className="muted small">{t("heat.stale_offline")}</p>}
+              {selectedStale.current?.technical_revalidation && <p className="muted small">{t("heat.technical_revalidation")}</p>}
+              {archivedPresentation.length > 0 && (
+                <details style={{ marginTop: 18 }}>
+                  <summary className="small">{t("heat.legacy_presentation_history")}</summary>
+                  <p className="muted small">{t("heat.legacy_presentation_note")}</p>
+                  <ul className="heat-reasons">{archivedPresentation.map(s => (
+                    <li key={s.product}><code>{s.product}</code> - {s.codes.map(c => t(codeKey("heat.stale_code", c, STALE_CODES))).join(", ")}</li>
+                  ))}</ul>
+                </details>
+              )}
+              {otherStale.length > 0 && (
+                <details style={{ marginTop: 18 }}>
+                  <summary className="small">{t("heat.other_stale_title", { count: otherStale.length })}</summary>
+                  <p className="muted small">{t("heat.other_stale_note")}</p>
+                  {otherStale.map((e) => (
+                    <div key={e.entry_id}>
+                      <h5 className="small"><code>{e.entry_id}</code>{e.state ? " / " + t(codeKey("heat.entry_state", e.state, ENTRY_STATES)) : ""}</h5>
+                      <ul className="heat-reasons">
+                        {staleProducts(e).map((s) => (
+                          <li key={s.product}><code>{s.product}</code> - {s.codes.map((c) => t(codeKey("heat.stale_code", c, STALE_CODES))).join(", ")}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </details>
               )}
             </>
           )}

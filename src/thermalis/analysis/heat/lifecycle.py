@@ -82,7 +82,13 @@ def stale_of_entry(analysis_root: Path, city_id: str, entry: dict[str, Any], *, 
     """Bir kayıt girdisinin güncel bayatlık değerlendirmesi (salt okuma; kaydı değiştirmez)."""
     b = entry.get("basis") or {}
     if entry["checkpoint"] == "CP00":
-        return evaluate(b, B.cp00_current(b, city_id=city_id, source=source))
+        from .technical_revalidation import effective_basis
+        cur = B.cp00_current(b, city_id=city_id, source=source)
+        effective, attestation = effective_basis(analysis_root, city_id, entry, cur)
+        result = evaluate(effective, cur)
+        if attestation:
+            result["technical_revalidation"] = {"record_sha256": attestation, "scope": "crs_grid_compatibility_only"}
+        return result
     if entry["checkpoint"] == "CP01":
         cp00 = accepted_cp00(analysis_root, city_id)
         if cp00_eval is None:

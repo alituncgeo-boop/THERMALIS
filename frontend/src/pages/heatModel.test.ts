@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkpointState, codeKey, progressFraction, STALE_CODES, staleProducts, type HeatCheckpoint } from "./heatModel";
+import { checkpointState, checkpointStale, codeKey, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, type HeatCheckpoint, type StaleEval, type StaleReport } from "./heatModel";
 
 const base: HeatCheckpoint = {
   checkpoint: "CP01", status: "implemented", title: "t", line: "main", prerequisites: ["CP00"],
@@ -35,6 +35,24 @@ describe("heatModel", () => {
     } });
     expect(r).toEqual([{ product: "CP00.crs_registry", codes: ["owner_decision_changed"] }]);
   });
+  it("non-current stale runs are not counted against the current acceptance; reasons remain available", () => {
+    const staleEval = (entry_id: string, product: string, code: string): StaleEval => ({
+      entry_id, stale: true, products: { [product]: { stale: true, reasons: [{ product, code, detail: null }], unverifiable: [] } },
+    });
+    const old = staleEval("old", "CP01.scene_lst", "method_implementation_changed");
+    const cur = staleEval("current", "CP01.maps", "presentation_config_changed");
+    const cp00 = staleEval("cp00", "CP00.crs_registry", "owner_decision_changed");
+    const report: StaleReport = { offline: true, checkpoints: { CP00: cp00, CP01: [old, cur] } };
+    const cp = { ...base, current_entry: "current", entries: [entry("old", "technically_validated"), entry("current", "accepted_with_limitations")] };
+    const e = checkpointStale(cp, report);
+    expect(staleProducts(e.current)).toEqual([{ product: "CP01.maps", codes: ["presentation_config_changed"] }]);
+    expect(e.other).toEqual([old]);
+    expect(staleProducts(e.other[0])).toHaveLength(1);
+    expect(checkpointStale({ ...cp, checkpoint: "CP00", current_entry: "cp00" }, report).current).toEqual(cp00);
+    expect(checkpointStale({ ...cp, current_entry: "unavailable" }, report).current).toBeUndefined();
+    expect(checkpointStale({ ...cp, current_entry: null }, report).other).toEqual([old, cur]);
+    expect(checkpointStale({ ...cp, checkpoint: "CP03" }, report).supported).toBe(false);
+  });
   it("bilinmeyen kod genel anahtara düşer", () => {
     expect(codeKey("heat.stale_code", "owner_decision_changed", STALE_CODES)).toBe("heat.stale_code.owner_decision_changed");
     expect(codeKey("heat.stale_code", "nope", STALE_CODES)).toBe("heat.stale_code.unknown");
@@ -43,5 +61,31 @@ describe("heatModel", () => {
     expect(progressFraction(null)).toBeNull();
     expect(progressFraction({ job_id: "j", checkpoint: "CP01", kind: "k", state: "running", created_at: "", started_at: null,
       finished_at: null, error: null, progress: { done: 40, total: 80 } })).toBe(0.5);
+  });
+});
+
+describe("legacy atlas separation", () => {
+  const id = "CP01:cp01-20261208T131212Z-b94a6d";
+  const cp = { ...base, current_entry: id, entries: [{ ...entry(id, "accepted_with_limitations"),
+    origin: { kind: "run", presentation_id: "pres-bd504ca490187bcb" } }] };
+  const ev: StaleEval = { entry_id: id, stale: true, products: { "CP01.maps": {
+    stale: true, unverifiable: [], reasons: ["presentation_config_changed", "upstream_stale"].map(code =>
+      ({ product: "CP01.maps", code, detail: null })) } } };
+  const atlas = { checkpoint: "CP01", items: Array.from({length:14}, (_, i) => ({
+      id: String(i), slug: String(i), title_tr: "", title_en: "", qa_status: "PASS", acceptance: "accepted_with_limitations"
+    })), qa: null, release: { dataset_id: "THERMALIS_DERIVED/HEAT_CP01_04/ISTANBUL", version: "4.0.0",
+      release_id: "581ca10848f3dcaf06e98e8829dcfbb47e4c805604581dde5ff954bea738b145",
+      status: "authorized_current", access_class: "RESTRICTED", committed_at: "", acceptance: "accepted_with_limitations" } };
+  it("archives only legacy presentation config and keeps genuine upstream reasons", () => {
+    const parts = splitLegacyPresentation(cp, ev, atlas);
+    expect(parts.archived).toEqual([{ product: "CP01.maps", codes: ["presentation_config_changed"] }]);
+    expect(parts.active).toEqual([{ product: "CP01.maps", codes: ["upstream_stale"] }]);
+  });
+  it("fails closed when no verified exact release, item count or presentation identity", () => {
+    for (const x of [null, { ...atlas, items: atlas.items.slice(1) }, { ...atlas, release: { ...atlas.release, release_id: "new" } }]) {
+      expect(splitLegacyPresentation(cp, ev, x).archived).toEqual([]);
+      expect(splitLegacyPresentation(cp, ev, x).active).toEqual(staleProducts(ev));
+    }
+    expect(splitLegacyPresentation({ ...cp, entries: [entry(id, "accepted_with_limitations")] }, ev, atlas).archived).toEqual([]);
   });
 });

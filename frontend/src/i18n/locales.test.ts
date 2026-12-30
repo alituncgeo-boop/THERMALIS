@@ -22,6 +22,11 @@ describe("çeviri dosyaları / locale files", () => {
     expect(Object.keys(trFlat).sort()).toEqual(Object.keys(enFlat).sort());
   });
 
+  it("Turkish UI uses revalidation wording, not the old colloquial staleness term", () => {
+    for (const [key, value] of Object.entries(trFlat)) {
+      expect(value.toLocaleLowerCase("tr-TR"), key).not.toContain("bayat");
+    }
+  });
   it("boş çeviri yok", () => {
     for (const [key, value] of [...Object.entries(trFlat), ...Object.entries(enFlat)]) {
       expect(value.trim(), key).not.toBe("");

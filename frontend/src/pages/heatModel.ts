@@ -1,3 +1,5 @@
+import type { AtlasListing } from "./atlasModel";
+
 /** HEAT çalışma alanı: API tipleri + saf yardımcılar (testli). Sayı/sonuç üretilmez; yalnız sunucu kaydı gösterilir. */
 
 export interface HeatEntry {
@@ -50,6 +52,7 @@ export interface StaleEval {
   stale: boolean | null;
   products: Record<string, StaleProduct>;
   error?: string;
+  technical_revalidation?: { record_sha256: string; scope: string };
 }
 
 export interface StaleReport {
@@ -139,6 +142,43 @@ export function staleProducts(ev: StaleEval | undefined): { product: string; cod
     .filter(([, p]) => p.reasons.length > 0)
     .map(([product, p]) => ({ product, codes: [...new Set(p.reasons.map((r) => r.code))].sort() }))
     .sort((a, b) => a.product.localeCompare(b.product));
+}
+
+/** Keep current acceptance separate from evaluated non-current runs.
+ * A separately published atlas is not this registry entry; missing evaluation is unknown.
+ */
+export function checkpointStale(cp: HeatCheckpoint, report: StaleReport | null) {
+  const evaluations: StaleEval[] = cp.checkpoint === "CP00"
+    ? report?.checkpoints.CP00 ? [report.checkpoints.CP00] : []
+    : cp.checkpoint === "CP01" ? report?.checkpoints.CP01 ?? [] : [];
+  return {
+    current: evaluations.find((e) => e.entry_id === cp.current_entry),
+    other: evaluations.filter((e) => e.entry_id !== cp.current_entry),
+    supported: cp.checkpoint === "CP00" || cp.checkpoint === "CP01",
+  };
+}
+
+/** The explicitly verified rev4 annual atlas is not the old 80-sheet presentation.
+ * Only the legacy presentation configuration reason moves to history; upstream and other reasons remain active.
+ */
+export function splitLegacyPresentation(cp: HeatCheckpoint, ev: StaleEval | undefined, atlas: AtlasListing | null) {
+  const active = staleProducts(ev);
+  const archived: { product: string; codes: string[] }[] = [];
+  const old = cp.entries.find(e => e.entry_id === cp.current_entry);
+  const verified = cp.checkpoint === "CP01" && ev?.entry_id === "CP01:cp01-20261208T131212Z-b94a6d"
+    && old?.origin?.presentation_id === "pres-bd504ca490187bcb"
+    && atlas?.checkpoint === "CP01" && atlas.items.length === 14
+    && atlas.release?.dataset_id === "THERMALIS_DERIVED/HEAT_CP01_04/ISTANBUL"
+    && atlas.release?.release_id === "581ca10848f3dcaf06e98e8829dcfbb47e4c805604581dde5ff954bea738b145"
+    && atlas.release?.version === "4.0.0" && atlas.release?.status === "authorized_current"
+    && atlas.release?.acceptance === "accepted_with_limitations";
+  if (!verified) return { active, archived };
+  const m = active.find(x => x.product === "CP01.maps");
+  if (m?.codes.includes("presentation_config_changed")) {
+    archived.push({ product: m.product, codes: ["presentation_config_changed"] });
+    m.codes = m.codes.filter(c => c !== "presentation_config_changed");
+  }
+  return { active: active.filter(x => x.codes.length), archived };
 }
 
 export function progressFraction(job: HeatJob | null): number | null {

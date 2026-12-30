@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { atlasAccepted, atlasGroups, atlasRows, atlasUrl, type AtlasListing } from "./atlasModel";
 
@@ -101,7 +102,8 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
         </div>
       </details>
 
-      {item && open !== null && (
+      {/* Portal: içerik katmanı üst menünün altında kalır; görüntüleyici sayfanın tamamını örtmeli. */}
+      {item && open !== null && createPortal(
         <div role="dialog" aria-modal="true" aria-label={title(open)} className="atlas-viewer">
           <div className="atlas-toolbar">
             <strong>{title(open)}</strong>
@@ -120,7 +122,8 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
             <img src={atlasUrl(cp, item.id, "sheet", locale)} alt={title(open)} style={{ width: `${zoom * 100}%` }}
               onClick={() => setZoom(zoom === 1 ? 2 : 1)} />
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </section>
   );

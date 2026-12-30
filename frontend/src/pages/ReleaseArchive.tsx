@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   categoryKey, formatBytes, groupFigures, mapLabel, pickLocale, visibleCategories,
@@ -56,14 +57,16 @@ export function SingleFigure({ url, alt }: { url: string | null; alt: string }) 
         <img src={blob} alt={alt} style={{ maxWidth: "100%", display: "block" }} />
       </button>
       <p className="muted small">{t("heatrelease.enlarge_hint")}</p>
-      {zoom && (
+      {/* Portal: içerik katmanı üst menünün altında kalır. */}
+      {zoom && createPortal(
         <div role="dialog" aria-modal="true" aria-label={alt} onClick={() => setZoom(false)}
           style={{ position: "fixed", inset: 0, zIndex: 1000, background: "rgba(0,0,0,0.85)", overflow: "auto",
             display: "flex", alignItems: "flex-start", justifyContent: "center", padding: 16, cursor: "zoom-out" }}>
           <button type="button" className="ghost-button" onClick={() => setZoom(false)}
             style={{ position: "fixed", top: 12, right: 12 }}>{t("heatrelease.close")}</button>
           <img src={blob} alt={alt} style={{ maxWidth: "none", width: "min(2400px, 100%)", height: "auto" }} />
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

@@ -118,6 +118,7 @@ def test_authenticated_assets_and_relative_runtime(tmp_path, monkeypatch):
     doc = client.get(models[0]["viewer_url"])
     assert doc.status_code == 200 and doc.headers["cache-control"] == "private, no-store"
     assert "frame-ancestors 'self'" in doc.headers["content-security-policy"]
+    assert "script-src 'self' blob:" in doc.headers["content-security-policy"]
     assert client.get(url+"runtime/Cesium.js").status_code == 200
     assert client.get(url+"receipt.json").status_code == 404
     assert client.get(url+"..%2F..%2Fsecret").status_code == 404

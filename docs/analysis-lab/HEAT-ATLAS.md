@@ -14,3 +14,16 @@ Her checkpoint sayfası, o checkpoint'in bütün paftalarını küçük önizlem
 - `SCIENTIFIC_ATLAS_V1_SIGNED`: `SCIENTIFIC_ATLAS_V1` ile aynı yerleşim; yalnız il dışı ve iç su tonları koyudur, çünkü
   işaretli indeks paletinin sıfıra yakın rengi V1 tonlarından yeterince ayrılmıyordu. Durumu `proposed`.
 - Kapsaması %95 altındaki paftalar listede işaretlenir.
+
+## Kaynak ve kalite katmanları (revizyon 4)
+
+Paftalarda kullanılan kaynak, sonuç rasterından ayrı katmanlarda tutulur. Mevcut geçerli pikseller dolguyla değişmez.
+
+| Katman | Kodlar |
+|---|---|
+| `cp01/source_YYYY.tif` | 0 veri yok · 1 Landsat 8/9 bileşiği · 2 2018'de 180/032 ile değişen Landsat 8 · 3 boş hücrede Landsat 8/9 dolgusu · 4 boş hücrede Landsat 7 dolgusu |
+| `cp02/quality_{INDEX}_YYYY.tif` | 0 veri yok · 1 P1 · 2 P0 · 3 yeni Landsat 8/9 P1 · 4 yeni Landsat 8/9 P0 · 5 Landsat 7 ETM+ |
+
+- Dolgu gözlemleri yalnız sıkı kalite koşulunu geçenlerdir (ST_QA ≤5 K, buluta ≥0,5 km). ETM+ optikte `SR_ATMOS_OPACITY` ≤0,3 aranır.
+- CP03 “Tam Yaz” ürünleri Landsat 7 veya dolgu içermez; “Gözlenen Yaz” ürünleri betimseldir ve onların yerine geçmez.
+- CP02'deki Landsat 7 sınıfı sahip kabulü bekler; Landsat 8/9-yalnız rasterlar `cp02/l8only_*` olarak yanında durur.

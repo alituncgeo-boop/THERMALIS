@@ -1636,14 +1636,14 @@
     "col_coverage": "Geçerli alan (%)",
     "col_p0": "P0 tamamlayıcı (%)",
     "method": {
-      "CP01": "Her yaz (1 Haziran–31 Ağustos) için geçerli Q0 Landsat yüzey sıcaklığı gözlemleri aynı tarihte birleştirilir, sonra tarihlerin piksel medyanı alınır. Revizyon 3’te üç sahne (2014-08-02, 2018-06-01, 2018-08-29) gerekçeli olarak kabul dışıdır. 2018’e Landsat 8 180/032 (13 Ağustos) eklenmiştir; Landsat 7 (4 Temmuz) yalnız Landsat 8 gözlemi olmayan hücrelerde kullanılır. Bu kararlar sahip incelemesi bekliyor.",
-      "CP02": "Sahne bazında NDVI, NDMI ve MNDWI; yaz medyanı. P1 birincildir; bir pikselde yaz boyunca P1 gözlemi yoksa P0 tamamlayıcı kullanılır ve kalite katmanında işaretlenir.",
+      "CP01": "Her yaz (1 Haziran–31 Ağustos) için geçerli Q0 Landsat 8/9 yüzey sıcaklığı gözlemleri aynı tarihte birleştirilir, sonra tarihlerin piksel medyanı alınır. Üç sahne (2014-08-02, 2018-06-01, 2018-08-29) gerekçeli olarak kabul dışıdır. Yalnız boş kalan hücreler, daha sıkı kalite koşulunu geçen gerçek gözlemlerle tamamlanır: önce Landsat 8/9’un 180/032 karesi ve komşu yolu, o da yoksa Landsat 7 (2014, 2015, 2018). Mevcut geçerli pikseller değişmez; kaynak ayrı maskede tutulur.",
+      "CP02": "Sahne bazında NDVI, NDMI ve MNDWI; yaz medyanı. P1 birincildir; bir pikselde yaz boyunca P1 gözlemi yoksa P0 tamamlayıcı kullanılır. 2014, 2015 ve 2018’de Landsat 8 gözlemi hiç olmayan hücrelerde Landsat 7 ETM+ indeksi ayrı bir kalite sınıfıyla kullanılır; bu kural sahip incelemesi bekliyor.",
       "CP03": "İki ayrı ürün ailesi. “Tam Yaz”: onaylı CP03 kuralı (aylık medyan, Haz–Tem–Ağu tam yaz, en az 4/5, 8/14, 6/10 tam yaz). “Gözlenen Yaz”: yıllık gözlenen yaz medyanlarının yıllar eşit ağırlıklı betimsel medyanı.",
       "CP04": "MODIS 8 günlük bileşimler, hata sınıfı ≤2 K. Yaz içi medyan, sonra yazların medyanı; en az 6/11 pencere ve 10/14 yaz. Terra ve Aqua ayrı."
     },
     "limits": {
-      "CP01": "Yüzey sıcaklığıdır, hava sıcaklığı değildir. Landsat termal doğal çözünürlüğü yaklaşık 100 m’dir. Ay desteği yıllara göre eşit değildir (paftada yazılıdır); yıllar arası fark gözlem tarihini de yansıtır. 2018’de alanın %3,77’si tek tarihli Landsat 7 ölçümüdür; sensörler arası sapma düzeltilmemiştir. Eğilim veya nedensel sonuç değildir.",
-      "CP02": "P0 piksellerinde aerosol kalitesi daha belirsizdir. Bulut, gölge ve geçersiz ölçümler doldurulmaz. İl dışı ve iç su tonları indeks haritalarında daha koyudur.",
+      "CP01": "Yüzey sıcaklığıdır, hava sıcaklığı değildir. Landsat termal doğal çözünürlüğü yaklaşık 100 m’dir (ETM+ 60 m). Ay desteği yıllara göre eşit değildir (paftada yazılıdır); yıllar arası fark gözlem tarihini de yansıtır. Landsat 7 payı 2014’te %1,30, 2015’te %1,70, 2018’de %3,77’dir; sensörler arası sapma düzeltilmemiştir. Eğilim veya nedensel sonuç değildir.",
+      "CP02": "P0 piksellerinde aerosol kalitesi daha belirsizdir. Landsat 7 payı 2014’te yaklaşık %1,0, 2015’te %1,9, 2018’de %3,1’dir; bant aralıkları OLI’den farklıdır ve düzeltme uygulanmamıştır. Gerçek gözlemi olmayan hücreler boş kalır. İl dışı ve iç su tonları indeks haritalarında daha koyudur.",
       "CP03": "Gözlenen yaz medyanı tam Haz–Tem–Ağu temsili değildir. Tarihsel ve PROTECT tam yaz ürünlerinin kapsaması düşüktür. Anomali, eğilim veya P90 üretilmez.",
       "CP04": "Yaklaşık 1 km bölgesel bağlamdır; bina veya mahalle ayrıntısı ve sıralaması üretilemez. Gündüz−gece farkı günlük sıcaklık aralığı ya da insan maruziyeti değildir."
     },

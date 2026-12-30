@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 __all__ = ["register_heat_atlas"]
 
-ATLAS_DIR = "20261229_CP01_04_COVERAGE/rev3"      # revision under owner review; rc1 and rev2 stay beside it
+ATLAS_DIR = "20261229_CP01_04_COVERAGE/rev4"      # revision under owner review; earlier revisions stay beside it
 CHECKPOINTS = ("CP01", "CP02", "CP03", "CP04")
 MAP_ID = re.compile(r"heat-istanbul-cp0[1-4]-[a-z0-9-]{1,60}")
 BUNDLE = re.compile(r"(production|previews)/heat-istanbul-cp0[1-4]-[a-z0-9-]{1,60}/pres_[0-9a-f]{24}")

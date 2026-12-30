@@ -28,6 +28,7 @@ pasaportu: `/data/collection?id=<koleksiyon kimliği>`; katman ayrıntısı: `/d
                               "fallback": {"tr": "OpenAQ konumu {1}", "en": "OpenAQ location {1}"},
                               "lookup": {"document": "package/STATION_INVENTORY.csv", "key": "location_id", "value": "station_name", "group": 1}}],
       "variables": {"ST_B10": {"tr": "Yeryüzü Yüzey Sıcaklığı", "en": "Land Surface Temperature"}},
+      "places": {"<YER>": {"title": {"tr": "…", "en": "…"}, "variables": {"SR_B1": {"tr": "…", "en": "…"}}}},
       "limitations": [{"code": "…", "text": {"tr": "…", "en": "…"}, "source": "package/…"}]
     }
   }

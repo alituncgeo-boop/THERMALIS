@@ -121,6 +121,16 @@ def test_presentation_metadata_is_generic_and_overridable_without_code(populated
     assert cat["themes"][0]["id"] == "synthetic"
 
 
+def test_collections_of_one_family_can_carry_their_own_sensor_text() -> None:
+    pres = json.loads(C.DEFAULT_PRESENTATION.read_text(encoding="utf-8"))
+    oli, etm = (C._collection_presentation(pres, "HD02_LANDSAT_LST", p) for p in ("ISTANBUL_180031", "ISTANBUL_ETM_PLUS_DISTRICT_FILL"))
+    assert oli["title"]["en"] == "Landsat Surface Temperature" and "Blue (B2)" in oli["variables"]["SR_B2"]["en"]
+    assert "Landsat 7" in etm["title"]["en"] and "ETM+" in etm["summary"]["tr"]
+    assert "Blue (B1)" in etm["variables"]["SR_B1"]["en"] and "Near Infrared (B4)" in etm["variables"]["SR_B4"]["en"]
+    assert etm["theme"] == "climate" and etm["variables"]["QA_PIXEL"] == oli["variables"]["QA_PIXEL"]  # kalan metin aileden
+    assert C._collection_presentation(pres, "UNKNOWN", "X") == {}
+
+
 def test_api_exposes_metadata_only_and_respects_access_boundaries(populated, tmp_path: Path, monkeypatch) -> None:
     root, bundle_ds = populated
     client = _client(tmp_path, monkeypatch, root)

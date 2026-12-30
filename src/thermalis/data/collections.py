@@ -56,6 +56,14 @@ def presentation(data_root: Path) -> dict[str, Any]:
             "collections": {**base.get("collections", {}), **(extra.get("collections") or {})}}
 
 
+def _collection_presentation(pres: dict[str, Any], family: str, place: str) -> dict[str, Any]:
+    """Aile metni + varsa ``places.<YER>`` farkları (aynı ailede farklı algılayıcı: başlık, özet, bant adları)."""
+    base = pres["collections"].get(family) or {}
+    own = (base.get("places") or {}).get(place) or {}
+    merged = {k: {**(base.get(k) or {}), **own[k]} for k in ("components", "variables") if own.get(k)}
+    return {**base, **own, **merged}
+
+
 def _split(dataset_id: str) -> tuple[str, str, str]:
     parts = dataset_id.split("/")
     family = parts[1] if len(parts) > 1 else dataset_id
@@ -236,7 +244,7 @@ def _build_cached(root: str, _index_mtime: float, _pres_mtime: float) -> dict[st
         dv = next((v for v in vs if v["version"] == latest_ver), vs[-1])
         ver = dv["version"]
         family, place, city = _split(ds)
-        cp = pres["collections"].get(family) or {}
+        cp = _collection_presentation(pres, family, place)
         prof = profile.get((ds, ver)) or {}
         folder = Path(dv["record_dir"]) if dv.get("record_dir") else None
         record = {}
@@ -443,7 +451,7 @@ def collection_detail(data_root: Path, dataset_id: str) -> dict[str, Any]:
     sem_by = defaultdict(Counter)
     for r in sem_rows:
         sem_by[r["layer_dataset_id"]][r["status"]] += r["n"]
-    pres = presentation(data_root)["collections"].get(c["family"]) or {}
+    pres = _collection_presentation(presentation(data_root), c["family"], c["place"])
     components = []
     for comp in c["components"]:
         lrec = (record.get("layers") or {}).get(comp["name"]) or {}

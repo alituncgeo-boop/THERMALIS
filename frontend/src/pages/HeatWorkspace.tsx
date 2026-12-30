@@ -31,6 +31,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const lastRegistry = useRef<number | null>(null);
   const [overview, setOverview] = useState<HeatOverview | null>(null);
   const [stale, setStale] = useState<StaleReport | null>(null);
+  const [onlineRefresh, setOnlineRefresh] = useState(0);
   const [jobs, setJobs] = useState<HeatJob[]>([]);
   const [plan, setPlan] = useState<HeatPlan | null>(null);
   const [execution, setExecution] = useState<(typeof EXECUTIONS)[number]>("initial");
@@ -76,7 +77,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       .then(r => { if (!r.ok) throw Error("atlas"); return r.json() as Promise<AtlasListing>; })
       .then(x => { if (!cancelled) setCp01Atlas(x); }).catch(() => { if (!cancelled) setCp01Atlas(null); });
     return () => { cancelled = true; ac.abort(); };
-  }, [overview?.registry_version]);
+  }, [overview?.registry_version, onlineRefresh]);
   const active = overview?.active_job ?? null;
   useEffect(() => {
     if (!active) return undefined;
@@ -124,7 +125,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       <div className="panel">
         <div className="panel-head">
           <h2 className="panel-title"><Flame size={20} aria-hidden /> {t("heat.title", { city: "İstanbul" })}</h2>
-          <button type="button" className="ghost-button" onClick={() => void load()}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
+          <button type="button" className="ghost-button" onClick={() => { setStale(null); setOnlineRefresh(n => n + 1); void load(); }}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
         </div>
         <p className="panel-lead">{t("heat.lead")}</p>
         <div className="chip-row">

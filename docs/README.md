@@ -18,6 +18,8 @@ birbirlerinin konuşma geçmişine değil, **bu belgelere + canlı kataloğa** d
 | [analysis-lab/HEAT-CP01.md](analysis-lab/HEAT-CP01.md) | HEAT CP01 Landsat LST: yöntem, ön kayıtlı Q0/Q1/Q2 deneyi, çalıştırma, çıktı sözleşmesi, Kapı 1 |
 | [analysis-lab/EXECUTION.md](analysis-lab/EXECUTION.md) | Kalıcı yürütme mimarisi: checkpoint kaydı, kabul kaydı, ürün düzeyinde STALE, Initial/Update/Full/Resume, işler, sunum kaydı, tombstone, `/api/analysis/v1` |
 | [analysis-lab/HEAT-OD2-PROPOSAL.md](analysis-lab/HEAT-OD2-PROPOSAL.md) | OD-2 çözüm önerisi v1 (sahip onayı bekliyor): EPSG:5261 yolu, belirsizlik bütçesi, İstanbul kapsamı |
+| [analysis-lab/HEAT-ATLAS.md](analysis-lab/HEAT-ATLAS.md) | HEAT CP01–CP04 atlas görünümü: uç noktalar, revizyon seçimi, işaretli indeks stili |
+| [analysis-lab/HEAT-CP04.md](analysis-lab/HEAT-CP04.md) | HEAT CP04 MODIS çok ölçekli LST: inceleme durumu ve sınırlar |
 | [analysis-lab/cartography/README.md](analysis-lab/cartography/README.md) | Scientific Cartographic Engine (SCE): ortak bilimsel pafta motoru, MapSpec, QA, kabul durumu |
 
 ## 3D CITY ENGINE

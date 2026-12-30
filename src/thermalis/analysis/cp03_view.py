@@ -315,6 +315,26 @@ def _map(root: Path, map_id: str) -> bytes:
     return data
 
 
+def _map_spec(root: Path, map_id: str) -> dict:
+    """Seçilen TEK paftanın yayındaki MapSpec özeti (başlığın metrik/dönem/birim/ürün anlamı). Yalnız okuma."""
+    if not ID_RE.fullmatch(map_id):
+        raise _Fail(404, "map_not_found")
+    ctx = _context(root)
+    objs = _objects(ctx)
+    rel = next((r for r in sorted(objs) if MAP_RE.fullmatch(r) and _opaque(ctx["release_id"], r) == map_id), None)
+    if rel is None:
+        raise _Fail(404, "map_not_found")
+    slug = MAP_RE.fullmatch(rel).group(1)
+    spec_rel = f"archive_figures/{rel.split('/')[1]}/mapspecs/{slug}.json"
+    if spec_rel not in objs:
+        raise _Fail(404, "spec_unavailable")
+    spec = _json(ctx, objs, spec_rel, 2_000_000)
+    if _d(spec.get("identity")).get("map_id") != slug:
+        raise _Fail(502, "cp03_integrity")
+    from .heat_release_view import spec_summary
+    return {"map": slug, **spec_summary(spec)}
+
+
 def register_view(app: FastAPI, analysis_root: Callable[[], Path],
                   verification_channel: Callable[[Request], str | None],
                   error: Callable[[int, str], Exception]) -> None:
@@ -347,3 +367,8 @@ def register_view(app: FastAPI, analysis_root: Callable[[], Path],
         guard(request)
         data = run(lambda: _map(Path(analysis_root()), map_id))
         return Response(content=data, media_type="image/png", headers=HEADERS)
+
+    @app.get(base + "/maps/{map_id}/spec")
+    def cp03_map_spec(map_id: str, request: Request) -> Response:
+        guard(request)
+        return JSONResponse(run(lambda: _map_spec(Path(analysis_root()), map_id)), headers=HEADERS)

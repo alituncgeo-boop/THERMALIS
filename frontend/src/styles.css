@@ -701,3 +701,10 @@ th.num .sort-button { justify-content: flex-end; width: 100%; }
 .derived-detail .small-title { margin: 18px 0 0; font-size: 0.78rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
 .derived-raw { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }.derived-table th, .derived-table td { white-space: nowrap; }
 .derived-detail-head .group-title .cell-muted { text-transform: none; letter-spacing: 0; }
+
+/* The local 3D renderer stays independent of analysis result presentation. */
+.city3d-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.city3d-controls .field { flex: 1; min-width: min(100%, 320px); }
+.city3d-controls .small { flex-basis: 100%; margin: 0; }
+.city3d-viewport { padding: 0; overflow: hidden; }
+.city3d-viewport iframe { display: block; width: 100%; height: clamp(560px, 75vh, 1200px); border: 0; }

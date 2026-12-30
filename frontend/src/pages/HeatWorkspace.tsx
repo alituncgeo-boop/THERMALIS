@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { api, ApiError, errorKey } from "../api";
 import { EmptyState, StatusPill } from "../components/common";
 import {
-  checkpointState, checkpointStale, codeKey, ENTRY_STATES, JOB_STATES, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, mergePreliminaryStatus, verifiedStatus,
+  checkpointState, checkpointStale, codeKey, ENTRY_STATES, JOB_STATES, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, mergePreliminaryStatus, verifiedStatus, readVerifiedStatusSnapshot, saveVerifiedStatusSnapshot, statusRecheckDelay,
   type HeatCheckpoint, type HeatJob, type HeatOverview, type HeatPlan, type HeatPresentation, type StaleReport,
 } from "./heatModel";
 
@@ -35,6 +35,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [onlineRefresh, setOnlineRefresh] = useState(0);
   const [onlineChecking, setOnlineChecking] = useState(true);
   const [onlineFailed, setOnlineFailed] = useState(false);
+  const [verifiedAt, setVerifiedAt] = useState<number | null>(null);
+  const [restoredSnapshot, setRestoredSnapshot] = useState(false);
   const [jobs, setJobs] = useState<HeatJob[]>([]);
   const [plan, setPlan] = useState<HeatPlan | null>(null);
   const [execution, setExecution] = useState<(typeof EXECUTIONS)[number]>("initial");
@@ -54,15 +56,24 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     try {
-      const [o, s, j, sess] = await Promise.all([
-        api.heatOverview(CITY), api.heatStale(CITY, true), api.heatJobs(CITY), api.session(),
+      const [o, j, sess] = await Promise.all([
+        api.heatOverview(CITY), api.heatJobs(CITY), api.session(),
       ]);
       if (sequence !== loadSequence.current) return;
       const scope = heatStatusScope(o);
       const sameScope = lastScope.current === scope;
       lastScope.current = scope;
-      if (!sameScope) { setOnlineChecking(true); setOnlineFailed(false); }
-      setOverview(o); setStale(previous => mergePreliminaryStatus(previous, s, sameScope)); setJobs(j.jobs); setCanWrite(sess.verification_allowed); setError(null);
+      if (!sameScope) {
+        const snapshot = readVerifiedStatusSnapshot(window.sessionStorage, CITY, scope);
+        setOnlineChecking(true); setOnlineFailed(false);
+        setVerifiedAt(snapshot?.checkedAt ?? null); setRestoredSnapshot(!!snapshot);
+        setStale(snapshot?.report ?? null);
+      }
+      setOverview(o); setJobs(j.jobs); setCanWrite(sess.verification_allowed); setError(null);
+      // Preliminary diagnostics must never block hydration of an already verified snapshot.
+      if (!sameScope) void api.heatStale(CITY, true).then(s => {
+        if (lastScope.current === scope) setStale(previous => mergePreliminaryStatus(previous, s, true));
+      }).catch(() => {});
       const cp01 = o.checkpoints.find((c) => c.checkpoint === "CP01");
       const prod = cp01?.entries.filter((e) => e.production_mode === "production") ?? [];
       const run = prod.length ? prod[prod.length - 1].run_id : null;
@@ -81,18 +92,26 @@ export function HeatWorkspace({ accent }: { accent: string }) {
     if (!onlineScope) return;
     let cancelled = false;
     setOnlineChecking(true); setOnlineFailed(false);
-    void api.heatStale(CITY, false).then(s => {
-      if (!cancelled) {
-        if (s.offline) setOnlineFailed(true);
-        else setStale(s);
-        setOnlineChecking(false);
-      }
-    }).catch(() => { if (!cancelled) { setOnlineChecking(false); setOnlineFailed(true); } });
+    const cached = readVerifiedStatusSnapshot(window.sessionStorage, CITY, onlineScope);
+    const delay = statusRecheckDelay(cached, onlineRefresh > 0);
+    const timer = window.setTimeout(() => {
+      void api.heatStale(CITY, false).then(s => {
+        if (!cancelled) {
+          if (s.offline) setOnlineFailed(true);
+          else {
+            const checkedAt = Date.now();
+            saveVerifiedStatusSnapshot(window.sessionStorage, CITY, onlineScope, s, checkedAt);
+            setStale(s); setVerifiedAt(checkedAt); setRestoredSnapshot(false);
+          }
+          setOnlineChecking(false);
+        }
+      }).catch(() => { if (!cancelled) { setOnlineChecking(false); setOnlineFailed(true); } });
+    }, delay);
     const ac = new AbortController();
     void fetch(atlasUrl("CP01"), { credentials: "same-origin", cache: "no-store", signal: ac.signal })
       .then(r => { if (!r.ok) throw Error("atlas"); return r.json() as Promise<AtlasListing>; })
       .then(x => { if (!cancelled) setCp01Atlas(x); }).catch(() => { if (!cancelled) setCp01Atlas(null); });
-    return () => { cancelled = true; ac.abort(); };
+    return () => { cancelled = true; window.clearTimeout(timer); ac.abort(); };
   }, [onlineScope, onlineRefresh]);
   const active = overview?.active_job ?? null;
   useEffect(() => {
@@ -141,13 +160,14 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       <div className="panel">
         <div className="panel-head">
           <h2 className="panel-title"><Flame size={20} aria-hidden /> {t("heat.title", { city: "İstanbul" })}</h2>
-          <button type="button" className="ghost-button" onClick={() => { setOnlineChecking(true); setOnlineFailed(false); setOnlineRefresh(n => n + 1); void load(); }}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
+          <button type="button" className="ghost-button" onClick={() => { if (!onlineChecking) { setOnlineChecking(true); setOnlineFailed(false); setOnlineRefresh(n => n + 1); } void load(); }}><RefreshCw size={14} aria-hidden /> {t("heat.refresh")}</button>
         </div>
         <p className="panel-lead">{t("heat.lead")}</p>
         <div className="chip-row">
           <span className="chip">{t("heat.registry_version", { version: overview.registry_version })}</span>
           <span className="chip">{t("heat.publication_not_authorized")}</span>
-          <span className="chip">{t(onlineChecking ? "heat.stale_checking" : onlineFailed ? (verifiedStatus(stale) ? "heat.stale_last_verified" : "heat.stale_offline") : verifiedStatus(stale) ? "heat.stale_online" : "heat.stale_offline")}</span>
+          <span className="chip">{t(onlineChecking ? (verifiedAt ? "heat.stale_rechecking" : "heat.stale_checking") : onlineFailed ? (verifiedStatus(stale) ? "heat.stale_last_verified" : "heat.stale_offline") : verifiedStatus(stale) ? "heat.stale_online" : "heat.stale_offline")}</span>
+          {verifiedAt && <span className="chip">{t("heat.stale_checked_at", { time: new Date(verifiedAt).toLocaleTimeString(i18n.language === "tr" ? "tr-TR" : "en-GB") })}</span>}
         </div>
       </div>
 
@@ -222,7 +242,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   <p className="muted small">{t("heat.stale_note")}</p>
                 </>
               )}
-              {onlineChecking && <p className="muted small" role="status">{t("heat.stale_checking")}</p>}
+              {onlineChecking && <p className="muted small" role="status">{t(verifiedAt || restoredSnapshot ? "heat.stale_rechecking" : "heat.stale_checking")}</p>}
               {onlineFailed && <p className="notice-warn">{t(verifiedStatus(stale) ? "heat.stale_last_verified" : "heat.stale_offline")}</p>}
               {stale?.offline && (
                 <details style={{ marginTop: 18 }}>

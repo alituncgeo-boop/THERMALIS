@@ -197,6 +197,40 @@ export function verifiedStatus(report: StaleReport | null): StaleReport | null {
   return report && !report.offline ? report : null;
 }
 
+export const VERIFIED_STATUS_RECHECK_GRACE_MS = 60_000;
+export interface VerifiedStatusSnapshot { city: string; scope: string; checkedAt: number; report: StaleReport }
+type StatusStorage = Pick<Storage, "getItem" | "setItem">;
+const snapshotKey = (city: string) => `thermalis:heat:verified-status:v1:${city}`;
+
+export function readVerifiedStatusSnapshot(storage: StatusStorage, city: string, scope: string, now = Date.now()): VerifiedStatusSnapshot | null {
+  try {
+    const raw = storage.getItem(snapshotKey(city));
+    if (!raw) return null;
+    const v = JSON.parse(raw) as VerifiedStatusSnapshot;
+    if (v.city !== city || v.scope !== scope || !Number.isFinite(v.checkedAt) || v.checkedAt <= 0 || v.checkedAt > now
+      || v.report?.offline !== false || !v.report?.checkpoints || typeof v.report.checkpoints !== "object") return null;
+    // The scope encodes the relevant immutable current entry identities; require the result to match them.
+    const rows = JSON.parse(scope) as [string, string | null, unknown][];
+    for (const [cp, current] of rows) {
+      if (!current) continue;
+      const results = cp === "CP00" ? [v.report.checkpoints.CP00] : v.report.checkpoints.CP01 ?? [];
+      if (!results.some(r => r?.entry_id === current && typeof r.stale === "boolean" && r.products && typeof r.products === "object")) return null;
+    }
+    return v;
+  } catch { return null; }
+}
+
+export function saveVerifiedStatusSnapshot(storage: StatusStorage, city: string, scope: string, report: StaleReport, checkedAt = Date.now()): VerifiedStatusSnapshot | null {
+  if (report.offline !== false) return null;
+  const snapshot = { city, scope, checkedAt, report };
+  try { storage.setItem(snapshotKey(city), JSON.stringify(snapshot)); } catch { /* quota/privacy: live state works without persistence */ }
+  return snapshot;
+}
+
+export function statusRecheckDelay(snapshot: VerifiedStatusSnapshot | null, manual: boolean, now = Date.now()): number {
+  return manual || !snapshot ? 0 : Math.max(0, VERIFIED_STATUS_RECHECK_GRACE_MS - (now - snapshot.checkedAt));
+}
+
 export function progressFraction(job: HeatJob | null): number | null {
   const p = job?.progress;
   if (!p || p.done == null || !p.total) return null;

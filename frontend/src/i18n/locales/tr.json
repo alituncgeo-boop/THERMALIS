@@ -1470,6 +1470,8 @@
     "stale_checking": "Güncellik DATA üzerinden doğrulanıyor…",
     "stale_last_verified": "Son doğrulanan durum gösteriliyor; yeni DATA kontrolü tamamlanamadı.",
     "stale_preliminary": "Çevrimdışı ön kontrol (kesin uyarı değil)",
+    "stale_rechecking": "Son doğrulanan durum gösteriliyor; arka planda yeni kontrol.",
+    "stale_checked_at": "Son doğrulama: {{time}}",
     "atlas_lifecycle_scope": "Yukarıdaki kabul ve güncellik bilgileri yürütme kayıtlarına aittir; ayrı yayımlanan CP01–CP04 atlasının durumu ve sürümü, atlas bölümünde belirtilir.",
     "other_stale_note": "Bu yürütmeler güncel kabul kaydı değildir; gerekçeleri korunur ve güncel kaydın sayısına katılmaz.",
     "other_stale_title": "Güncel olmayan kayıtların uyarıları ({{count}} yürütme)",

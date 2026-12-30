@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkpointState, checkpointStale, codeKey, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, mergePreliminaryStatus, verifiedStatus, type HeatOverview, type HeatCheckpoint, type StaleEval, type StaleReport } from "./heatModel";
+import { checkpointState, checkpointStale, codeKey, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, mergePreliminaryStatus, verifiedStatus, readVerifiedStatusSnapshot, saveVerifiedStatusSnapshot, statusRecheckDelay, type HeatOverview, type HeatCheckpoint, type StaleEval, type StaleReport } from "./heatModel";
 
 const base: HeatCheckpoint = {
   checkpoint: "CP01", status: "implemented", title: "t", line: "main", prerequisites: ["CP00"],
@@ -126,5 +126,42 @@ describe("online status stability", () => {
     const changedOnline = { ...offline, offline: false };
     expect(staleProducts(checkpointStale(overview.checkpoints[0], verifiedStatus(changedOnline)).current))
       .toEqual([{ product: "CP00.crs_registry", codes: ["owner_decision_changed"] }]);
+  });
+});
+
+describe("last verified session snapshot", () => {
+  const scope = JSON.stringify([["CP00","CP00:a",[]],["CP01","CP01:a",[]]]);
+  const online: StaleReport = { offline:false, checkpoints:{
+    CP00:{entry_id:"CP00:a",stale:false,products:{}},
+    CP01:[{entry_id:"CP01:a",stale:false,products:{}}]
+  } };
+  function storage() {
+    const m = new Map<string,string>();
+    return { getItem:(k:string)=>m.get(k)??null, setItem:(k:string,v:string)=>{m.set(k,v);} };
+  }
+  it("hard reload can restore the exact verified scope and original timestamp", () => {
+    const store=storage(); saveVerifiedStatusSnapshot(store,"istanbul",scope,online,1000);
+    const restored=readVerifiedStatusSnapshot(store,"istanbul",scope,5000);
+    expect(restored?.report).toEqual(online); expect(restored?.checkedAt).toBe(1000);
+    expect(statusRecheckDelay(restored,false,5000)).toBe(56_000);
+    expect(statusRecheckDelay(restored,true,5000)).toBe(0);
+    expect(statusRecheckDelay(restored,false,61001)).toBe(0);
+  });
+  it("rejects offline snapshots, new identities, other cities and wrong current result IDs", () => {
+    const store=storage();
+    expect(saveVerifiedStatusSnapshot(store,"istanbul",scope,{...online,offline:true},1000)).toBeNull();
+    expect(readVerifiedStatusSnapshot(store,"istanbul",scope,5000)).toBeNull();
+    saveVerifiedStatusSnapshot(store,"istanbul",scope,online,1000);
+    expect(readVerifiedStatusSnapshot(store,"other",scope,5000)).toBeNull();
+    expect(readVerifiedStatusSnapshot(store,"istanbul",scope.replace("CP00:a","CP00:b"),5000)).toBeNull();
+    saveVerifiedStatusSnapshot(store,"istanbul",scope,{...online,checkpoints:{...online.checkpoints,CP00:{entry_id:"wrong",stale:false,products:{}}}},2000);
+    expect(readVerifiedStatusSnapshot(store,"istanbul",scope,5000)).toBeNull();
+  });
+  it("fresh genuine online changes replace previous cached zero counts", () => {
+    const store=storage(); saveVerifiedStatusSnapshot(store,"istanbul",scope,online,1000);
+    const updated={...online,checkpoints:{...online.checkpoints,CP00:{entry_id:"CP00:a",stale:true,products:{"CP00.crs_registry":{stale:true,reasons:[{product:"CP00.crs_registry",code:"owner_decision_changed",detail:null}],unverifiable:[]}}}}};
+    saveVerifiedStatusSnapshot(store,"istanbul",scope,updated,3000);
+    const restored=readVerifiedStatusSnapshot(store,"istanbul",scope,5000);
+    expect(restored?.checkedAt).toBe(3000);expect(restored?.report.checkpoints.CP00?.stale).toBe(true);
   });
 });

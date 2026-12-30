@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atlasRows, atlasUrl } from "./atlasModel";
+import { atlasAccepted, atlasGroups, atlasRows, atlasUrl, type AtlasItem, type AtlasRelease } from "./atlasModel";
 
 describe("atlas model", () => {
   it("builds per-product coverage rows", () => {
@@ -8,6 +8,21 @@ describe("atlas model", () => {
     expect(atlasRows({ checkpoint: "CP04", items: [], qa: { Terra_Day_K04_expanded_err_le2K: { coverage_pct: 98.72 } } }))
       .toEqual([{ product: "Terra_Day", coverage: 98.72, p0: null }]);
     expect(atlasRows({ checkpoint: "CP01", items: [], qa: null })).toEqual([]);
+  });
+
+  it("keeps CP03 complete-summer and descriptive sheets apart, with list positions", () => {
+    const item = (slug: string, family?: AtlasItem["family"]): AtlasItem => ({ id: slug, slug, title_tr: "", title_en: "", qa_status: null, acceptance: null, family });
+    const groups = atlasGroups([item("jja-a", "complete_summer"), item("lst-a", "descriptive"), item("jja-b", "complete_summer")]);
+    expect(groups.map((g) => [g.family, g.rows.map((r) => r.index)])).toEqual([["complete_summer", [0, 2]], ["descriptive", [1]]]);
+    expect(atlasGroups([item("a"), item("b")])).toHaveLength(1);
+  });
+
+  it("reports acceptance only for a currently authorized release", () => {
+    const release: AtlasRelease = { dataset_id: "d", version: "4.0.0", release_id: "r", status: "authorized_current", access_class: "RESTRICTED", committed_at: "", acceptance: "accepted_with_limitations" };
+    const listing = { checkpoint: "CP01", items: [], qa: null };
+    expect(atlasAccepted({ ...listing, release })).toBe(true);
+    expect(atlasAccepted({ ...listing, release: { ...release, status: "revoked" } })).toBe(false);
+    expect(atlasAccepted({ ...listing, release: null })).toBe(false);
   });
 
   it("requests full sheets only by id", () => {

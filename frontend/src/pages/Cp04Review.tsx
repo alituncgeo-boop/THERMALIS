@@ -17,7 +17,7 @@ interface Review {
 }
 
 /** CP04 MODIS özel inceleme paketi (REVIEW_PENDING): yalnız seçilen pafta okunur; mahalle değeri gösterilmez. */
-export default function Cp04Review({ hideSheets = false }: { hideSheets?: boolean }) {
+export default function Cp04Review({ hideSheets = false, atlasAccepted = false }: { hideSheets?: boolean; atlasAccepted?: boolean }) {
   const { t, i18n } = useTranslation();
   const lang: "tr" | "en" = i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en";
   const [data, setData] = useState<Review | null>(null);
@@ -54,6 +54,7 @@ export default function Cp04Review({ hideSheets = false }: { hideSheets?: boolea
   if (failed) return <section className="panel"><p role="alert">{t("cp04review.unavailable")}</p></section>;
   if (!data) return <section className="panel"><p role="status">{t("heatrelease.loading")}</p></section>;
 
+  const limits = LIMITS.filter((k) => !(atlasAccepted && k === "pending"));
   const nf = (n: number, d = 0) => n.toLocaleString(i18n.language, { maximumFractionDigits: d });
   const label = (s: Sheet) => `${s.platform} · ${t(`cp04review.phase.${s.phase}`)}`;
   const unique = data.sheets.filter((s) => s.locale === loc);
@@ -64,18 +65,18 @@ export default function Cp04Review({ hideSheets = false }: { hideSheets?: boolea
     <section className="panel" aria-labelledby="cp04review-title" style={{ overflowWrap: "anywhere" }}>
       <h3 className="panel-title" id="cp04review-title">{t("cp04review.title")}</h3>
       <div className="chip-row">
-        <span className="badge badge-warn">{data.status}</span>
-        <span className="chip">{t("cp04review.not_accepted")}</span>
+        {!atlasAccepted && <span className="badge badge-warn">{data.status}</span>}
+        <span className="chip">{t(atlasAccepted ? "cp04review.atlas_accepted" : "cp04review.not_accepted")}</span>
       </div>
-      <p className="panel-lead">{t("cp04review.lead")}</p>
+      <p className="panel-lead">{t(atlasAccepted ? "cp04review.lead_accepted" : "cp04review.lead")}</p>
 
       <details>
         <summary className="small">{t("cp04review.method_title")}</summary>
         <ul className="small">{METHOD.map((k) => <li key={k}>{t(`cp04review.method.${k}`)}</li>)}</ul>
       </details>
       <details open>
-        <summary className="small">{t("cp04review.limits_title", { count: LIMITS.length })}</summary>
-        <ul className="small">{LIMITS.map((k) => <li key={k}>{t(`cp04review.limits.${k}`)}</li>)}</ul>
+        <summary className="small">{t("cp04review.limits_title", { count: limits.length })}</summary>
+        <ul className="small">{limits.map((k) => <li key={k}>{t(`cp04review.limits.${k}`)}</li>)}</ul>
       </details>
 
       <h4>{t("cp04review.regional_title")}</h4>

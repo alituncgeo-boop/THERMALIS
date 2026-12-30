@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { atlasRows, atlasUrl, type AtlasListing } from "./atlasModel";
+import { atlasAccepted, atlasGroups, atlasRows, atlasUrl, type AtlasListing } from "./atlasModel";
 
 const ZOOMS = [1, 1.5, 2, 3];
 
 /** HEAT final atlası: tüm paftalar küçük önizleme; tam çözünürlük yalnız tıklanan pafta için yüklenir. */
-export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (ready: boolean) => void }) {
+export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (ready: boolean, accepted: boolean) => void }) {
   const { t, i18n } = useTranslation();
   const uiLang: "tr" | "en" = i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en";
   const [data, setData] = useState<AtlasListing | null>(null);
@@ -17,10 +17,10 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
 
   useEffect(() => {
     const ac = new AbortController();
-    setData(null); setFailed(false); setOpen(null); onState?.(false);
+    setData(null); setFailed(false); setOpen(null); onState?.(false, false);
     fetch(atlasUrl(cp), { credentials: "same-origin", cache: "no-store", signal: ac.signal })
       .then((r) => { if (!r.ok) throw new Error("atlas"); return r.json() as Promise<AtlasListing>; })
-      .then((j) => { setData(j); onState?.(j.items.length > 0); })
+      .then((j) => { setData(j); onState?.(j.items.length > 0, atlasAccepted(j)); })
       .catch((e) => { if (e?.name !== "AbortError") setFailed(true); });
     return () => ac.abort();
   }, [cp, onState]);
@@ -44,6 +44,7 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
   const title = (i: number) => (locale === "tr" ? data.items[i].title_tr : data.items[i].title_en);
   const nf = (n: number) => n.toLocaleString(i18n.language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const rows = atlasRows(data);
+  const accepted = atlasAccepted(data);
   const item = open === null ? null : data.items[open];
 
   return (
@@ -51,7 +52,8 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
       <h3 className="panel-title" id={`atlas-${cp}`}>{t("atlas.title", { cp })}</h3>
       <div className="chip-row">
         <span className="chip">{t("atlas.count", { count })}</span>
-        <span className="badge badge-warn">{t("atlas.pending")}</span>
+        {accepted ? <span className="chip">{t("atlas.accepted")}</span> : <span className="badge badge-warn">{t("atlas.pending")}</span>}
+        {data.release && <span className="chip">{t("atlas.release", { version: data.release.version, access: data.release.access_class })}</span>}
         <label className="small">
           {t("cp03view.map.language")}{" "}
           <select value={locale} onChange={(e) => setLoc(e.target.value as "tr" | "en")}>
@@ -60,18 +62,25 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
         </label>
       </div>
       <p className="muted small">{t("atlas.lead")}</p>
+      {atlasGroups(data.items).map((g) => (
+      <div key={g.family ?? "all"}>
+      {g.family && <h4>{t(`atlas.family.${g.family}.title`)}</h4>}
+      {g.family && <p className="muted small">{t(`atlas.family.${g.family}.note`)}</p>}
       <ul className="atlas-grid">
-        {data.items.map((m, i) => (
+        {g.rows.map(({ item: m, index: i }) => (
           <li key={m.id}>
             <button type="button" onClick={() => { setOpen(i); setZoom(1); }}>
               <img src={atlasUrl(cp, m.id, "thumb", locale)} alt="" loading="lazy" decoding="async" width={520} height={266} />
               <span>{title(i)}</span>
+              {m.family && <span className="chip">{t(`atlas.family.${m.family}.label`)}</span>}
               {m.qa_status === "FAIL" && <span className="badge badge-warn">{t("atlas.qa_flag")}</span>}
               {typeof m.coverage_pct === "number" && m.coverage_pct < 95 && <span className="badge badge-warn">{t("atlas.low_coverage")}</span>}
             </button>
           </li>
         ))}
       </ul>
+      </div>
+      ))}
 
       <details>
         <summary className="small">{t("atlas.method_title")}</summary>
@@ -96,6 +105,7 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
         <div role="dialog" aria-modal="true" aria-label={title(open)} className="atlas-viewer">
           <div className="atlas-toolbar">
             <strong>{title(open)}</strong>
+            {item.family && <span className="chip">{t(`atlas.family.${item.family}.label`)}</span>}
             <span>{open + 1} / {count}</span>
             <button type="button" className="ghost-button" onClick={() => { setOpen((open + count - 1) % count); setZoom(1); }}>{t("atlas.prev")}</button>
             <button type="button" className="ghost-button" onClick={() => { setOpen((open + 1) % count); setZoom(1); }}>{t("atlas.next")}</button>

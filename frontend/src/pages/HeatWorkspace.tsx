@@ -41,6 +41,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [atlasSel, setAtlasSel] = useState("");
   const [atlasLocSel, setAtlasLocSel] = useState<"" | "tr" | "en">("");
   const [atlasReady, setAtlasReady] = useState(false);
+  const [atlasAccepted, setAtlasAccepted] = useState(false);
+  const onAtlas = useCallback((ready: boolean, accepted: boolean) => { setAtlasReady(ready); setAtlasAccepted(accepted); }, []);
 
   const load = useCallback(async () => {
     try {
@@ -141,7 +143,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         <div className="panel">
           <h3 className="panel-title">{cp.checkpoint} · {cp.title}</h3>
           {cp.checkpoint === "CP04" && cp.status !== "implemented" && !acceptedNoRunner ? (
-            <p className="muted small">{t("heat.review_only")}</p>
+            <p className="muted small">{t(atlasAccepted ? "heat.atlas_accepted_only" : "heat.review_only")}</p>
           ) : cp.status !== "implemented" && !acceptedNoRunner ? (
             <EmptyState icon={Lock} accent={accent} title={t("heat.unimplemented_title")} body={t("heat.unimplemented_body", { prereq: cp.prerequisites.join(", ") || "—" })} />
           ) : (
@@ -184,11 +186,11 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         </div>
       </div>
 
-      {ATLAS_CPS.includes(cp.checkpoint) && <AtlasGallery key={cp.checkpoint} cp={cp.checkpoint} onState={setAtlasReady} />}
+      {ATLAS_CPS.includes(cp.checkpoint) && <AtlasGallery key={cp.checkpoint} cp={cp.checkpoint} onState={onAtlas} />}
       {cp.checkpoint === "CP03" && <Cp03View hideSheets={atlasReady} />}
       {cp.checkpoint === "CP03" && <ReleaseArchive cp="CP03" exclude={NO_SHEETS} />}
       {cp.checkpoint === "CP02" && <ReleaseArchive cp="CP02" exclude={atlasReady ? NO_SHEETS : undefined} />}
-      {cp.checkpoint === "CP04" && <Cp04Review hideSheets={atlasReady} />}
+      {cp.checkpoint === "CP04" && <Cp04Review hideSheets={atlasReady} atlasAccepted={atlasAccepted} />}
 
       {cp.checkpoint === "CP01" && cp.status === "implemented" && (
         <div className="heat-grid">

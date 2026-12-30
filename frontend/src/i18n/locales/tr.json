@@ -1410,9 +1410,9 @@
     "loading": "HEAT çalışma alanı yükleniyor…",
     "title": "HEAT · {{city}}",
     "refresh": "Yenile",
-    "lead": "Checkpoint durumu, kabul kaydı, bayatlık gerekçeleri ve üretim işleri. Gösterilen her bilgi kayıtlı yürütme kanıtından okunur; sonuç üretilmez. Yayın yetkisi yoktur.",
+    "lead": "Checkpoint durumu, kabul kaydı, bayatlık gerekçeleri ve üretim işleri. Gösterilen her bilgi kayıtlı yürütme kanıtından okunur; sonuç üretilmez. Bu ekrandan yayın yapılamaz.",
     "registry_version": "Kayıt sürümü {{version}}",
-    "publication_not_authorized": "Yayın: yetkilendirilmedi",
+    "publication_not_authorized": "Yeni yayın ayrı yetki ister",
     "stale_offline": "STALE: çevrimdışı değerlendirme (DATA kaynakları doğrulanmadı)",
     "stale_online": "STALE: DATA ile doğrulandı",
     "checkpoints": "Checkpoint'ler",
@@ -1530,12 +1530,15 @@
       "valid_observation_fraction": "Geçerli gözlem oranı"
     },
     "accepted_no_runner": "Bu checkpoint'in uygulama içi çalıştırıcısı yok; uygulama dışında üretilip kabul edildi. Kayıttaki güncel kabul ve yayımlanmış sürüm salt okunur gösterilir.",
-    "review_only": "Bu checkpoint için uygulama içi çalıştırıcı ve kabul kaydı yok. Aşağıdaki özel inceleme paketi bilimsel kabul beklemektedir."
+    "review_only": "Bu checkpoint için uygulama içi çalıştırıcı ve kabul kaydı yok. Aşağıdaki özel inceleme paketi bilimsel kabul beklemektedir.",
+    "atlas_accepted_only": "Bu checkpoint için uygulama içi çalıştırıcı yok. Aşağıdaki altı atlas ürünü CP01–CP04 sürümüyle sınırlılıklarıyla kabul edildi."
   },
   "cp04review": {
     "title": "CP04 · MODIS bölgesel yüzey sıcaklığı — özel inceleme",
     "lead": "İstanbul için bölgesel ölçekte yüzey sıcaklığı bağlamı. Kabul edilmiş sonuç değildir; yeniden dağıtılmaz.",
     "not_accepted": "Bilimsel kabul bekliyor",
+    "atlas_accepted": "Atlas ürünleri sınırlılıklarla kabul edildi",
+    "lead_accepted": "İstanbul için bölgesel ölçekte yüzey sıcaklığı bağlamı. Kabul, atlastaki altı ana ürünü kapsar; bu paketteki tanı ve duyarlılık ürünlerini kapsamaz. Yeniden dağıtılmaz.",
     "unavailable": "İnceleme paketi bu veri kökünde bulunamadı veya bütünlük denetimini geçmedi.",
     "method_title": "Yöntem (K04, geçici)",
     "method": {
@@ -1623,6 +1626,20 @@
     "title": "{{cp}} harita atlası",
     "count": "{{count}} pafta",
     "pending": "Sahip bilimsel kabulü ve yayın bekliyor",
+    "accepted": "Sınırlılıklarla kabul edildi",
+    "release": "Özel sürüm {{version}} · {{access}}",
+    "family": {
+      "complete_summer": {
+        "label": "Tam Yaz",
+        "title": "Tam Yaz — bilimsel kural",
+        "note": "Haziran, temmuz ve ağustosun üçünde de gözlem isteyen onaylı kural; dolgu ve Landsat 7 yok. 2013–2026 ve 2015–2024 ürünleri düşük kapsamalıdır: yalnız arşivdir, analiz girdisi olamaz."
+      },
+      "descriptive": {
+        "label": "Betimsel",
+        "title": "Gözlenen Yaz — betimsel",
+        "note": "Gözlem bulunan yazların betimsel medyanı. Tam Yaz ürünlerinin yerine geçmez."
+      }
+    },
     "lead": "Bir paftaya tıklayın: yalnız o pafta tam çözünürlükte açılır ve yakınlaştırılabilir.",
     "empty": "Bu checkpoint için yeni atlas henüz üretilmedi.",
     "unavailable": "Atlas okunamadı (yerel doğrulama gerekli olabilir).",
@@ -1637,7 +1654,7 @@
     "col_p0": "P0 tamamlayıcı (%)",
     "method": {
       "CP01": "Her yaz (1 Haziran–31 Ağustos) için geçerli Q0 Landsat 8/9 yüzey sıcaklığı gözlemleri aynı tarihte birleştirilir, sonra tarihlerin piksel medyanı alınır. Üç sahne (2014-08-02, 2018-06-01, 2018-08-29) gerekçeli olarak kabul dışıdır. Yalnız boş kalan hücreler, daha sıkı kalite koşulunu geçen gerçek gözlemlerle tamamlanır: önce Landsat 8/9’un 180/032 karesi ve komşu yolu, o da yoksa Landsat 7 (2014, 2015, 2018). Mevcut geçerli pikseller değişmez; kaynak ayrı maskede tutulur.",
-      "CP02": "Sahne bazında NDVI, NDMI ve MNDWI; yaz medyanı. P1 birincildir; bir pikselde yaz boyunca P1 gözlemi yoksa P0 tamamlayıcı kullanılır. 2014, 2015 ve 2018’de Landsat 8 gözlemi hiç olmayan hücrelerde Landsat 7 ETM+ indeksi ayrı bir kalite sınıfıyla kullanılır; bu kural sahip incelemesi bekliyor.",
+      "CP02": "Sahne bazında NDVI, NDMI ve MNDWI; yaz medyanı. P1 birincildir; bir pikselde yaz boyunca P1 gözlemi yoksa P0 tamamlayıcı kullanılır. 2014, 2015 ve 2018’de Landsat 8 gözlemi hiç olmayan hücrelerde Landsat 7 ETM+ indeksi ayrı bir kalite sınıfıyla kullanılır.",
       "CP03": "İki ayrı ürün ailesi. “Tam Yaz”: onaylı CP03 kuralı (aylık medyan, Haz–Tem–Ağu tam yaz, en az 4/5, 8/14, 6/10 tam yaz). “Gözlenen Yaz”: yıllık gözlenen yaz medyanlarının yıllar eşit ağırlıklı betimsel medyanı.",
       "CP04": "MODIS 8 günlük bileşimler, hata sınıfı ≤2 K. Yaz içi medyan, sonra yazların medyanı; en az 6/11 pencere ve 10/14 yaz. Terra ve Aqua ayrı."
     },

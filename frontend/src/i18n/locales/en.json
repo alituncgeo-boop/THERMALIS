@@ -1410,9 +1410,9 @@
     "loading": "Loading the HEAT workspace…",
     "title": "HEAT · {{city}}",
     "refresh": "Refresh",
-    "lead": "Checkpoint status, accepted-result registry, staleness reasons and production jobs. Everything shown is read from recorded run evidence; no results are generated here. Publication is not authorized.",
+    "lead": "Checkpoint status, accepted-result registry, staleness reasons and production jobs. Everything shown is read from recorded run evidence; no results are generated here. Nothing can be published from this page.",
     "registry_version": "Registry version {{version}}",
-    "publication_not_authorized": "Publication: not authorized",
+    "publication_not_authorized": "New publication needs separate authorization",
     "stale_offline": "STALE: offline evaluation (DATA sources not verified)",
     "stale_online": "STALE: verified against DATA",
     "checkpoints": "Checkpoints",
@@ -1530,12 +1530,15 @@
       "valid_observation_fraction": "Valid observation fraction"
     },
     "accepted_no_runner": "This checkpoint has no in-app runner; it was produced and accepted outside the app. The current registry acceptance and the published release are shown read-only.",
-    "review_only": "This checkpoint has no in-app runner and no acceptance record. The private review package below awaits scientific acceptance."
+    "review_only": "This checkpoint has no in-app runner and no acceptance record. The private review package below awaits scientific acceptance.",
+    "atlas_accepted_only": "This checkpoint has no in-app runner. The six atlas products below were accepted with limitations in the CP01–CP04 release."
   },
   "cp04review": {
     "title": "CP04 · MODIS regional surface temperature — private review",
     "lead": "Regional-scale surface temperature context for Istanbul. Not an accepted result; no redistribution.",
     "not_accepted": "Awaiting scientific acceptance",
+    "atlas_accepted": "Atlas products accepted with limitations",
+    "lead_accepted": "Regional-scale surface temperature context for Istanbul. The acceptance covers the six main atlas products, not the diagnostic and sensitivity products in this package. No redistribution.",
     "unavailable": "The review package was not found under this data root or failed the integrity check.",
     "method_title": "Method (K04, provisional)",
     "method": {
@@ -1623,6 +1626,20 @@
     "title": "{{cp}} map atlas",
     "count": "{{count}} sheets",
     "pending": "Awaiting owner scientific acceptance and publication",
+    "accepted": "Accepted with limitations",
+    "release": "Private release {{version}} · {{access}}",
+    "family": {
+      "complete_summer": {
+        "label": "Complete Summer",
+        "title": "Complete Summer — scientific rule",
+        "note": "Approved rule that needs observations in June, July and August; no fill and no Landsat 7. The 2013–2026 and 2015–2024 products have low coverage: archive only, not an analysis input."
+      },
+      "descriptive": {
+        "label": "Descriptive",
+        "title": "Observed Summer — descriptive",
+        "note": "Descriptive median of the summers with observations. It does not replace the Complete Summer products."
+      }
+    },
     "lead": "Click a sheet: only that sheet opens at full resolution and can be zoomed.",
     "empty": "No new atlas has been produced for this checkpoint yet.",
     "unavailable": "The atlas could not be read (local verification may be required).",
@@ -1637,7 +1654,7 @@
     "col_p0": "P0 complement (%)",
     "method": {
       "CP01": "For each summer (1 June–31 August), valid Q0 Landsat 8/9 surface temperature observations are combined per date, then the pixel median of the dates is taken. Three scenes (2014-08-02, 2018-06-01, 2018-08-29) are excluded with recorded reasons. Only cells left empty are completed with real observations that pass a stricter quality condition: first the Landsat 8/9 180/032 row and adjacent path, then Landsat 7 (2014, 2015, 2018). Existing valid pixels do not change; the source is kept in a separate mask.",
-      "CP02": "Per-scene NDVI, NDMI and MNDWI; summer median. P1 is primary; where a pixel has no P1 observation in the summer, the P0 complement is used. In 2014, 2015 and 2018, cells with no Landsat 8 observation at all use Landsat 7 ETM+ indices with a separate quality class; this rule awaits owner review.",
+      "CP02": "Per-scene NDVI, NDMI and MNDWI; summer median. P1 is primary; where a pixel has no P1 observation in the summer, the P0 complement is used. In 2014, 2015 and 2018, cells with no Landsat 8 observation at all use Landsat 7 ETM+ indices with a separate quality class.",
       "CP03": "Two separate product families. “Complete-Summer”: the approved CP03 rule (monthly median, complete Jun–Jul–Aug summer, at least 4/5, 8/14, 6/10 complete summers). “Observed-Summer”: descriptive equal-year median of the annual observed summer medians.",
       "CP04": "MODIS 8-day composites, error class ≤2 K. Within-summer median, then median of summers; at least 6/11 windows and 10/14 summers. Terra and Aqua kept separate."
     },

@@ -14,6 +14,11 @@ describe("heatModel", () => {
   it("uygulanmamış checkpoint sonuç göstermez", () => {
     expect(checkpointState({ ...base, status: "unimplemented" })).toBe("unimplemented");
   });
+  it("çalıştırıcısız checkpoint yalnız güncel kabul kaydını gösterir (sınırlılık korunur)", () => {
+    const cp = { ...base, status: "unimplemented" as const, current_entry: "c", entries: [entry("c", "accepted_with_limitations")] };
+    expect(checkpointState(cp)).toBe("accepted_with_limitations");
+    expect(checkpointState({ ...cp, entries: [entry("c", "candidate")] })).toBe("unimplemented");
+  });
   it("tarihsel girdi kabul veya aday sayılmaz", () => {
     expect(checkpointState({ ...base, entries: [entry("a", "historical")] })).toBe("no_result");
   });

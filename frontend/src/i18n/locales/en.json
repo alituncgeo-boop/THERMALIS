@@ -1,4 +1,145 @@
 {
+  "cp03view": {
+    "title": "CP03 restricted results",
+    "subtitle": "Read-only and restricted. Descriptive land surface temperature support summary for Istanbul.",
+    "refresh": "Refresh",
+    "loading": "Loading…",
+    "state": "Acceptance state",
+    "states": {
+      "accepted_with_limitations": "Accepted with limitations"
+    },
+    "verification_pass": "All verification checks passed ({{count}})",
+    "verification_fail": "Verification not fully passed ({{passed}}/{{count}})",
+    "columns": {
+      "quality": "Quality",
+      "metric": "Metric (unit)",
+      "period": "Product · period",
+      "support": "Support",
+      "coverage": "Coverage",
+      "status": "Scientific status",
+      "rasters": "Raster names"
+    },
+    "seasons": "at least {{count}} complete seasons",
+    "months": "months",
+    "map": {
+      "title": "Map preview",
+      "count": "{{count}} archived sheets in this release. Only the sheet you select is loaded.",
+      "select": "Map",
+      "language": "Language",
+      "tr": "Türkçe",
+      "en": "English",
+      "alt": "CP03 map preview",
+      "none": "No map preview is available for this release.",
+      "failed": "The map could not be loaded."
+    },
+    "limitations_title": "Mandatory limitations",
+    "limitations": {
+      "descriptive_support_only": "Descriptive support information only.",
+      "grid_30m_not_measurement": "The 30 m grid is not a measurement.",
+      "no_trend_anomaly_p90_q2_cross_regime_admin_stats": "No trend, anomaly, P90, Q2, cross-regime comparison or administrative statistics.",
+      "cp03d_waits_cp06": "CP03-D waits for CP06."
+    },
+    "errors": {
+      "verification_required": "Local verification is required for this view.",
+      "cp03_not_accepted": "CP03 is not currently accepted with limitations.",
+      "cp03_not_authorized": "Access to these results is not authorized.",
+      "cp03_stale": "The release is not current; please refresh.",
+      "cp03_integrity": "Result integrity could not be verified.",
+      "cp03_unavailable": "Results are currently unavailable.",
+      "map_not_found": "Map not found.",
+      "default": "Results could not be loaded."
+    }
+  },
+  "heatrelease": {
+    "title": "{{cp}} accepted outputs (published DATA release)",
+    "lead": "Read-only. All outputs of the accepted and published release, grouped by category. Nothing is downloaded until you select it; only the single selected sheet is loaded.",
+    "refresh": "Refresh",
+    "loading": "Loading…",
+    "version": "Release {{version}}",
+    "objects": "{{count}} release objects",
+    "stale": "Stale flag recorded",
+    "restrictions": "Release gates and limitations ({{count}})",
+    "category": "Category",
+    "map": "Sheet",
+    "item": "Item",
+    "choose": "— select —",
+    "select_prompt": "Select an item to view it.",
+    "figure_failed": "The selected sheet could not be loaded.",
+    "enlarge": "Enlarge",
+    "enlarge_hint": "Click the sheet to enlarge it (Esc closes).",
+    "close": "Close",
+    "item_path": "Release path",
+    "item_size": "Size",
+    "item_note": "Only the item you select is read. The release is restricted; do not redistribute your copy.",
+    "truncated": "The list is truncated; the full object count is shown above.",
+    "status": {
+      "authorized_current": "Authorized current"
+    },
+    "cat": {
+      "atlas_sheet": "Atlas sheets (maps)",
+      "atlas_export": "Print exports of sheets",
+      "atlas_record": "Sheet records (MapSpec, captions, manifests)",
+      "raster": "Scientific rasters",
+      "evidence": "Evidence documents (JSON)",
+      "table": "Tables",
+      "document": "Documents",
+      "release_record": "Release records (acceptance, gates, decisions)",
+      "other": "Other"
+    },
+    "family": {
+      "lst": "Land surface temperature (LST)",
+      "qa": "Quality (QA) display",
+      "seasons": "Complete summer count (support)",
+      "valid": "Valid observation fraction",
+      "ndvi": "NDVI (vegetation)",
+      "ndmi": "NDMI (moisture)",
+      "mndwi": "MNDWI (water)",
+      "other": "Other"
+    },
+    "spec": {
+      "variable": "Variable",
+      "quantity": "Quantity",
+      "unit": "Unit",
+      "period": "Analysis period",
+      "temporal_support": "Temporal support",
+      "acquisition_time": "Acquisition time",
+      "aggregation": "Aggregation",
+      "measurement_support": "Measurement support (platform / grid)",
+      "product": "Product",
+      "stage": "Checkpoint",
+      "comparison_group": "Comparison group",
+      "display_range": "Display range",
+      "palette": "Palette",
+      "acceptance": "Scientific status",
+      "limitations": "Limitations recorded on the sheet ({{count}})",
+      "source_note": "Shown from the sheet's MapSpec in the release; nothing is recomputed.",
+      "attribution": "Source attribution"
+    },
+    "errors": {
+      "verification_required": "Local verification is required for this view.",
+      "release_not_accepted": "This checkpoint has no current accepted entry.",
+      "release_not_recorded": "No published release is recorded for the current accepted entry.",
+      "release_stale": "The local release record does not match the accepted entry; please refresh.",
+      "release_not_authorized": "Access to this release is not authorized.",
+      "release_integrity": "Release integrity could not be verified.",
+      "release_unavailable": "The release is currently unavailable (local mirror missing or unreadable).",
+      "checkpoint_not_found": "Checkpoint not found.",
+      "map_not_found": "Sheet not found.",
+      "spec_unavailable": "No MapSpec is recorded in the release for this sheet.",
+      "cp03_not_accepted": "CP03 is not currently accepted with limitations.",
+      "cp03_not_authorized": "Access to these results is not authorized.",
+      "cp03_stale": "The release is not current; please refresh.",
+      "cp03_integrity": "Result integrity could not be verified.",
+      "cp03_unavailable": "Results are currently unavailable.",
+      "default": "The release could not be loaded."
+    },
+    "download": "Download (local copy)",
+    "no_preview": "This file type has no on-screen preview; it is read only if you download it.",
+    "preview_truncated": "Preview truncated; download the file to see all of it.",
+    "gated": "Gate applies",
+    "rows_shown": "Showing {{shown}} of {{total}} rows",
+    "objects_split": "{{payload}} outputs + {{records}} release records"
+  },
   "app": {
     "tagline": "Urban Climate Intelligence Platform"
   },
@@ -1276,9 +1417,9 @@
     "loading": "Loading the HEAT workspace…",
     "title": "HEAT · {{city}}",
     "refresh": "Refresh",
-    "lead": "Checkpoint status, accepted-result registry, staleness reasons and production jobs. Everything shown is read from recorded run evidence; no results are generated here. Publication is not authorized.",
+    "lead": "Checkpoint status, accepted-result registry, staleness reasons and production jobs. Everything shown is read from recorded run evidence; no results are generated here. Nothing can be published from this page.",
     "registry_version": "Registry version {{version}}",
-    "publication_not_authorized": "Publication: not authorized",
+    "publication_not_authorized": "New publication needs separate authorization",
     "stale_offline": "STALE: offline evaluation (DATA sources not verified)",
     "stale_online": "STALE: verified against DATA",
     "checkpoints": "Checkpoints",
@@ -1385,6 +1526,151 @@
     "maps_empty_title": "No production sheets",
     "maps_empty_body": "Sheets are shown only from the separate presentation record of a completed production run. No authorized production run has been made yet.",
     "normalization_status": "Normalization: {{status}}",
-    "compositions": "{{count}} principal compositions"
+    "compositions": "{{count}} principal compositions",
+    "maps_select_lead": "{{count}} sheets. Select one sheet to open; others stay as titles only.",
+    "map_item_label": "Content",
+    "map_validation": "Validation",
+    "map_id": "Sheet ID",
+    "map_item": {
+      "lst_scene": "Single-scene land surface temperature",
+      "qa_display": "Quality (QA) display classes",
+      "valid_observation_fraction": "Valid observation fraction"
+    },
+    "accepted_no_runner": "This checkpoint has no in-app runner; it was produced and accepted outside the app. The current registry acceptance and the published release are shown read-only.",
+    "review_only": "This checkpoint has no in-app runner and no acceptance record. The private review package below awaits scientific acceptance.",
+    "atlas_accepted_only": "This checkpoint has no in-app runner. The six atlas products below were accepted with limitations in the CP01–CP04 release."
+  },
+  "cp04review": {
+    "title": "CP04 · MODIS regional surface temperature — private review",
+    "lead": "Regional-scale surface temperature context for Istanbul. Not an accepted result; no redistribution.",
+    "not_accepted": "Awaiting scientific acceptance",
+    "atlas_accepted": "Atlas products accepted with limitations",
+    "lead_accepted": "Regional-scale surface temperature context for Istanbul. The acceptance covers the six main atlas products, not the diagnostic and sensitivity products in this package. No redistribution.",
+    "unavailable": "The review package was not found under this data root or failed the integrity check.",
+    "method_title": "Method (K04, provisional)",
+    "method": {
+      "data": "NASA LP DAAC MOD11A2.061 (Terra) and MYD11A2.061 (Aqua) 8-day composites; the two platforms are processed separately.",
+      "grid": "Native sinusoidal grid, cells of about 927 m; no resampling and no gap filling.",
+      "quality": "Primary result uses mandatory QA 00; 01 is a separate sensitivity product. Domain, valid-mask and data-quality conditions apply.",
+      "scale": "Temperature = DN × 0.02 − 273.15 (°C). DN 0 is the fill value.",
+      "season": "2013–2026, the 11 windows lying fully within June–August; a summer needs at least 6 valid windows.",
+      "period": "Period value: median of the seasonal medians of at least 10 of 14 valid summers. The thresholds are heuristic coverage rules.",
+      "contrast": "Day − night difference is paired on the same platform, cell and window (K).",
+      "diagnostics": "The combined-quality and error ≤ 2 K profiles are for comparison only."
+    },
+    "limits_title": "Recorded limitations ({{count}})",
+    "limits": {
+      "pending": "No scientific acceptance by the owner; not usable as a production or publication input.",
+      "heuristic": "The 6/11 and 10/14 thresholds are not validated against uncertainty.",
+      "selective": "Cloud, quality flags and surface type make support spatially selective; unsupported cells are empty.",
+      "platforms": "Terra and Aqua differ in sampling and overpass time.",
+      "no_local": "No neighbourhood- or building-scale temperature ranking.",
+      "no_daily": "No daily temperature, daily extreme or daily day–night difference.",
+      "no_trend": "No trend, anomaly or risk inference.",
+      "not_air": "Surface temperature is not air temperature.",
+      "area": "Administrative-unit intersections are coarse context only; no representativeness or land-only claim.",
+      "datum": "The source does not name the datum of its sinusoidal coordinate system."
+    },
+    "regional_title": "Regional summary (primary quality, supported cells)",
+    "regional_note": "Percentiles are across adequately supported cells only; they do not represent all of Istanbul.",
+    "maps_title": "Map sheets",
+    "kind": {
+      "absolute": "Surface temperature",
+      "contrast": "Day minus night",
+      "support": "Paired summer count",
+      "admin": "Administrative coverage panel"
+    },
+    "phase": {
+      "day": "Day",
+      "night": "Night",
+      "dayminusnight": "Day − night",
+      "support": "Support"
+    },
+    "metric": {
+      "absolute": "Period median of seasonal medians",
+      "contrast": "Period median of the paired day − night difference",
+      "support": "Number of summers with at least 6 valid day–night pairs",
+      "admin": "Administrative coverage of cells meeting the 10-summer threshold"
+    },
+    "unit": {
+      "absolute": "°C",
+      "contrast": "K",
+      "support": "number of summers (0–14)",
+      "admin": "cell and district counts"
+    },
+    "period": "2013–2026, June–August",
+    "support_text": "MODIS cell of about 927 m, 8-day composite",
+    "field": {
+      "title": "Title",
+      "metric": "Metric",
+      "period": "Period",
+      "unit": "Unit",
+      "support": "Measurement support",
+      "source": "Source and note"
+    },
+    "coverage_title": "Administrative-unit support (primary quality)",
+    "coverage_note": "Counts of units with no support and with less than half. Unit temperature values are deliberately not shown.",
+    "col": {
+      "product": "Product",
+      "unit": "Unit",
+      "cells": "Supported cells",
+      "p10": "P10",
+      "p50": "Median",
+      "p90": "P90",
+      "layer": "Layer",
+      "units": "Units",
+      "absent": "No support",
+      "half": "Less than half"
+    },
+    "layer": {
+      "admin_districts": "District",
+      "admin_neighborhoods": "Neighbourhood"
+    },
+    "files_title": "Rasters and tables",
+    "files_note": "Only the file you select and download is read. Unit tables hold coarse context; do not use them to rank neighbourhoods."
+  },
+  "atlas": {
+    "title": "{{cp}} map atlas",
+    "count": "{{count}} sheets",
+    "pending": "Awaiting owner scientific acceptance and publication",
+    "accepted": "Accepted with limitations",
+    "release": "Private release {{version}} · {{access}}",
+    "family": {
+      "complete_summer": {
+        "label": "Complete Summer",
+        "title": "Complete Summer — scientific rule",
+        "note": "Approved rule that needs observations in June, July and August; no fill and no Landsat 7. The 2013–2026 and 2015–2024 products have low coverage: archive only, not an analysis input."
+      },
+      "descriptive": {
+        "label": "Descriptive",
+        "title": "Observed Summer — descriptive",
+        "note": "Descriptive median of the summers with observations. It does not replace the Complete Summer products."
+      }
+    },
+    "lead": "Click a sheet: only that sheet opens at full resolution and can be zoomed.",
+    "empty": "No new atlas has been produced for this checkpoint yet.",
+    "unavailable": "The atlas could not be read (local verification may be required).",
+    "qa_flag": "Colour separation warning",
+    "prev": "Previous",
+    "next": "Next",
+    "fit": "Fit",
+    "method_title": "Method and limitations",
+    "qa_title": "Coverage and quality",
+    "col_product": "Product",
+    "col_coverage": "Valid area (%)",
+    "col_p0": "P0 complement (%)",
+    "method": {
+      "CP01": "For each summer (1 June–31 August), valid Q0 Landsat 8/9 surface temperature observations are combined per date, then the pixel median of the dates is taken. Three scenes (2014-08-02, 2018-06-01, 2018-08-29) are excluded with recorded reasons. Only cells left empty are completed with real observations that pass a stricter quality condition: first the Landsat 8/9 180/032 row and adjacent path, then Landsat 7 (2014, 2015, 2018). Existing valid pixels do not change; the source is kept in a separate mask.",
+      "CP02": "Per-scene NDVI, NDMI and MNDWI; summer median. P1 is primary; where a pixel has no P1 observation in the summer, the P0 complement is used. In 2014, 2015 and 2018, cells with no Landsat 8 observation at all use Landsat 7 ETM+ indices with a separate quality class.",
+      "CP03": "Two separate product families. “Complete-Summer”: the approved CP03 rule (monthly median, complete Jun–Jul–Aug summer, at least 4/5, 8/14, 6/10 complete summers). “Observed-Summer”: descriptive equal-year median of the annual observed summer medians.",
+      "CP04": "MODIS 8-day composites, error class ≤2 K. Within-summer median, then median of summers; at least 6/11 windows and 10/14 summers. Terra and Aqua kept separate."
+    },
+    "limits": {
+      "CP01": "This is surface temperature, not air temperature. The native Landsat thermal resolution is about 100 m (ETM+ 60 m). Month support differs between years (stated on the sheet); differences between years also reflect the observation dates. The Landsat 7 share is 1.30% in 2014, 1.70% in 2015 and 3.77% in 2018; the offset between sensors is not corrected. Not a trend or causal result.",
+      "CP02": "Aerosol quality is more uncertain in P0 pixels. The Landsat 7 share is about 1.0% in 2014, 1.9% in 2015 and 3.1% in 2018; its band ranges differ from OLI and no adjustment is applied. Cells without a real observation stay empty. Outside-area and inland-water tones are darker on the index maps.",
+      "CP03": "An observed-summer median is not a complete Jun–Aug representation. The historical and PROTECT complete-summer products have low coverage. No anomaly, trend or P90.",
+      "CP04": "About 1 km regional context; no building or neighbourhood detail or ranking. The day−night difference is not a daily temperature range or human exposure."
+    },
+    "low_coverage": "Coverage below 95%"
   }
 }

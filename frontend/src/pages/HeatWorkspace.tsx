@@ -1,3 +1,8 @@
+import Cp03View from "./Cp03View";
+import Cp04Review from "./Cp04Review";
+import AtlasGallery from "./AtlasGallery";
+import ReleaseArchive, { SingleFigure } from "./ReleaseArchive";
+import { mapLabel, type ReleaseCategory } from "./releaseModel";
 import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Flame, Lock, Map as MapIcon, PlayCircle, RefreshCw, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -10,6 +15,8 @@ import {
 
 const CITY = "istanbul";
 const EXECUTIONS = ["initial", "update", "full", "resume"] as const;
+const NO_SHEETS: ReleaseCategory[] = ["atlas_sheet"];   // eski paftalar: yeni atlas hazırsa aktif listede gösterilmez
+const ATLAS_CPS = ["CP01", "CP02", "CP03", "CP04"];
 
 function StateIcon({ state }: { state: ReturnType<typeof checkpointState> }) {
   if (state === "accepted" || state === "accepted_with_limitations") return <CheckCircle2 size={16} aria-hidden />;
@@ -31,6 +38,11 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [selected, setSelected] = useState<string>("CP01");
   const [presentation, setPresentation] = useState<HeatPresentation | null>(null);
   const [presRun, setPresRun] = useState<string | null>(null);
+  const [atlasSel, setAtlasSel] = useState("");
+  const [atlasLocSel, setAtlasLocSel] = useState<"" | "tr" | "en">("");
+  const [atlasReady, setAtlasReady] = useState(false);
+  const [atlasAccepted, setAtlasAccepted] = useState(false);
+  const onAtlas = useCallback((ready: boolean, accepted: boolean) => { setAtlasReady(ready); setAtlasAccepted(accepted); }, []);
 
   const load = useCallback(async () => {
     try {
@@ -77,6 +89,12 @@ export function HeatWorkspace({ accent }: { accent: string }) {
     );
   }
   const cp = overview.checkpoints.find((c) => c.checkpoint === selected) ?? overview.checkpoints[0];
+  const cpState = checkpointState(cp);
+  const acceptedNoRunner = cp.status !== "implemented" && (cpState === "accepted" || cpState === "accepted_with_limitations");
+  const atlasMaps = (presentation?.maps ?? []).slice().sort((a, b) => (a.item ?? "").localeCompare(b.item ?? "") || a.map_id.localeCompare(b.map_id));
+  const atlasItems = Array.from(new Set(atlasMaps.map((m) => m.item ?? "—")));
+  const atlasMap = atlasMaps.find((m) => m.map_id === atlasSel) ?? null;
+  const atlasLoc = i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en";
   const cpStale = (c: HeatCheckpoint) =>
     c.checkpoint === "CP00" ? staleProducts(stale?.checkpoints.CP00)
       : c.checkpoint === "CP01" ? (stale?.checkpoints.CP01 ?? []).flatMap((x) => staleProducts(x)) : [];
@@ -124,13 +142,16 @@ export function HeatWorkspace({ accent }: { accent: string }) {
 
         <div className="panel">
           <h3 className="panel-title">{cp.checkpoint} · {cp.title}</h3>
-          {cp.status !== "implemented" ? (
+          {cp.checkpoint === "CP04" && cp.status !== "implemented" && !acceptedNoRunner ? (
+            <p className="muted small">{t(atlasAccepted ? "heat.atlas_accepted_only" : "heat.review_only")}</p>
+          ) : cp.status !== "implemented" && !acceptedNoRunner ? (
             <EmptyState icon={Lock} accent={accent} title={t("heat.unimplemented_title")} body={t("heat.unimplemented_body", { prereq: cp.prerequisites.join(", ") || "—" })} />
           ) : (
             <>
+              {acceptedNoRunner && <p className="muted small">{t("heat.accepted_no_runner")}</p>}
               <dl className="kv">
                 <div className="kv-row"><dt>{t("heat.prerequisites")}</dt><dd>{cp.prerequisites.join(", ") || t("heat.none")}</dd></div>
-                <div className="kv-row"><dt>{t("heat.execution_modes")}</dt><dd>{cp.execution_modes.map((m) => t(`heat.execution.${m}`)).join(" · ")}</dd></div>
+                {!acceptedNoRunner && <div className="kv-row"><dt>{t("heat.execution_modes")}</dt><dd>{cp.execution_modes.map((m) => t(`heat.execution.${m}`)).join(" · ")}</dd></div>}
                 <div className="kv-row"><dt>{t("heat.current_acceptance")}</dt><dd>{cp.current_entry ?? t("heat.none")}</dd></div>
               </dl>
               <h4 className="small muted" style={{ marginTop: 18 }}>{t("heat.entries")}</h4>
@@ -164,6 +185,12 @@ export function HeatWorkspace({ accent }: { accent: string }) {
           )}
         </div>
       </div>
+
+      {ATLAS_CPS.includes(cp.checkpoint) && <AtlasGallery key={cp.checkpoint} cp={cp.checkpoint} onState={onAtlas} />}
+      {cp.checkpoint === "CP03" && <Cp03View hideSheets={atlasReady} />}
+      {cp.checkpoint === "CP03" && <ReleaseArchive cp="CP03" exclude={NO_SHEETS} />}
+      {cp.checkpoint === "CP02" && <ReleaseArchive cp="CP02" exclude={atlasReady ? NO_SHEETS : undefined} />}
+      {cp.checkpoint === "CP04" && <Cp04Review hideSheets={atlasReady} atlasAccepted={atlasAccepted} />}
 
       {cp.checkpoint === "CP01" && cp.status === "implemented" && (
         <div className="heat-grid">
@@ -232,7 +259,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         </div>
       )}
 
-      {cp.checkpoint === "CP01" && cp.status === "implemented" && (
+      {cp.checkpoint === "CP01" && cp.status === "implemented" && !atlasReady && (
         <div className="panel">
           <h3 className="panel-title"><MapIcon size={18} aria-hidden /> {t("heat.maps_title")}</h3>
           {!presentation || presentation.state === "none" || !presRun ? (
@@ -243,19 +270,45 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                 <StatusPill label={t("heat.normalization_status", { status: presentation.record?.normalization?.status ?? "—" })} />
                 <StatusPill label={t("heat.compositions", { count: presentation.record?.compositions?.principal_compositions ?? 0 })} />
               </div>
-              <div className="heat-gallery">
-                {(presentation.maps ?? []).map((m) => (
-                  <figure key={m.map_id}>
-                    <img loading="lazy" alt={m.map_id}
-                      src={api.heatPreviewUrl(CITY, presRun, presentation.presentation_id ?? "", m.map_id, i18n.language === "tr" ? "tr" : "en")} />
-                    <figcaption className="small muted">{m.map_id}</figcaption>
-                  </figure>
-                ))}
+              <p className="muted small">{t("heat.maps_select_lead", { count: atlasMaps.length })}</p>
+              <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
+                <label>
+                  {t("heatrelease.map")}{" "}
+                  <select value={atlasSel} onChange={(e) => setAtlasSel(e.target.value)}>
+                    <option value="">{t("heatrelease.choose")}</option>
+                    {atlasItems.map((it) => (
+                      <optgroup key={it} label={t(`heat.map_item.${it}`, { defaultValue: it })}>
+                        {atlasMaps.filter((m) => (m.item ?? "—") === it).map((m) => (
+                          <option key={m.map_id} value={m.map_id}>{mapLabel(m.map_id)}</option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
+                {atlasMap && (
+                  <label>
+                    {t("cp03view.map.language")}{" "}
+                    <select value={atlasLocSel || atlasLoc} onChange={(e) => setAtlasLocSel(e.target.value as "tr" | "en")}>
+                      {(["tr", "en"] as const).map((l) => <option key={l} value={l}>{t(`cp03view.map.${l}`)}</option>)}
+                    </select>
+                  </label>
+                )}
               </div>
+              {atlasMap && (
+                <dl className="kv">
+                  <div className="kv-row"><dt>{t("heat.map_item_label")}</dt><dd>{t(`heat.map_item.${atlasMap.item}`, { defaultValue: atlasMap.item ?? "—" })} <code className="small">{atlasMap.item}</code></dd></div>
+                  <div className="kv-row"><dt>{t("heat.map_validation")}</dt><dd>{atlasMap.validation_status ?? "—"} · {atlasMap.qa_status ?? "—"}</dd></div>
+                  <div className="kv-row"><dt>{t("heat.map_id")}</dt><dd><code>{atlasMap.map_id}</code></dd></div>
+                </dl>
+              )}
+              <SingleFigure alt={atlasMap?.map_id ?? ""}
+                url={atlasMap ? api.heatPreviewUrl(CITY, presRun, presentation.presentation_id ?? "", atlasMap.map_id, atlasLocSel || atlasLoc) : null} />
             </>
           )}
         </div>
       )}
+
+      {cp.checkpoint === "CP01" && <ReleaseArchive cp="CP01" exclude={atlasReady ? NO_SHEETS : undefined} />}
     </div>
   );
 }

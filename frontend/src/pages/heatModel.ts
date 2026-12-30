@@ -119,8 +119,13 @@ export function codeKey(prefix: string, code: string | null | undefined, known: 
 export function checkpointState(
   cp: HeatCheckpoint,
 ): "unimplemented" | "accepted" | "accepted_with_limitations" | "candidate" | "no_result" {
-  if (cp.status !== "implemented") return "unimplemented";
   const cur = cp.entries.find((e) => e.entry_id === cp.current_entry);
+  if (cp.status !== "implemented") {
+    // Uygulama içi çalıştırıcısı olmayan (CLI ile üretilmiş) checkpoint: yalnız kayıttaki güncel kabul gösterilir.
+    if (cur?.state === "owner_accepted") return "accepted";
+    if (cur?.state === "accepted_with_limitations") return "accepted_with_limitations";
+    return "unimplemented";
+  }
   if (cur?.state === "owner_accepted") return "accepted";
   if (cur?.state === "accepted_with_limitations") return "accepted_with_limitations";
   if (cp.entries.some((e) => e.state === "candidate" || e.state === "technically_validated")) return "candidate";

@@ -1,4 +1,53 @@
 {
+  "cp03view": {
+    "title": "CP03 kısıtlı sonuçlar",
+    "subtitle": "Salt okunur ve kısıtlı. İstanbul için tanımlayıcı yüzey sıcaklığı destek özeti.",
+    "refresh": "Yenile",
+    "loading": "Yükleniyor…",
+    "state": "Kabul durumu",
+    "states": {
+      "accepted_with_limitations": "Sınırlamalarla kabul edildi"
+    },
+    "verification_pass": "Doğrulama kontrollerinin tümü geçti ({{count}})",
+    "verification_fail": "Doğrulama tam geçmedi ({{passed}}/{{count}})",
+    "columns": {
+      "quality": "Kalite",
+      "period": "Dönem",
+      "support": "Destek",
+      "coverage": "Kapsam",
+      "status": "Bilimsel durum",
+      "rasters": "Raster adları"
+    },
+    "seasons": "en az {{count}} tam sezon",
+    "months": "aylar",
+    "map": {
+      "title": "Harita önizlemesi",
+      "select": "Harita",
+      "language": "Dil",
+      "tr": "Türkçe",
+      "en": "English",
+      "alt": "CP03 harita önizlemesi",
+      "none": "Bu sürüm için harita önizlemesi yok.",
+      "failed": "Harita yüklenemedi."
+    },
+    "limitations_title": "Zorunlu sınırlamalar",
+    "limitations": {
+      "descriptive_support_only": "Yalnızca tanımlayıcı destek bilgisidir.",
+      "grid_30m_not_measurement": "30 m ızgara bir ölçüm değildir.",
+      "no_trend_anomaly_p90_q2_cross_regime_admin_stats": "Trend, anomali, P90, Q2, rejimler arası karşılaştırma ve idari istatistik yoktur.",
+      "cp03d_waits_cp06": "CP03-D, CP06'yı bekler."
+    },
+    "errors": {
+      "verification_required": "Bu görünüm için yerel doğrulama gerekir.",
+      "cp03_not_accepted": "CP03 henüz sınırlamalarla kabul edilmiş durumda değil.",
+      "cp03_not_authorized": "Bu sonuçlara erişim yetkisi yok.",
+      "cp03_stale": "Yayın güncel değil; yenileyin.",
+      "cp03_integrity": "Sonuç bütünlüğü doğrulanamadı.",
+      "cp03_unavailable": "Sonuçlar şu anda kullanılamıyor.",
+      "map_not_found": "Harita bulunamadı.",
+      "default": "Sonuçlar yüklenemedi."
+    }
+  },
   "app": {
     "tagline": "Kentsel İklim Zekâsı Platformu"
   },

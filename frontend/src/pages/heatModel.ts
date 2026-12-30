@@ -181,6 +181,22 @@ export function splitLegacyPresentation(cp: HeatCheckpoint, ev: StaleEval | unde
   return { active: active.filter(x => x.codes.length), archived };
 }
 
+/** Only CP00/CP01 registry identities influence their online report; unrelated checkpoint writes do not. */
+export function heatStatusScope(overview: HeatOverview): string {
+  return JSON.stringify(overview.checkpoints.filter(c => c.checkpoint === "CP00" || c.checkpoint === "CP01")
+    .map(c => [c.checkpoint, c.current_entry, c.entries.map(e => [e.entry_id, e.state, e.origin?.presentation_id ?? null])]));
+}
+
+/** Delayed preliminary responses must not overwrite a verified online result for the same identity. */
+export function mergePreliminaryStatus(previous: StaleReport | null, incoming: StaleReport, sameScope: boolean): StaleReport {
+  return sameScope && previous && !previous.offline ? previous : incoming;
+}
+
+/** Offline results are incomplete diagnostics, not confirmed active warning counts. */
+export function verifiedStatus(report: StaleReport | null): StaleReport | null {
+  return report && !report.offline ? report : null;
+}
+
 export function progressFraction(job: HeatJob | null): number | null {
   const p = job?.progress;
   if (!p || p.done == null || !p.total) return null;

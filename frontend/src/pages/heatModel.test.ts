@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkpointState, checkpointStale, codeKey, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, type HeatCheckpoint, type StaleEval, type StaleReport } from "./heatModel";
+import { checkpointState, checkpointStale, codeKey, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, mergePreliminaryStatus, verifiedStatus, type HeatOverview, type HeatCheckpoint, type StaleEval, type StaleReport } from "./heatModel";
 
 const base: HeatCheckpoint = {
   checkpoint: "CP01", status: "implemented", title: "t", line: "main", prerequisites: ["CP00"],
@@ -87,5 +87,44 @@ describe("legacy atlas separation", () => {
       expect(splitLegacyPresentation(cp, ev, x).active).toEqual(staleProducts(ev));
     }
     expect(splitLegacyPresentation({ ...cp, entries: [entry(id, "accepted_with_limitations")] }, ev, atlas).archived).toEqual([]);
+  });
+});
+
+describe("online status stability", () => {
+  const cp00: StaleEval = { entry_id: "CP00:a", stale: false, products: {} };
+  const online: StaleReport = { offline: false, checkpoints: { CP00: cp00, CP01: [] } };
+  const offline: StaleReport = { offline: true, checkpoints: { CP00: { ...cp00, stale: true, products: {
+    "CP00.crs_registry": { stale: true, reasons: [{ product: "CP00.crs_registry", code: "owner_decision_changed", detail: null }], unverifiable: [] }
+  } } } };
+  const overview: HeatOverview = {
+    city_id: "istanbul", registry_version: 23, active_job: null, publication: "",
+    checkpoints: [{ ...base, checkpoint: "CP00", current_entry: "CP00:a", entries: [{ ...entry("CP00:a", "accepted_with_limitations"), checkpoint: "CP00" }] },
+      { ...base, current_entry: "CP01:a", entries: [entry("CP01:a", "accepted_with_limitations")] },
+      { ...base, checkpoint: "CP05", current_entry: null }]
+  };
+  it("offline diagnostics never generate confirmed active warning counts", () => {
+    expect(verifiedStatus(offline)).toBeNull();
+    expect(staleProducts(checkpointStale(overview.checkpoints[0], verifiedStatus(offline)).current)).toEqual([]);
+  });
+  it("delayed offline polling cannot replace verified result for unchanged scope", () => {
+    let state: StaleReport | null = offline;
+    state = online;
+    for (let i=0; i<20; i++) state = mergePreliminaryStatus(state, offline, true);
+    expect(verifiedStatus(state)).toBe(online);
+    expect(staleProducts(checkpointStale(overview.checkpoints[0], state).current)).toEqual([]);
+  });
+  it("unrelated registry increments preserve scope, true relevant changes invalidate it", () => {
+    const unrelated = { ...overview, registry_version: 24, checkpoints: overview.checkpoints.map(c =>
+      c.checkpoint === "CP05" ? { ...c, current_entry: "CP05:new" } : c) };
+    expect(heatStatusScope(unrelated)).toBe(heatStatusScope(overview));
+    const changed = { ...overview, registry_version: 25, checkpoints: overview.checkpoints.map(c =>
+      c.checkpoint === "CP00" ? { ...c, current_entry: "CP00:b" } : c) };
+    expect(heatStatusScope(changed)).not.toBe(heatStatusScope(overview));
+    expect(verifiedStatus(mergePreliminaryStatus(online, offline, false))).toBeNull();
+  });
+  it("real subsequent online warning remains a confirmed warning", () => {
+    const changedOnline = { ...offline, offline: false };
+    expect(staleProducts(checkpointStale(overview.checkpoints[0], verifiedStatus(changedOnline)).current))
+      .toEqual([{ product: "CP00.crs_registry", codes: ["owner_decision_changed"] }]);
   });
 });

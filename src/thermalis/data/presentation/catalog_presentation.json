@@ -43,6 +43,50 @@
                   "en": "USGS Landsat 8–9 Collection 2 Level-2 science products (OLI/TIRS L2SP), WRS-2 path/row 180/031: per-scene surface temperature, surface reflectance and quality bands."},
       "summary_source": "records/version.json source.product + collection.json assets",
       "components": {"SCENES": {"tr": "Landsat sahneleri", "en": "Landsat scenes"}},
+      "places": {
+        "ISTANBUL_180031": {
+          "summary": {"tr": "USGS Landsat 8–9 Collection 2 Level-2 bilimsel ürünleri (OLI/TIRS L2SP), WRS-2 180/031 ve komşu sahneler: sahne başına yüzey sıcaklığı, yüzey yansıtımı ve kalite bantları.",
+                      "en": "USGS Landsat 8–9 Collection 2 Level-2 science products (OLI/TIRS L2SP), WRS-2 180/031 and neighbouring scenes: per-scene surface temperature, surface reflectance and quality bands."}
+        },
+        "ISTANBUL_OLI_TIRS_2018": {
+          "title": {"tr": "Landsat 8 İlçe Desteği — 2018", "en": "Landsat 8 District Support — 2018"},
+          "summary": {"tr": "2018 yazında ilçe kapsamasını tamamlayan tek Landsat 8 OLI/TIRS Collection 2 Level-2 sahnesi.",
+                      "en": "Single Landsat 8 OLI/TIRS Collection 2 Level-2 scene that completes district coverage in summer 2018."}
+        },
+        "ISTANBUL_OLI_TIRS_DISTRICT_FILL": {
+          "title": {"tr": "Landsat 8–9 İlçe Desteği — 2013–2025", "en": "Landsat 8–9 District Support — 2013–2025"},
+          "summary": {"tr": "Yaz aylarında ilçe kapsamasını tamamlayan 15 Landsat 8–9 OLI/TIRS Collection 2 Level-2 sahnesi.",
+                      "en": "15 Landsat 8–9 OLI/TIRS Collection 2 Level-2 scenes that complete summer district coverage."}
+        },
+        "ISTANBUL_ETM_PLUS_2018": {
+          "title": {"tr": "Landsat 7 İlçe Desteği — 2018", "en": "Landsat 7 District Support — 2018"},
+          "summary": {"tr": "2018 yazında ilçe kapsamasını tamamlayan tek Landsat 7 ETM+ Collection 2 Level-2 sahnesi. Bant aralıkları Landsat 8–9 ile aynı değildir.",
+                      "en": "Single Landsat 7 ETM+ Collection 2 Level-2 scene that completes district coverage in summer 2018. Band ranges differ from Landsat 8–9."},
+          "variables": {
+            "ST_B6": {"tr": "Yeryüzü Yüzey Sıcaklığı", "en": "Land Surface Temperature"},
+            "SR_B1": {"tr": "Yüzey Yansıtımı – Mavi (B1)", "en": "Surface Reflectance – Blue (B1)"},
+            "SR_B2": {"tr": "Yüzey Yansıtımı – Yeşil (B2)", "en": "Surface Reflectance – Green (B2)"},
+            "SR_B3": {"tr": "Yüzey Yansıtımı – Kırmızı (B3)", "en": "Surface Reflectance – Red (B3)"},
+            "SR_B4": {"tr": "Yüzey Yansıtımı – Yakın Kızılötesi (B4)", "en": "Surface Reflectance – Near Infrared (B4)"},
+            "SR_B5": {"tr": "Yüzey Yansıtımı – Kısa Dalga Kızılötesi 1,6 µm (B5)", "en": "Surface Reflectance – Short-wave Infrared 1.6 µm (B5)"},
+            "SR_B7": {"tr": "Yüzey Yansıtımı – Kısa Dalga Kızılötesi 2,2 µm (B7)", "en": "Surface Reflectance – Short-wave Infrared 2.2 µm (B7)"}
+          }
+        },
+        "ISTANBUL_ETM_PLUS_DISTRICT_FILL": {
+          "title": {"tr": "Landsat 7 İlçe Desteği — 2014–2015", "en": "Landsat 7 District Support — 2014–2015"},
+          "summary": {"tr": "2014 ve 2015 yazlarında ilçe kapsamasını tamamlayan 10 Landsat 7 ETM+ Collection 2 Level-2 sahnesi. Bant aralıkları Landsat 8–9 ile aynı değildir.",
+                      "en": "10 Landsat 7 ETM+ Collection 2 Level-2 scenes that complete district coverage in summers 2014 and 2015. Band ranges differ from Landsat 8–9."},
+          "variables": {
+            "ST_B6": {"tr": "Yeryüzü Yüzey Sıcaklığı", "en": "Land Surface Temperature"},
+            "SR_B1": {"tr": "Yüzey Yansıtımı – Mavi (B1)", "en": "Surface Reflectance – Blue (B1)"},
+            "SR_B2": {"tr": "Yüzey Yansıtımı – Yeşil (B2)", "en": "Surface Reflectance – Green (B2)"},
+            "SR_B3": {"tr": "Yüzey Yansıtımı – Kırmızı (B3)", "en": "Surface Reflectance – Red (B3)"},
+            "SR_B4": {"tr": "Yüzey Yansıtımı – Yakın Kızılötesi (B4)", "en": "Surface Reflectance – Near Infrared (B4)"},
+            "SR_B5": {"tr": "Yüzey Yansıtımı – Kısa Dalga Kızılötesi 1,6 µm (B5)", "en": "Surface Reflectance – Short-wave Infrared 1.6 µm (B5)"},
+            "SR_B7": {"tr": "Yüzey Yansıtımı – Kısa Dalga Kızılötesi 2,2 µm (B7)", "en": "Surface Reflectance – Short-wave Infrared 2.2 µm (B7)"}
+          }
+        }
+      },
       "variables": {
         "ST_B10": {"tr": "Yeryüzü Yüzey Sıcaklığı", "en": "Land Surface Temperature"},
         "ST_QA": {"tr": "Yüzey Sıcaklığı Belirsizliği", "en": "Surface Temperature Uncertainty"},

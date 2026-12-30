@@ -43,8 +43,19 @@ class OwnerDecision(BaseModel):
 
 
 def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable[[int, str], Exception],
-             verification_channel: Callable[[Request], str | None]) -> None:
+             verification_channel: Callable[[Request], str | None],
+             derived_releases: Callable[[], list[dict[str, Any]]] | None = None) -> None:
+    """``derived_releases``: DATA türetilmiş sürüm otoritesi (kabuk enjekte eder). Verilmezse veya hata verirse yayın
+    durumu ``unverified`` gösterilir — kabulden yayın çıkarılmaz, sabit bir durum yazılmaz."""
     from .jobs import JobError, JobManager
+
+    def authority() -> list[dict[str, Any]] | None:
+        if derived_releases is None:
+            return None
+        try:
+            return list(derived_releases())
+        except Exception:  # noqa: BLE001 — DATA otoritesi okunamadı: doğrulanamaz
+            return None
 
     managers: dict[str, JobManager] = {}
 
@@ -97,15 +108,24 @@ def register(app: FastAPI, *, analysis_root: Callable[[], Path], error: Callable
             rg = reg(city).load()
         except RegistryError as exc:
             raise error(409, exc.code) from None
+        from .publication_state import derive_publication_state, owner_limitations
+        releases = authority()
         cps = []
         for c in cr.checkpoints():
             cp = c["id"]
             ents = [e for e in rg["entries"] if e["checkpoint"] == cp]
+            cur_id = rg["current"].get(cp)
+            cur = next((e for e in ents if e["entry_id"] == cur_id), None)
             cps.append({"checkpoint": cp, "status": c["status"], "title": c["title"], "line": c.get("line"),
                         "prerequisites": c["prerequisites"], "execution_modes": c["execution_modes"],
-                        "current_entry": rg["current"].get(cp), "entries": [_entry_view(e) for e in ents]})
+                        "current_entry": cur_id, "entries": [_entry_view(e) for e in ents],
+                        "publication": derive_publication_state(cur, releases, analysis_id="HEAT", checkpoint=cp,
+                                                                city_id=city),
+                        "owner_limitations": owner_limitations(cur, analysis_root()) if cur else None})
         return {"city_id": city, "registry_version": rg["registry_version"], "checkpoints": cps,
-                "active_job": jobs().active(city), "publication": "NOT_AUTHORIZED"}
+                "active_job": jobs().active(city),
+                "publication": {"model": "derived_per_checkpoint",
+                                "data_authority": "available" if releases is not None else "unavailable"}}
 
     @app.get("/api/analysis/v1/heat/{city}/registry")
     def heat_registry(city: str) -> dict:
@@ -305,8 +325,17 @@ def _jsonable(x: Any) -> Any:
 
 
 def _entry_view(e: dict[str, Any], full: bool = False) -> dict[str, Any]:
+    """Kayıt girdisinin API görünümü. Kayıttaki ``publication_status`` kayıt anında dondurulmuş tarihsel değerdir
+    (OD-H1): ``publication_status_at_registration`` adıyla verilir; güncel yayın durumu overview ``publication``
+    nesnesindedir. Yayın kayıtları depolama hedefi (sağlayıcı/kova) OLMADAN verilir. Kayıt dosyası değiştirilmez."""
     keys = ["entry_id", "checkpoint", "run_id", "state", "production_mode", "created_at", "owner_decision",
-            "publication_status", "stale_flags", "origin", "manifest_sha256"]
+            "stale_flags", "origin", "manifest_sha256"]
     if full:
         keys += ["events", "limitations", "implementation_version", "method_sha256", "computation_fingerprints"]
-    return {k: e.get(k) for k in keys}
+    out = {k: e.get(k) for k in keys}
+    out["publication_status_at_registration"] = e.get("publication_status")
+    out["publications"] = [{k: p.get(k) for k in ("dataset_id", "version", "release_id", "published_at")}
+                           for p in (e.get("publications") or []) if isinstance(p, dict)]
+    if full:  # ham kayıt notları (aday aşaması dahil) — sahip sınırlılıkları owner_decision.limitations'tadır
+        out["registration_notes"] = out.pop("limitations")
+    return out

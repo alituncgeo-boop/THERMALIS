@@ -186,6 +186,25 @@ Durum değiştiren (yerel doğrulama kanalı zorunlu: bileşen anahtarı veya UI
 (`confirm_production: true` zorunlu), `POST /jobs/{id}/cancel`, `POST /registry/{entry_id}/decision`.
 Tüm kimlikler biçimce doğrulanır; yol bileşeni olarak kullanılmadan önce reddedilir. Yayın uç noktası yoktur.
 
+**Yayın durumu (okuma anında türetilir; PKG-01).** `overview` her checkpoint için `publication` nesnesi döndürür
+(`thermalis.analysis.publication_state`): kaynak, GÜNCEL kabul girdisinin `publications[]` kayıtları ile DATA
+türetilmiş sürüm defteridir (`/api/data/v1/derived` ile aynı içerik; kabuk `register(..., derived_releases=)` ile
+bağlar, ANALYSIS DATA iç modülünü almaz). Durumlar: `published_current` | `published_superseded` |
+`published_stale` | `revoked` | `not_published` | `unverified` | `no_accepted_result`. Bilimsel kabulden yayın
+çıkarılmaz; kayıt ile defter çelişirse ya da defter okunamazsa `unverified` + `mismatches` (kodlar:
+`data_authority_unavailable`, `release_unverifiable`, `record_without_release`, `release_bound_to_other_entry`,
+`record_release_identity_mismatch`, `release_without_registry_record`, `release_problem_unscoped`,
+`release_status_<durum>`). Doğrulanamayan bir DATA yansısı yayın olmadığına kanıt sayılmaz: checkpoint'in kanonik
+kimliğine (`THERMALIS_DERIVED/<ANALİZ>_<CP>/<ŞEHİR>`) veya kayıtlı veri kümesine ait olan ya da hiçbir veri kümesine
+güvenle bağlanamayan her sorun `unverified` yapar. Üst düzey
+`publication` artık `{model: "derived_per_checkpoint", data_authority: "available"|"unavailable"}` nesnesidir
+(önceki sabit `"NOT_AUTHORIZED"` metni kaldırıldı). Depolama sağlayıcısı/kova bilgisi API'de yer almaz.
+Girdi görünümünde kayıt anında dondurulmuş `publication_status` alanı `publication_status_at_registration` adıyla
+verilir (OD-H1; kayıt dosyası değişmez), `publications[]` hedef bilgisi olmadan eklenir; `/registry` tam
+görünümünde ham `limitations` alanı `registration_notes` adını alır — sahip sınırlılıkları `owner_decision.limitations`
+içindedir ve overview `owner_limitations` ile karar kaydının SHA-256 doğrulamasıyla (`verified` | `sha_mismatch` |
+`record_missing` | `unresolvable_ref` | `no_decision`) gösterilir.
+
 ## 10. Depolama tahmini (CP01 İstanbul, 80 sahne)
 
 Ölçüm tabanı: kanonik pilot yürütmesi `62b450` (sahne başına LST+QA+iç maskeler+destek ≈ 23,4 MB medyan, en çok

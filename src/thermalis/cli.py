@@ -797,6 +797,39 @@ def _data_analysis(args: argparse.Namespace) -> int:
     return 0
 
 
+def _city3d_import(args: argparse.Namespace) -> int:
+    from .city3d import MAX_MANIFEST, City3dError, install_archive
+
+    try:
+        with Path(args.manifest).open("rb") as handle:
+            raw = handle.read(MAX_MANIFEST + 1)
+        receipt = install_archive(_data_root(), args.city, args.release, Path(args.archive), raw,
+                                  args.archive_sha256, args.manifest_sha256)
+        print(json.dumps(receipt, ensure_ascii=False))
+        return 0
+    except (City3dError, OSError) as exc:
+        print(getattr(exc, "code", "city3d_import_failed"), file=sys.stderr)
+        return 2
+
+
+def _city3d_pull(args: argparse.Namespace) -> int:
+    from .city3d import City3dError, pull_release
+    from .objectstore.errors import StorageError
+    from .objectstore.factory import cloud_store
+    from .objectstore.prefixed import namespaced
+    from .settings import load_settings
+
+    settings = load_settings()
+    try:
+        store = namespaced(cloud_store(settings, "publisher"), settings.cloud.namespace)
+        receipt = pull_release(_data_root(), store, args.city, args.release)
+        print(json.dumps(receipt, ensure_ascii=False))
+        return 0
+    except (City3dError, StorageError, OSError) as exc:
+        print(getattr(exc, "code", "city3d_pull_failed"), file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="thermalis", description="THERMALIS — Urban Climate Intelligence Framework")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -959,6 +992,21 @@ def main(argv: list[str] | None = None) -> int:
     sa.set_defaults(func=_storage_set_authority)
     ls = storage_sub.add_parser("ledger-sync", help="Bulut defterini eşitle (it + çek + yerel günlükleri geri kur)")
     ls.set_defaults(func=_storage_ledger_sync)
+
+    city3d = sub.add_parser("city3d", help="3D CITY ENGINE: verify and install an immutable model")
+    city3d_sub = city3d.add_subparsers(dest="city3d_command", required=True)
+    city3d_import = city3d_sub.add_parser("import", help="Install verified local ZIP and standalone manifest")
+    city3d_import.add_argument("--city", required=True)
+    city3d_import.add_argument("--release", required=True)
+    city3d_import.add_argument("--archive", required=True)
+    city3d_import.add_argument("--manifest", required=True)
+    city3d_import.add_argument("--archive-sha256", required=True)
+    city3d_import.add_argument("--manifest-sha256", required=True)
+    city3d_import.set_defaults(func=_city3d_import)
+    city3d_pull = city3d_sub.add_parser("pull", help="Read committed private R2 model and verify local installation")
+    city3d_pull.add_argument("--city", required=True)
+    city3d_pull.add_argument("--release", required=True)
+    city3d_pull.set_defaults(func=_city3d_pull)
 
     from .analysis.heat.cli import register as _register_analysis
 

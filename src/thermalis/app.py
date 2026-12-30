@@ -43,7 +43,7 @@ MODULE_STATUS: dict[str, str] = {
     "data": "in_progress",
     "analysis_lab": "not_started",
     "risk_engine": "not_started",
-    "city3d": "not_started",
+    "city3d": "in_progress",
     "intelligence": "not_started",
 }
 ANALYSIS_DOMAINS = ("heat", "drought", "flood", "coast", "fire", "extremes")
@@ -240,6 +240,31 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
             _UI_SESSIONS.add(session)
         response.set_cookie(UI_COOKIE, session, httponly=True, samesite="strict", path="/api", secure=False)
         return {"verification_allowed": True, "channel": "ui_session", "identity_verified": False}
+
+    @app.get("/api/city3d/v1/models")
+    def city3d_models(request: Request) -> dict:
+        from .city3d import list_models
+
+        if verification_channel(request) is None:
+            raise _error(403, "physical_access_not_authorized")
+        return {"models": list_models(effective_data_root(load_settings()))}
+
+    @app.get("/api/city3d/v1/viewer/{city}/{release}/{path:path}", include_in_schema=False)
+    def city3d_asset(city: str, release: str, path: str, request: Request) -> FileResponse:
+        from .city3d import CSP, MIME, City3dError, resolve_asset
+
+        if verification_channel(request) is None:
+            raise _error(403, "physical_access_not_authorized")
+        try:
+            asset = resolve_asset(effective_data_root(load_settings()), city, release, path)
+        except (City3dError, OSError) as exc:
+            raise _error(404, "city3d_asset_not_found") from exc
+        headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+                   "Cross-Origin-Resource-Policy": "same-origin"}
+        if asset.suffix.lower() == ".html":
+            headers["Content-Security-Policy"] = CSP
+        return FileResponse(asset, media_type=MIME.get(asset.suffix.lower(), "application/octet-stream"),
+                            headers=headers)
 
     @app.get("/api/health")
     def health() -> dict:

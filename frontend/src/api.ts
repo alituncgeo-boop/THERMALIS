@@ -525,7 +525,20 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+export interface City3dModel {
+  city: string;
+  release: string;
+  runtime: string;
+  asset_count: number;
+  asset_bytes: number;
+  manifest_sha256: string;
+  source: "local" | "r2";
+  verified_at_utc: string;
+  viewer_url: string;
+}
+
 export const api = {
+  city3dModels: () => request<{ models: City3dModel[] }>("/city3d/v1/models"),
   health: () => request<Health>("/health"),
   settings: () => request<Settings>("/settings"),
   updateSettings: (update: Partial<Omit<Settings, "data_root_is_default">>) =>
@@ -588,6 +601,7 @@ export const api = {
 };
 
 const KNOWN_ERRORS = new Set([
+  "city3d_asset_not_found",
   "project_name_exists",
   "project_not_found",
   "data_root_not_absolute",

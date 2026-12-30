@@ -20,6 +20,10 @@ birbirlerinin konuşma geçmişine değil, **bu belgelere + canlı kataloğa** d
 | [analysis-lab/HEAT-OD2-PROPOSAL.md](analysis-lab/HEAT-OD2-PROPOSAL.md) | OD-2 çözüm önerisi v1 (sahip onayı bekliyor): EPSG:5261 yolu, belirsizlik bütçesi, İstanbul kapsamı |
 | [analysis-lab/cartography/README.md](analysis-lab/cartography/README.md) | Scientific Cartographic Engine (SCE): ortak bilimsel pafta motoru, MapSpec, QA, kabul durumu |
 
+## 3D CITY ENGINE
+
+[city3d-engine.md](city3d-engine.md) — bağımsız, doğrulanmış model alıcısı ve yerel görüntüleme.
+
 ## Ayrıntılı DATA belgeleri (konu başına tek kaynak)
 
 | Belge | Konu |

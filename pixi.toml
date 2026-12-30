@@ -50,6 +50,8 @@ data = { cmd = "python -m thermalis data", cwd = "src" }
 analysis = { cmd = "python -m thermalis analysis", cwd = "src" }
 # Nesne deposu: pixi run storage status · storage credentials set --role publisher
 storage = { cmd = "python -m thermalis storage", cwd = "src" }
+# 3D CITY ENGINE: explicit immutable model release pull/import (private data stays outside repo)
+city3d = { cmd = "python -m thermalis city3d", cwd = "src" }
 # CANLI R2 duman testi (yalnız elle; THERMALIS_R2_LIVE_TEST=1 gerekir; sentetik veri). Bkz. docs/cloud-storage.md
 r2-smoke = { cmd = "python -m thermalis storage smoke-test --role publisher --confirm-live", cwd = "src" }
 # CANLI uçtan uca bulut kabul testi (yalnız elle; sentetik; e2e-tests/<çalıştırma>/ ad alanı, geçici katalog)

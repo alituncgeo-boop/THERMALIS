@@ -15,9 +15,6 @@ from typing import Any
 
 from ..stale import evaluate
 
-DATASET = "THERMALIS_DATA/HD02_LANDSAT_LST/ISTANBUL_180031/SCENES"
-FIELDS = {("CP00.crs_registry", "decisions", "istanbul/OD-2"),
-          ("CP00.crs_registry", "sources", DATASET), ("CP00.grids", "sources", DATASET)}
 SCOPE = "CRS_AND_GRID_COMPATIBILITY_ONLY_NO_SCIENTIFIC_ACCEPTANCE"
 
 
@@ -33,7 +30,7 @@ def _root(analysis_root: Path, city_id: str) -> Path:
     return Path(analysis_root) / "HEAT" / city_id / "registry" / "technical_revalidations"
 
 
-def _overlay(entry: dict, current: dict, candidate: dict) -> dict | None:
+def _overlay(entry: dict, current: dict, candidate: dict, city_id: str) -> dict | None:
     if (candidate.get("base_entry_id"), candidate.get("base_identity_sha256"), candidate.get("base_manifest_sha256")) != (
         entry.get("entry_id"), entry.get("identity_sha256"), entry.get("manifest_sha256")):
         return None
@@ -41,7 +38,13 @@ def _overlay(entry: dict, current: dict, candidate: dict) -> dict | None:
         return None
     basis = entry["basis"]
     deltas = candidate["deltas"]
-    if len(deltas) != 3 or {(d["product"], d["field"], d["key"]) for d in deltas} != FIELDS:
+    from .cp00 import load_city
+    allowed_sources = load_city(city_id)["sources"]["landsat_l2sp_st"]["datasets"]
+    fields = {(d["product"], d["field"], d["key"]) for d in deltas}
+    if len(deltas) != 3 or not any(fields == {
+        ("CP00.crs_registry", "decisions", f"{city_id}/OD-2"),
+        ("CP00.crs_registry", "sources", source), ("CP00.grids", "sources", source)
+    } for source in allowed_sources):
         return None
     out = deepcopy(basis)
     # Require readable current fingerprints, exact old and new values, before making any replacement.
@@ -79,7 +82,7 @@ def effective_basis(analysis_root: Path, city_id: str, entry: dict, current: dic
             # Evidence is stored with the append-only record and rechecked on every use.
             if not _verify_evidence(candidate, root / key):
                 continue
-            out = _overlay(entry, current, candidate)
+            out = _overlay(entry, current, candidate, city_id)
             if out is not None:
                 matches.append((out, key))
         except (OSError, ValueError, TypeError, KeyError):
@@ -98,7 +101,7 @@ def register(analysis_root: Path, city_id: str, entry: dict, current: dict, path
         raise ValueError("unexpected_candidate_state")
     if not _verify_evidence(candidate, path.parent):
         raise ValueError("evidence_integrity_failure")
-    out = _overlay(entry, current, candidate)
+    out = _overlay(entry, current, candidate, city_id)
     if out is None:
         raise ValueError("current_dependencies_do_not_match_attestation")
     before = evaluate(entry["basis"], current)

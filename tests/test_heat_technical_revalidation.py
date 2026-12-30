@@ -5,9 +5,12 @@ from copy import deepcopy
 import pytest
 
 from thermalis.analysis.heat.technical_revalidation import (
-    DATASET, SCOPE, effective_basis, register,
+    SCOPE, effective_basis, register,
 )
 from thermalis.analysis.stale import evaluate
+from thermalis.analysis.heat.cp00 import load_city
+
+DATASET = load_city("istanbul")["sources"]["landsat_l2sp_st"]["datasets"][0]
 
 
 @pytest.fixture
@@ -77,3 +80,13 @@ def test_unrelated_future_implementation_change_not_cleared(case):
     cur["products"]["CP00.grids"]["implementation"]["sha256"]="future"
     b,_=effective_basis(root,"istanbul",e,cur)
     assert evaluate(b,cur)["stale"]
+
+def test_out_of_role_source_cannot_be_registered(case):
+    root, entry, current, path = case
+    candidate = json.loads(path.read_text())
+    for d in candidate["deltas"]:
+        if d["field"] == "sources":
+            d["key"] = "unrelated-source"
+    path.write_text(json.dumps(candidate))
+    with pytest.raises(ValueError, match="current_dependencies_do_not_match_attestation"):
+        register(root, "istanbul", entry, current, path, scope=SCOPE)

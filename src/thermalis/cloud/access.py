@@ -65,7 +65,10 @@ def bundle_items(folder: Path, prefix: str, archive: str, member: str) -> list[C
 
 def materialize_asset(data_root: Path, store: ObjectStore | None, cache: ObjectCache | None, layer_dataset_id: str,
                       version: str | None = None, *, disk_free: Callable[[Path], int] | None = None,
-                      directory_member: str | None = None) -> dict[str, Any]:
+                      directory_member: str | None = None, lease_seconds: float | None = None) -> dict[str, Any]:
+    """``lease_seconds`` verilirse döndürülen önbellek kopyası hesaplama süresince süreli kirayla tahliyeye karşı korunur
+    (``compute_lease``); kira yanıt dönmeden, malzemeleştirme kirası bırakılmadan önce alınır. Verilmezse davranış
+    değişmez (kira yanıt sonrası bırakılır)."""
     from ..data.catalog_index import storage_location
     from ..data.contract import _layer, _physical
 
@@ -87,9 +90,9 @@ def materialize_asset(data_root: Path, store: ObjectStore | None, cache: ObjectC
             from ..data.formats.zip_index import vsizip
 
             return {"backend": "local", "path": vsizip((folder / "payload" / f"{archive}.zip").as_posix(), member),
-                    "materialized": False, "dataset_version": layer["dataset_version"]}
+                    "materialized": False, "dataset_version": layer["dataset_version"], **_local_lease(lease_seconds)}
         return {"backend": "local", "path": str(folder / "payload" / asset["path"]), "materialized": False,
-                "dataset_version": layer["dataset_version"]}
+                "dataset_version": layer["dataset_version"], **_local_lease(lease_seconds)}
     if store is None or cache is None:
         raise StorageError("cloud_store_not_available", key=layer_dataset_id)
     commit = json.loads((folder / "_COMMIT.json").read_text(encoding="utf-8"))
@@ -113,16 +116,29 @@ def materialize_asset(data_root: Path, store: ObjectStore | None, cache: ObjectC
     try:
         with cache.materialize(store, name, items) as root:
             path = root.joinpath(*asset["path"].split("/"))
+            lease = _compute_lease(cache, items, lease_seconds)
     except CacheFull as exc:
         raise CacheCapacityExceeded(exc.detail, key=asset["path"]) from None
-    return {"backend": "r2", "path": str(path), "materialized": True, "bytes": total, "files": len(items),
+    return {**lease, "backend": "r2", "path": str(path), "materialized": True, "bytes": total, "files": len(items),
             "dataset_version": layer["dataset_version"],
             # Arşiv içi üyeler: sıkıştırılmış aralık okunur, yerelde açılır; içerik SHA-256'sı iç manifestle doğrulanmış üye
             # özetiyle (records/bundle.json) karşılaştırılır. Aksi hâlde nesne özeti commit işaretindekiyle karşılaştırılır.
             "verification": "member_sha256_against_inner_manifest_after_range_read_and_inflate" if member
             else "sha256_per_object_against_commit",
-            "lease": "released_after_response",
-            "note": "Önbellekteki kopya salt okunurdur ve önbellek dolarsa tahliye edilebilir; kullanmadan hemen önce yeniden isteyin."}
+            "lease": "compute_lease" if lease else "released_after_response",
+            "note": "Önbellekteki kopya salt okunurdur. Süreli kira yoksa önbellek dolduğunda tahliye edilebilir; kullanmadan hemen "
+                    "önce yeniden isteyin. Süreli kira varsa hesaplama bitince bırakın."}
+
+
+def _compute_lease(cache: ObjectCache, items: list[CacheItem], lease_seconds: float | None) -> dict[str, Any]:
+    if lease_seconds is None:
+        return {}
+    return {"compute_lease": cache.acquire_lease([i.sha256 for i in items], lease_seconds)}
+
+
+def _local_lease(lease_seconds: float | None) -> dict[str, Any]:
+    # Yerel sürüm önbelleğe kopyalanmaz ve hiçbir zaman tahliye edilmez: kira gerekmez.
+    return {} if lease_seconds is None else {"compute_lease": None, "lease": "not_applicable_local_release"}
 
 
 # --------------------------------------------------------------------------- raster koleksiyonu: aralıklı erişim
@@ -194,7 +210,7 @@ def remote_raster_session(settings) -> Iterator[None]:
 
 def materialize_member(data_root: Path, store: ObjectStore | None, cache: ObjectCache | None, layer_dataset_id: str,
                        version: str | None, item_id: str, member: str, *,
-                       disk_free: Callable[[Path], int] | None = None) -> dict[str, Any]:
+                       disk_free: Callable[[Path], int] | None = None, lease_seconds: float | None = None) -> dict[str, Any]:
     """Tek bir arşiv üyesini (ör. ST_B10 COG) arşivin tamamını indirmeden, aralıklı okumayla önbelleğe getirir.
 
     Yalnız üyenin baytları ``Range`` istekleriyle indirilir; üye SHA-256'sı koleksiyon kaydıyla doğrulanmadan
@@ -206,13 +222,13 @@ def materialize_member(data_root: Path, store: ObjectStore | None, cache: Object
         asset, _ = _physical(data_root, _layer(data_root, layer_dataset_id, version))
         if asset and asset["format"] == "directory_manifest":
             return materialize_asset(data_root, store, cache, layer_dataset_id, version,
-                                     disk_free=disk_free, directory_member=member)
+                                     disk_free=disk_free, directory_member=member, lease_seconds=lease_seconds)
     layer, coll, loc = _collection_context(data_root, layer_dataset_id, version)
     item, asset = find_asset(coll, item_id, member)
     where = asset_location(data_root, loc, item, asset)
     if loc["backend"] != "r2":
         return {"backend": "local", "path": where["gdal_path"], "materialized": False, "dataset_version": layer["dataset_version"],
-                "note": "Yerel arşiv: üye /vsisubfile/ ile doğrudan okunur (kopya yok)."}
+                "note": "Yerel arşiv: üye /vsisubfile/ ile doğrudan okunur (kopya yok).", **_local_lease(lease_seconds)}
     if store is None or cache is None:
         raise StorageError("cloud_store_not_available", key=layer_dataset_id)
     size = int(asset["bytes"])
@@ -228,8 +244,10 @@ def materialize_member(data_root: Path, store: ObjectStore | None, cache: Object
     try:
         with cache.materialize(store, tag, items) as root:
             path = root / name
+            lease = _compute_lease(cache, items, lease_seconds)
     except CacheFull as exc:
         raise CacheCapacityExceeded(exc.detail, key=member) from None
-    return {"backend": "r2", "path": str(path), "materialized": True, "bytes": size, "dataset_version": layer["dataset_version"],
+    return {**lease, "backend": "r2", "path": str(path), "materialized": True, "bytes": size,
+            "dataset_version": layer["dataset_version"], "lease": "compute_lease" if lease else "released_after_response",
             "verification": "member_sha256_against_collection_record", "transfer": "http_range_requests_member_only",
             "values": "source_values_unconverted"}

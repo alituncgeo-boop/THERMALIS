@@ -8,7 +8,8 @@ doğrudan bağlanılmaz.
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from contextlib import contextmanager
+from typing import Any, Iterator, Protocol
 
 import httpx
 
@@ -114,11 +115,38 @@ class HttpDataSource:
         """Doğrulanmış, salt okunur yerel yol. Önbellek tahliye edilebilir: yol kalıcı saklanmaz, her kullanımda istenir."""
         return self._req("POST", "/api/data/v1/materialize", json={"id": dataset_id, "version": version})
 
-    def materialize_member(self, dataset_id: str, version: str, item: str, asset: str) -> dict[str, Any]:
+    def materialize_member(self, dataset_id: str, version: str, item: str, asset: str,
+                           lease_seconds: float | None = None) -> dict[str, Any]:
         """Raster koleksiyonu üyesi (ör. tek Landsat bandı): DATA üyeyi koleksiyon kaydındaki SHA-256'ya karşı doğrular
-        ve salt okunur önbellek yolunu döndürür. Yol kalıcı saklanmaz; çağıran ayrıca yerel baytları yeniden özetler."""
-        return self._req("POST", "/api/data/v1/materialize",
-                         json={"id": dataset_id, "version": version, "item": item, "asset": asset})
+        ve salt okunur önbellek yolunu döndürür. Yol kalıcı saklanmaz; çağıran ayrıca yerel baytları yeniden özetler.
+
+        ``lease_seconds`` verilirse kopya bu süre boyunca tahliyeye karşı kiralanır (``compute_lease``); hesaplama bitince
+        ``release_lease`` çağrılmalıdır (``leased_member`` bunu kendisi yapar)."""
+        body: dict[str, Any] = {"id": dataset_id, "version": version, "item": item, "asset": asset}
+        if lease_seconds is not None:
+            body["lease_seconds"] = lease_seconds
+        return self._req("POST", "/api/data/v1/materialize", json=body)
+
+    def renew_lease(self, lease_id: str, lease_seconds: float) -> dict[str, Any]:
+        return self._req("POST", "/api/data/v1/materialize/lease", json={"lease_id": lease_id, "lease_seconds": lease_seconds})
+
+    def release_lease(self, lease_id: str) -> dict[str, Any]:
+        return self._req("POST", "/api/data/v1/materialize/lease", json={"lease_id": lease_id})
+
+    @contextmanager
+    def leased_member(self, dataset_id: str, version: str, item: str, asset: str,
+                      lease_seconds: float = 3600.0) -> Iterator[dict[str, Any]]:
+        """Üyeyi hesaplama süresince kiralı tutar; blok bitince (hata olsa da) kira bırakılır. Yerel sürümde kira gerekmez."""
+        r = self.materialize_member(dataset_id, version, item, asset, lease_seconds=lease_seconds)
+        lease = r.get("compute_lease")
+        try:
+            yield r
+        finally:
+            if lease:
+                try:
+                    self.release_lease(lease["lease_id"])
+                except DataAccessError:
+                    pass  # süreli kira kendiliğinden düşer; bırakma hatası hesaplama sonucunu değiştirmez
 
 
 def pin_from_descriptor(desc: dict[str, Any]) -> InputPin:

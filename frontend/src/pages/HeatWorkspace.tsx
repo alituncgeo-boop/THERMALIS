@@ -19,7 +19,7 @@ import {
 const CITY = "istanbul";
 const EXECUTIONS = ["initial", "update", "full", "resume"] as const;
 const NO_SHEETS: ReleaseCategory[] = ["atlas_sheet"];   // eski paftalar: yeni atlas hazırsa aktif listede gösterilmez
-const ATLAS_CPS = ["CP01", "CP02", "CP03", "CP04"];
+const ATLAS_CPS = ["CP01", "CP02", "CP03", "CP04", "CP06"];
 
 function StateIcon({ state }: { state: ReturnType<typeof checkpointState> }) {
   if (state === "accepted" || state === "accepted_with_limitations") return <CheckCircle2 size={16} aria-hidden />;
@@ -48,6 +48,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [cp01Atlas, setCp01Atlas] = useState<AtlasListing | null | undefined>(undefined);
   const [atlasAccepted, setAtlasAccepted] = useState(false);
   const onAtlas = useCallback((_ready: boolean, accepted: boolean) => { setAtlasAccepted(accepted); }, []);
+  const [workingReady, setWorkingReady] = useState(false);
+  const onWorking = useCallback((ready: boolean) => { setWorkingReady(ready); }, []);
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
@@ -194,6 +196,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
           <h3 className="panel-title">{cp.checkpoint} · {cp.title}</h3>
           {cp.checkpoint === "CP04" && cp.status !== "implemented" && !acceptedNoRunner ? (
             <p className="muted small">{t(atlasAccepted ? "heat.atlas_accepted_only" : "heat.review_only")}</p>
+          ) : cp.checkpoint === "CP06" && workingReady && cp.status !== "implemented" && !acceptedNoRunner ? (
+            <p className="muted small">{t("heat.cp06_review_only")}</p>
           ) : cp.status !== "implemented" && !acceptedNoRunner ? (
             <EmptyState icon={Lock} accent={accent} title={t("heat.unimplemented_title")} body={t("heat.unimplemented_body", { prereq: cp.prerequisites.join(", ") || "—" })} />
           ) : (
@@ -220,7 +224,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   </tbody>
                 </table>
               )}
-              {ATLAS_CPS.includes(cp.checkpoint) && <p className="muted small">{t("heat.atlas_lifecycle_scope")}</p>}
+              {ATLAS_CPS.includes(cp.checkpoint) && cp.checkpoint !== "CP06" && <p className="muted small">{t("heat.atlas_lifecycle_scope")}</p>}
               {!onlineChecking && selectedStale.supported && cp.current_entry && (!selectedStale.current || selectedStale.current.stale == null) &&
                 <p className="muted small">{t("heat.stale_unknown")}</p>}
               {cpStale(cp).length > 0 && (
@@ -277,6 +281,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
 
       {primaryHeatAtlas(cp.checkpoint) === "review" && <ReviewAtlasGallery key={"review-"+cp.checkpoint} checkpoint={cp.checkpoint} />}
       {primaryHeatAtlas(cp.checkpoint) === "accepted" && <AtlasGallery key={"accepted-atlas-"+cp.checkpoint} cp={cp.checkpoint} onState={cp.checkpoint==="CP04" ? onAtlas : undefined} />}
+      {primaryHeatAtlas(cp.checkpoint) === "working" && <AtlasGallery key={"working-atlas-"+cp.checkpoint} cp={cp.checkpoint} onState={onWorking} />}
       {cp.checkpoint === "CP03" && <Cp03View hideSheets={true} />}
       {cp.checkpoint === "CP03" && <ReleaseArchive cp="CP03" exclude={NO_SHEETS} />}
       {cp.checkpoint === "CP02" && <ReleaseArchive cp="CP02" exclude={NO_SHEETS} />}

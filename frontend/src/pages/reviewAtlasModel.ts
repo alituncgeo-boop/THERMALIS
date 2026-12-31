@@ -87,9 +87,10 @@ export function cp01DisplaySelection(listing: ReviewListing | null | undefined):
 /** Presentation route is checkpoint policy, not fetch readiness or authorization.
  * Never fall back to obsolete single-map selectors; unavailable primary is a truthful error.
  */
-export function primaryHeatAtlas(cp: string): "review" | "accepted" | "none" {
+export function primaryHeatAtlas(cp: string): "review" | "accepted" | "working" | "none" {
   if (cp === "CP01" || cp === "CP03" || cp === "CP05") return "review";
   if (cp === "CP02" || cp === "CP04") return "accepted";
+  if (cp === "CP06") return "working"; // private package awaiting owner acceptance; same gallery, never shown as accepted
   return "none";
 }
 export function validPrimaryReviewListing(raw: unknown, cp: ReviewCheckpoint): raw is ReviewListing {

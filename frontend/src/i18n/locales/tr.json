@@ -1550,6 +1550,7 @@
     },
     "accepted_no_runner": "Bu checkpoint'in uygulama içi çalıştırıcısı yok; uygulama dışında üretilip kabul edildi. Kayıttaki güncel kabul ve yayımlanmış sürüm salt okunur gösterilir.",
     "review_only": "Bu checkpoint için uygulama içi çalıştırıcı ve kabul kaydı yok. Aşağıdaki özel inceleme paketi bilimsel kabul beklemektedir.",
+    "cp06_review_only": "Bu checkpoint için uygulama içi çalıştırıcı yok. Aşağıdaki sıcak olay paftaları ve grafikleri özel bir çalışma paketidir; sahip bilimsel kabulünü bekliyor ve analiz girdisi değildir.",
     "atlas_accepted_only": "Bu checkpoint için uygulama içi çalıştırıcı yok. Aşağıdaki altı atlas ürünü CP01–CP04 sürümüyle sınırlılıklarıyla kabul edildi."
   },
   "cp04review": {
@@ -1670,8 +1671,13 @@
     "title": "{{cp}} harita atlası",
     "count": "{{count}} pafta",
     "pending": "Sahip bilimsel kabulü ve yayın bekliyor",
+    "pending_released": "Özel çalışma sürümü; sahip bilimsel kabulü bekleniyor",
     "accepted": "Sınırlılıklarla kabul edildi",
     "release": "Özel sürüm {{version}} · {{access}}",
+    "season": {
+      "year": "Tüm yıl",
+      "jja": "Haziran–Ağustos"
+    },
     "family": {
       "complete_summer": {
         "label": "Tam Yaz",
@@ -1682,6 +1688,26 @@
         "label": "Betimsel",
         "title": "Gözlenen Yaz — betimsel",
         "note": "Gözlem bulunan yazların betimsel medyanı. Tam Yaz ürünlerinin yerine geçmez."
+      },
+      "period": {
+        "label": "Dönem",
+        "title": "Dönem ortalamaları ve eşikler — CHELSA",
+        "note": "1995–2024 tarihsel destekleyici dönem ve 2015–2024 referans dönemi; tüm yıl ve Haziran–Ağustos ayrı. Bir ölçütün iki dönemi aynı renk ölçeğindedir."
+      },
+      "annual": {
+        "label": "Yıllık",
+        "title": "Yıllık paftalar — CHELSA, 1995–2024",
+        "note": "Her ölçüt için 30 yılda tek ortak renk ölçeği. Betimseldir; eğilim olarak okunmaz."
+      },
+      "land": {
+        "label": "ERA5-Land",
+        "title": "ERA5-Land, 0,1° doğal hücre",
+        "note": "Boş alanlar modelde kara değeri olmayan hücrelerdir; doldurulmadı."
+      },
+      "chart": {
+        "label": "Grafik",
+        "title": "Grafikler ve destek",
+        "note": "Saatlik nokta serileri, istasyon karşılaştırması, ilçe-yıl değerleri ve alan desteği. Noktalardan harita üretilmedi."
       }
     },
     "lead": "Bir paftaya tıklayın: yalnız o pafta tam çözünürlükte açılır ve yakınlaştırılabilir.",
@@ -1700,13 +1726,15 @@
       "CP01": "Her yaz (1 Haziran–31 Ağustos) için geçerli Q0 Landsat 8/9 yüzey sıcaklığı gözlemleri aynı tarihte birleştirilir, sonra tarihlerin piksel medyanı alınır. Üç sahne (2014-08-02, 2018-06-01, 2018-08-29) gerekçeli olarak kabul dışıdır. Yalnız boş kalan hücreler, daha sıkı kalite koşulunu geçen gerçek gözlemlerle tamamlanır: önce Landsat 8/9’un 180/032 karesi ve komşu yolu, o da yoksa Landsat 7 (2014, 2015, 2018). Mevcut geçerli pikseller değişmez; kaynak ayrı maskede tutulur.",
       "CP02": "Sahne bazında NDVI, NDMI ve MNDWI; yaz medyanı. P1 birincildir; bir pikselde yaz boyunca P1 gözlemi yoksa P0 tamamlayıcı kullanılır. 2014, 2015 ve 2018’de Landsat 8 gözlemi hiç olmayan hücrelerde Landsat 7 ETM+ indeksi ayrı bir kalite sınıfıyla kullanılır.",
       "CP03": "İki ayrı ürün ailesi. “Tam Yaz”: onaylı CP03 kuralı (aylık medyan, Haz–Tem–Ağu tam yaz, en az 4/5, 8/14, 6/10 tam yaz). “Gözlenen Yaz”: yıllık gözlenen yaz medyanlarının yıllar eşit ağırlıklı betimsel medyanı.",
-      "CP04": "MODIS 8 günlük bileşimler, hata sınıfı ≤2 K. Yaz içi medyan, sonra yazların medyanı; en az 6/11 pencere ve 10/14 yaz. Terra ve Aqua ayrı."
+      "CP04": "MODIS 8 günlük bileşimler, hata sınıfı ≤2 K. Yaz içi medyan, sonra yazların medyanı; en az 6/11 pencere ve 10/14 yaz. Terra ve Aqua ayrı.",
+      "CP06": "2 m hava sıcaklığından olaylar. TX35: Tmax > 35 °C; TR20: Tmin > 20 °C. q90 eşiği 2015–2024 sabit referansı ve 5 günlük takvim penceresidir; referans yıllarında bootstrap uygulanır. HWE3: en az 3, WSDI: en az 6 ardışık gün TX > q90. Şiddet, olay günlerindeki eşik aşımının toplamıdır (°C·gün). Eksik gün olayı keser ve olay sansürlü kaydedilir. İlçe değeri hücrelerin alan ağırlıklı ortalamasıdır."
     },
     "limits": {
       "CP01": "Yüzey sıcaklığıdır, hava sıcaklığı değildir. Landsat termal doğal çözünürlüğü yaklaşık 100 m’dir (ETM+ 60 m). Ay desteği yıllara göre eşit değildir (paftada yazılıdır); yıllar arası fark gözlem tarihini de yansıtır. Landsat 7 payı 2014’te %1,30, 2015’te %1,70, 2018’de %3,77’dir; sensörler arası sapma düzeltilmemiştir. Eğilim veya nedensel sonuç değildir.",
       "CP02": "P0 piksellerinde aerosol kalitesi daha belirsizdir. Landsat 7 payı 2014’te yaklaşık %1,0, 2015’te %1,9, 2018’de %3,1’dir; bant aralıkları OLI’den farklıdır ve düzeltme uygulanmamıştır. Gerçek gözlemi olmayan hücreler boş kalır. İl dışı ve iç su tonları indeks haritalarında daha koyudur.",
       "CP03": "Gözlenen yaz medyanı tam Haz–Tem–Ağu temsili değildir. Tarihsel ve PROTECT tam yaz ürünlerinin kapsaması düşüktür. Anomali, eğilim veya P90 üretilmez.",
-      "CP04": "Yaklaşık 1 km bölgesel bağlamdır; bina veya mahalle ayrıntısı ve sıralaması üretilemez. Gündüz−gece farkı günlük sıcaklık aralığı ya da insan maruziyeti değildir."
+      "CP04": "Yaklaşık 1 km bölgesel bağlamdır; bina veya mahalle ayrıntısı ve sıralaması üretilemez. Gündüz−gece farkı günlük sıcaklık aralığı ya da insan maruziyeti değildir.",
+      "CP06": "Model hava sıcaklığıdır; yüzey sıcaklığı, UTCI, sağlık riski veya mahalle ölçümü değildir. Yazın günlük en yüksek sıcaklık iki havalimanında (LTBA, LTFJ) istasyondan 2–3 °C düşüktür; TX35 sayıları büyük olasılıkla olduğundan azdır. CHELSA günü 06–06 UTC’dir. ERA5-Land desteği beş ilçede %90’ın altındadır. 2026 yalnız 31 Ağustos’a kadardır. Eğilim veya nedensel sonuç değildir."
     },
     "low_coverage": "Kapsama %95 altında"
   }

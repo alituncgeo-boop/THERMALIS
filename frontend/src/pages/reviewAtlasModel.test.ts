@@ -77,7 +77,7 @@ it("adopts precisely CP03 revised seven and two unchanged descriptive IDs",()=>{
 });
 
 it("routes all CP01–05 atlas views without obsolete fallback, independent of load/auth state",()=>{
- expect(["CP00","CP01","CP02","CP03","CP04","CP05","CP06"].map(primaryHeatAtlas)).toEqual(["none","review","accepted","review","accepted","review","none"]);
+ expect(["CP00","CP01","CP02","CP03","CP04","CP05","CP06"].map(primaryHeatAtlas)).toEqual(["none","review","accepted","review","accepted","review","working"]);
  expect(validPrimaryReviewListing(candidate,"CP05")).toBe(true);
  expect(validPrimaryReviewListing(candidate,"CP01-RECOMPUTE")).toBe(false);
  expect(validPrimaryReviewListing({...candidate,checkpoint:"CP03"},"CP03")).toBe(false);

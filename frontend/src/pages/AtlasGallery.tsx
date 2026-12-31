@@ -10,7 +10,8 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
   const { t, i18n } = useTranslation();
   const uiLang: "tr" | "en" = i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en";
   const [data, setData] = useState<AtlasListing | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"auth"|"unavailable"|null>(null);
+  const [revision, setRevision] = useState(0);
   const [loc, setLoc] = useState<"tr" | "en" | "">("");
   const [open, setOpen] = useState<number | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -18,13 +19,13 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
 
   useEffect(() => {
     const ac = new AbortController();
-    setData(null); setFailed(false); setOpen(null); onState?.(false, false);
+    setData(null); setFailed(null); setOpen(null); onState?.(false, false);
     fetch(atlasUrl(cp), { credentials: "same-origin", cache: "no-store", signal: ac.signal })
-      .then((r) => { if (!r.ok) throw new Error("atlas"); return r.json() as Promise<AtlasListing>; })
+      .then((r) => { if (r.status === 401 || r.status === 403) throw new Error("auth"); if (!r.ok) throw new Error("unavailable"); return r.json() as Promise<AtlasListing>; })
       .then((j) => { setData(j); onState?.(j.items.length > 0, atlasAccepted(j)); })
-      .catch((e) => { if (e?.name !== "AbortError") setFailed(true); });
+      .catch((e) => { if (e?.name !== "AbortError") setFailed(e?.message === "auth" ? "auth" : "unavailable"); });
     return () => ac.abort();
-  }, [cp, onState]);
+  }, [cp, onState, revision]);
 
   const count = data?.items.length ?? 0;
   useEffect(() => {
@@ -38,7 +39,7 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
     return () => window.removeEventListener("keydown", onKey);
   }, [open, count]);
 
-  if (failed) return <section className="panel"><p role="alert">{t("atlas.unavailable")}</p></section>;
+  if (failed) return <section className="panel"><h3 className="panel-title">{t("atlas.title", { cp })}</h3><p role="alert">{t(failed === "auth" ? "heatreview.authorization_required" : "atlas.unavailable")}</p><button type="button" className="ghost-button" onClick={() => setRevision(n => n+1)}>{t("heat.refresh")}</button></section>;
   if (!data) return <section className="panel"><p role="status">{t("heatrelease.loading")}</p></section>;
   if (!count) return <section className="panel"><p className="muted">{t("atlas.empty")}</p></section>;
 

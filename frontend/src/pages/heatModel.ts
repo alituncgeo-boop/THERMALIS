@@ -185,8 +185,15 @@ export function splitLegacyPresentation(cp: HeatCheckpoint, ev: StaleEval | unde
   return { active: active.filter(x => x.codes.length), archived, pending };
 }
 
-/** Only CP00/CP01 registry identities influence their online report; unrelated checkpoint writes do not. */
+/** Only immutable current accepted CP00/CP01 identities govern the last verified active status.
+ * A new non-current candidate must not invalidate this cache; it still triggers an archival recheck.
+ */
 export function heatStatusScope(overview: HeatOverview): string {
+  return JSON.stringify(overview.checkpoints.filter(c => c.checkpoint === "CP00" || c.checkpoint === "CP01")
+    .map(c => [c.checkpoint, c.current_entry, c.entries.filter(e => e.entry_id === c.current_entry)
+      .map(e => [e.entry_id, e.state, e.origin?.presentation_id ?? null, e.owner_decision ?? null])]));
+}
+export function heatStatusAuditScope(overview: HeatOverview): string {
   return JSON.stringify(overview.checkpoints.filter(c => c.checkpoint === "CP00" || c.checkpoint === "CP01")
     .map(c => [c.checkpoint, c.current_entry, c.entries.map(e => [e.entry_id, e.state, e.origin?.presentation_id ?? null])]));
 }
@@ -197,6 +204,19 @@ export function mergePreliminaryStatus(previous: StaleReport | null, incoming: S
 }
 
 /** Offline results are incomplete diagnostics, not confirmed active warning counts. */
+export function pendingStatusCell(onlineChecking: boolean): "-" | null {
+  return onlineChecking ? "-" : null;
+}
+/** During background/first-load checks no temporary global label is shown.
+ * A previous timestamp is shown separately; neither a pending check nor absence is a verified success.
+ */
+export function statusHeaderLabel(report: StaleReport | null, onlineChecking: boolean, onlineFailed: boolean): string | null {
+  if (onlineChecking) return null;
+  if (onlineFailed) return verifiedStatus(report) ? "heat.stale_last_verified" : "heat.stale_offline";
+  return verifiedStatus(report) ? "heat.stale_online" : "heat.stale_offline";
+}
+
+
 export function verifiedStatus(report: StaleReport | null): StaleReport | null {
   return report && !report.offline ? report : null;
 }

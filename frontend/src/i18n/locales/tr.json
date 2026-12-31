@@ -1420,7 +1420,7 @@
     "lead": "Checkpoint durumu, kabul kaydı, güncellik uyarıları ve üretim işleri. Gösterilen her bilgi kayıtlı yürütme kanıtından okunur; sonuç üretilmez. Bu ekrandan yayın yapılamaz.",
     "registry_version": "Kayıt sürümü {{version}}",
     "publication_not_authorized": "Yeni yayın ayrı yetki ister",
-    "stale_offline": "STALE: çevrimdışı değerlendirme (DATA kaynakları doğrulanmadı)",
+    "stale_offline": "Çevrimdışı kontrol: DATA kaynaklarının güncel durumu henüz doğrulanmadı.",
     "stale_online": "Güncellik: DATA ile doğrulandı",
     "checkpoints": "Checkpoint'ler",
     "col_checkpoint": "Checkpoint",
@@ -1463,7 +1463,6 @@
       "unknown": "Bilinmeyen durum"
     },
     "stale_reasons": "Güncel kabul kaydı: güncellik uyarıları",
-    "stale_offline": "Çevrimdışı kontrol: DATA kaynaklarının güncel durumu henüz doğrulanmadı.",
     "technical_revalidation": "CRS ve grid uyumluluğu teknik olarak yeniden doğrulandı; bilimsel kabul ve kaynak pinleri değişmedi.",
     "legacy_presentation_history": "Tarihsel sunumun güncellik kayıtları",
     "legacy_presentation_note": "Eski 80 paftalık sunum ayrı korunur. Güncel 14 yıllık atlasın yayımlanmış sürümü farklıdır; yalnız eski sunum yapılandırması uyarısı burada gösterilir.",
@@ -1641,6 +1640,31 @@
     },
     "files_title": "Raster ve tablolar",
     "files_note": "Yalnız seçip indirdiğiniz dosya okunur. Birim tabloları kaba bağlam içerir; mahalle sıralaması için kullanmayın."
+  },
+  "heatreview": {
+    "authorization_required": "Paftaları görüntülemek için yetkili yerel THERMALIS oturumu gerekiyor. Uygulamanın yetkili bağlantısıyla yeniden açın; eski pafta seçicisi gösterilmeyecek.",
+    "current": "Güncel Paftalar",
+    "cp03_main": "CP03 — Güncel pafta seti",
+    "cp03_qa": "Kalite denetimi — yalnız OLI (QA)",
+    "cp03_adopted_note": "Görsel sunum onaylandı; bilimsel kabul bekleniyor. Tam-yaz setinde Landsat 7 destek gözlemleri vardır; zaman ve sensör bileşimi homojen değildir. Önceki bilimsel bağımlılıklar korunur.",
+    "cp05_limits": "2016–2017 seyrek tarihsel gözlemler ayrı değerlendirilir. 2025/2026 Nisan 2025 sonrası işleme rejiminde yer alır; dönemler arasında otomatik homojen iklim eğilimi çıkarılmaz. Gündüz-gece farkı günlük sıcaklık aralığı değildir.",
+    "scope": "Kapsam kimliği: {{value}}",
+    "title": "Bilimsel İnceleme Adayları",
+    "pending": "Bilimsel kabul bekliyor",
+    "not_input": "Analiz girdisi olarak yetkili değil",
+    "lead": "Aday paftalar, kabul edilmiş atlası değiştirmeden inceleme için sunulur. Bunlar nihai bilimsel kabul veya yayın yetkisi değildir.",
+    "empty": "Bu aşama için doğrulanmış inceleme paftası bulunmuyor.",
+    "unavailable": "İnceleme paftaları doğrulanamadı.",
+    "coverage": "Kapsam: %{{value}}",
+    "group": {
+      "CP01": "CP01 • Kaynak iyileştirme adayı",
+      "CP01-OLI": "CP01 • Yalnız OLI ek kaynak adayı",
+      "CP03": "CP03 • Tam-yaz yeniden analiz adayı",
+      "CP05": "CP05 • Sentinel-3 gündüz/gece incelemesi",
+      "CP01-RECOMPUTE": "Yıllık gözlenen yaz yüzey sıcaklığı"
+    },
+    "cp01_main": "Yıllık gözlenen yaz yüzey sıcaklığı",
+    "cp01_adopted_note": "Gözlenen yazlar, geçerli aylara eşit ağırlık; bilimsel inceleme sürüyor. Tam-yaz veya iklim eğilimi değildir."
   },
   "atlas": {
     "title": "{{cp}} harita atlası",

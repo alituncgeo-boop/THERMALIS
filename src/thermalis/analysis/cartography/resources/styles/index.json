@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "styles": {
     "SCIENTIFIC_ATLAS_V1": "styles/scientific_atlas_v1.json",
-    "SCIENTIFIC_ATLAS_V1_SIGNED": "styles/scientific_atlas_v1_signed.json"
+    "SCIENTIFIC_ATLAS_V1_SIGNED": "styles/scientific_atlas_v1_signed.json",
+    "SCIENTIFIC_ATLAS_CP02_V2": "styles/scientific_atlas_cp02_v2.json"
   }
 }

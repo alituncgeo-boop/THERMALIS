@@ -79,3 +79,28 @@ def test_style_approval_does_not_approve_maps_or_publication():
     assert st["owner_visual_approval_status"] == "PENDING_OWNER_VISUAL_REVIEW"
     assert st["publication_eligibility_status"] == "NOT_ELIGIBLE"
     assert st["publication_authorization_status"] == "NOT_AUTHORIZED"
+
+
+
+def test_cp02_palette_approval_is_presentation_only():
+    from thermalis.analysis.cartography import symbology
+    style, ref = registry.style("SCIENTIFIC_ATLAS_CP02_V2")
+    assert style["version"] == "2.0.1" and style["status"] == "approved"
+    assert style["approval"]["owner_visual_acceptance"] == "ACCEPTED"
+    ids = ("cp02_ndvi_v2", "cp02_ndmi_v2", "cp02_mndwi_marine_v2")
+    assert tuple(style["palette_defaults"][k] for k in ("normalized_difference_vegetation_index",
+                 "normalized_difference_moisture_index", "modified_normalized_difference_water_index")) == ids
+    for pid in ids:
+        pal = registry.palette(pid)
+        assert symbology.palette_qa(pal)["status"] == "PASS"
+    class Res:
+        spec = {"governance": {"output_class": "production"}}
+        access = {"classification": "RESTRICTED"}
+        statuses = {"scientific_input_status": "EXPERIMENTAL", "scientific_acceptance_status": "PENDING_OWNER_REVIEW",
+                    "gate_blocks_owner_approval": False}
+        provisional_overlay = False
+    state = statuses(Res(), [], {"status": "PASS"}, style)
+    assert state["scientific_acceptance_status"] == "PENDING_OWNER_REVIEW"
+    assert state["owner_visual_approval_status"] == "PENDING_OWNER_VISUAL_REVIEW"
+    assert state["publication_authorization_status"] == "NOT_AUTHORIZED"
+    assert state["publication_eligibility_status"] == "NOT_ELIGIBLE"

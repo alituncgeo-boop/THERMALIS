@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkpointState, checkpointStale, codeKey, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, mergePreliminaryStatus, verifiedStatus, readVerifiedStatusSnapshot, saveVerifiedStatusSnapshot, statusRecheckDelay, type HeatOverview, type HeatCheckpoint, type StaleEval, type StaleReport } from "./heatModel";
+import { checkpointState, checkpointStale, codeKey, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, heatStatusAuditScope, pendingStatusCell, statusHeaderLabel, mergePreliminaryStatus, verifiedStatus, readVerifiedStatusSnapshot, saveVerifiedStatusSnapshot, statusRecheckDelay, type HeatOverview, type HeatCheckpoint, type StaleEval, type StaleReport } from "./heatModel";
 
 const base: HeatCheckpoint = {
   checkpoint: "CP01", status: "implemented", title: "t", line: "main", prerequisites: ["CP00"],
@@ -135,10 +135,26 @@ describe("online status stability", () => {
     const unrelated = { ...overview, registry_version: 24, checkpoints: overview.checkpoints.map(c =>
       c.checkpoint === "CP05" ? { ...c, current_entry: "CP05:new" } : c) };
     expect(heatStatusScope(unrelated)).toBe(heatStatusScope(overview));
+    const candidate = { ...overview, registry_version: 25, checkpoints: overview.checkpoints.map(c =>
+      c.checkpoint === "CP01" ? { ...c, entries: [...c.entries, entry("CP01:new-candidate","technically_validated")] } : c) };
+    expect(heatStatusScope(candidate)).toBe(heatStatusScope(overview));
+    expect(heatStatusAuditScope(candidate)).not.toBe(heatStatusAuditScope(overview));
     const changed = { ...overview, registry_version: 25, checkpoints: overview.checkpoints.map(c =>
       c.checkpoint === "CP00" ? { ...c, current_entry: "CP00:b" } : c) };
     expect(heatStatusScope(changed)).not.toBe(heatStatusScope(overview));
     expect(verifiedStatus(mergePreliminaryStatus(online, offline, false))).toBeNull();
+  });
+  it("shows neutral dash only while initial check is pending, not after failure", () => {
+    expect(pendingStatusCell(true)).toBe("-");
+    expect(pendingStatusCell(false)).toBeNull();
+  });
+  it("does not render any transient global label while pending; true failures remain visible", () => {
+    expect(statusHeaderLabel(null,true,false)).toBeNull();
+    expect(statusHeaderLabel(offline,true,false)).toBeNull();
+    expect(statusHeaderLabel(online,true,false)).toBeNull();
+    expect(statusHeaderLabel(null,false,true)).toBe("heat.stale_offline");
+    expect(statusHeaderLabel(online,false,true)).toBe("heat.stale_last_verified");
+    expect(statusHeaderLabel(online,false,false)).toBe("heat.stale_online");
   });
   it("real subsequent online warning remains a confirmed warning", () => {
     const changedOnline = { ...offline, offline: false };

@@ -133,13 +133,21 @@ ALLOWED_HOSTS_DEFAULT = "127.0.0.1,localhost"
 TOKEN_HEADER = "X-Thermalis-Component-Token"
 UI_COOKIE = "thermalis_ui_session"
 UI_CODE_TTL_SECONDS = 600
+# A closed/reopened browser can resume only while the same authorized process lives.
+UI_SESSION_TTL_SECONDS = 24 * 60 * 60
 
 # Arayüz oturumu: `thermalis start` tarayıcıyı tek kullanımlık bir kodla açar; kod HttpOnly, SameSite=Strict bir
 # oturum çerezine çevrilir. Yalnız bellekte tutulur (yeniden başlatmada düşer). Bu bir kullanıcı kimliği değil,
 # isteğin bu bilgisayarda programı başlatan kullanıcının tarayıcısından geldiğinin kanıtıdır.
 _UI_CODES: dict[str, float] = {}
-_UI_SESSIONS: set[str] = set()
+_UI_SESSIONS: dict[str, tuple[str, float]] = {}
 _UI_LOCK = threading.Lock()
+
+
+def ui_cookie_name(request: Request) -> str:
+    """Cookies are host-scoped, not port-scoped: separate local processes safely."""
+    port = request.url.port
+    return f"{UI_COOKIE}_{port}" if port is not None else UI_COOKIE
 
 
 def issue_ui_code() -> str:
@@ -213,9 +221,17 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
         return bool(supplied) and secrets.compare_digest(supplied, component_token())
 
     def ui_session(request: Request) -> bool:
-        value = request.cookies.get(UI_COOKIE, "")
+        name = ui_cookie_name(request)
+        value = request.cookies.get(name, "")
         with _UI_LOCK:
-            return bool(value) and value in _UI_SESSIONS
+            expiry = _UI_SESSIONS.get(value)
+            if expiry is None:
+                return False
+            scope, until = expiry
+            if until < time.monotonic():
+                _UI_SESSIONS.pop(value, None)
+                return False
+            return scope == name
 
     def verification_channel(request: Request) -> str | None:
         """Anlamsal doğrulama yazabilecek yerel kanal; yoksa None (istek reddedilir)."""
@@ -231,14 +247,18 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
         return {"verification_allowed": channel is not None, "channel": channel, "identity_verified": False}
 
     @app.post("/api/session/claim")
-    def session_claim(payload: SessionClaim, response: Response) -> dict:
+    def session_claim(payload: SessionClaim, response: Response, request: Request) -> dict:
         with _UI_LOCK:
             expiry = _UI_CODES.pop(payload.code, None)
             if expiry is None or expiry < time.monotonic():
                 raise _error(403, "session_code_invalid")
             session = secrets.token_urlsafe(32)
-            _UI_SESSIONS.add(session)
-        response.set_cookie(UI_COOKIE, session, httponly=True, samesite="strict", path="/api", secure=False)
+            now = time.monotonic()
+            for key in [k for k, (_, until) in _UI_SESSIONS.items() if until < now]:
+                _UI_SESSIONS.pop(key, None)
+            name = ui_cookie_name(request)
+            _UI_SESSIONS[session] = (name, now + UI_SESSION_TTL_SECONDS)
+        response.set_cookie(name, session, max_age=UI_SESSION_TTL_SECONDS, httponly=True, samesite="strict", path="/api", secure=False)
         return {"verification_allowed": True, "channel": "ui_session", "identity_verified": False}
 
     @app.get("/api/city3d/v1/models")
@@ -839,6 +859,9 @@ def create_app(static_dir: Path | None = None, *, watch: bool | None = None) -> 
 
     register_analysis_api(app, analysis_root=lambda: effective_data_root(load_settings()) / "analysis_lab",
                           error=_error, verification_channel=verification_channel)
+
+    from .analysis.heat_review_atlas import register_review_atlas
+    register_review_atlas(app, analysis_root=lambda: effective_data_root(load_settings()) / "analysis_lab", verification_channel=verification_channel, error=_error)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "DELETE"])
     def api_not_found(rest: str) -> None:

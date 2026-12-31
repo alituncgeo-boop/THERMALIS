@@ -75,11 +75,14 @@ class JobManager:
         d = self._dir(city_id)
         if not d.is_dir():
             return []
-        jobs = [fsutil.read_json(p) for p in d.glob("job-*.json")]
+        with self._lock:  # iş iş parçacığının yazımıyla aynı kritik bölge (Windows paylaşım ihlali yarışı yok)
+            jobs = [fsutil.read_json(p) for p in d.glob("job-*.json")]
         return sorted((j for j in jobs if j), key=lambda j: j.get("created_at") or "", reverse=True)
 
     def get(self, city_id: str, job_id: str) -> dict[str, Any]:
-        j = fsutil.read_json(self._path(city_id, job_id))
+        path = self._path(city_id, job_id)
+        with self._lock:
+            j = fsutil.read_json(path)
         if j is None:
             raise JobError("job_not_found", job_id)
         return j

@@ -12,6 +12,7 @@ birbirlerinin konuşma geçmişine değil, **bu belgelere + canlı kataloğa** d
 | [data-architecture.md](data-architecture.md) | THERMALIS DATA'nın uygulanmış durumu: R2, kayıtlar, katalog kurulumu, erişim, yetki, kod haritası, sınırlamalar |
 | [analysis-lab-integration.md](analysis-lab-integration.md) | DATA → ANALYSIS LAB sözleşmesi: keşif, erişim, iz sürülebilirlik, DATA'nın garanti ettiği ve etmediği |
 | [analysis-lab/HEAT.md](analysis-lab/HEAT.md) | HEAT için operatör kararları ve checkpoint durumu |
+| [analysis-lab/HEAT-DATA-ACCESS.md](analysis-lab/HEAT-DATA-ACCESS.md) | HEAT CP04–CP23 kalıcı veri erişim standardı: erişim sırası, bütünlük, önbellek kirası, erişim planı, R2 maliyeti, devam |
 | [analysis-lab/HEAT-CP00.md](analysis-lab/HEAT-CP00.md) | HEAT CP00 Scientific Foundation: çalıştırma, çıktı sözleşmesi, politikalar, İstanbul sonuçları |
 | [analysis-lab/HEAT-CP00-DATA-HANDOFF.md](analysis-lab/HEAT-CP00-DATA-HANDOFF.md) | CP00'dan DATA'ya devir: metadata tutarsızlıkları, okuyucu ve eksik kaynak gereksinimleri |
 | [analysis-lab/HEAT-CP02.md](analysis-lab/HEAT-CP02.md) | HEAT CP02 Spectral Environment (Landsat): kapsam, özel yöntem kaydı bağlama, çıktılar, donmuş doğrulama düzeyleri (S2 bloke) |

@@ -644,3 +644,20 @@ def test_status_freshness_across_workstations_and_failure(store, tmp_path: Path)
     with pytest.raises(D.DerivedError) as e:
         D.materialize(c_root, store, cache, DS2, "1.0.0", "archive_figures/x.png")
     assert e.value.code == "derived_not_authorized"
+
+
+def test_presentation_only_release_is_current_for_display_not_analysis(store, tmp_path: Path):
+    root = tmp_path / "root"
+    rel = "archive_figures/m1/en.png"
+    records = _records("1.0.0", gates=[{"id": "DISPLAY_ONLY", "enforcement": "not_authorized_input",
+                                       "applies_to": ["archive_figures/*"]}])
+    doc = json.loads(records["derived.json"]); doc["scope"] = "presentation_only"
+    records["derived.json"] = json.dumps(doc).encode("utf8")
+    _publish(store, root, tmp_path, files=[_file(tmp_path, rel, b"presentation")], records=records)
+    d = D.describe(root, DS, "1.0.0")
+    assert d["status"] == "authorized_current" and d["scope"] == "presentation_only"
+    assert d["authorized_input"] is False
+    with pytest.raises(D.DerivedError, match="derived_input_not_authorized_by_gate"):
+        D.materialize(root, store, _cache(tmp_path), DS, "1.0.0", rel)
+    a = D.materialize(root, store, _cache(tmp_path), DS, "1.0.0", rel, purpose="archive")
+    assert not a["authorized_input"]

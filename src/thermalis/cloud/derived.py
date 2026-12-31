@@ -740,7 +740,7 @@ def describe(data_root: Path, dataset_id: str, version: str, *, detail: bool = F
             comps[c] = comps.get(c, 0) + 1
     out = {"dataset_id": dataset_id, "version": version, "kind": "derived", "release_id": loc["release_id"],
            "access_class": commit["access_class"], "committed_at": commit["committed_at"], "status": state["status"],
-           "authorized_input": state["status"] == "authorized_current",
+           "authorized_input": state["status"] == "authorized_current" and derived.get("scope") != "presentation_only",
            "analysis_id": derived["analysis_id"], "checkpoint": derived["checkpoint"], "city_id": derived["city_id"],
            "acceptance": derived["acceptance"], "components": comps,
            "objects": len(commit["objects"]), "references": len(commit.get("references") or []),
@@ -749,6 +749,8 @@ def describe(data_root: Path, dataset_id: str, version: str, *, detail: bool = F
            "gates": [{"id": g["id"], "enforcement": g["enforcement"], "applies_to": g["applies_to"], "rule": g.get("rule")}
                      for g in gates],
            "display": derived.get("display"), "limitations": derived.get("limitations", [])}
+    if derived.get("scope") == "presentation_only":
+        out["scope"] = "presentation_only"
     if detail:
         out["identities"] = derived["identities"]
         out["lineage"] = json.loads((folder / "records" / "lineage.json").read_text(encoding="utf-8"))

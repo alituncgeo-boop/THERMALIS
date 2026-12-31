@@ -1420,7 +1420,7 @@
     "lead": "Checkpoint status, accepted-result registry, staleness reasons and production jobs. Everything shown is read from recorded run evidence; no results are generated here. Nothing can be published from this page.",
     "registry_version": "Registry version {{version}}",
     "publication_not_authorized": "New publication needs separate authorization",
-    "stale_offline": "STALE: offline evaluation (DATA sources not verified)",
+    "stale_offline": "Offline check: the current DATA source state has not yet been verified.",
     "stale_online": "Currency: verified with DATA",
     "checkpoints": "Checkpoints",
     "col_checkpoint": "Checkpoint",
@@ -1463,7 +1463,6 @@
       "unknown": "Unknown state"
     },
     "stale_reasons": "Current acceptance: staleness reasons",
-    "stale_offline": "Offline check: the current DATA source state has not yet been verified.",
     "technical_revalidation": "CRS and grid compatibility technically revalidated; scientific acceptance and source pins remain unchanged.",
     "legacy_presentation_history": "Historical presentation currency records",
     "legacy_presentation_note": "The old 80-map presentation is retained separately. The published 14-year atlas is a different release; only the old presentation configuration warning is shown here.",
@@ -1642,6 +1641,31 @@
     },
     "files_title": "Rasters and tables",
     "files_note": "Only the file you select and download is read. Unit tables hold coarse context; do not use them to rank neighbourhoods."
+  },
+  "heatreview": {
+    "authorization_required": "An authorized local THERMALIS session is required to view maps. Open the application from its authorized link; obsolete sheet selection is not shown.",
+    "current": "Current Maps",
+    "cp03_main": "CP03 — Current map set",
+    "cp03_qa": "Quality audit — OLI-only (QA)",
+    "cp03_adopted_note": "Presentation visually adopted; scientific acceptance pending. The full-summer set includes Landsat 7 support; temporal and sensor composition is not homogeneous. Existing scientific dependencies remain unchanged.",
+    "cp05_limits": "Sparse 2016–2017 historical observations are assessed separately. 2025/2026 use the post-April 2025 processing regime; no automatic homogeneous climate trend is inferred across epochs. Day–night difference is not diurnal temperature range.",
+    "scope": "Scope identity: {{value}}",
+    "title": "Scientific Review Candidates",
+    "pending": "Pending scientific acceptance",
+    "not_input": "Not authorized as an analysis input",
+    "lead": "Candidate maps are provided for review without replacing the accepted atlas. They do not constitute final scientific acceptance or publication authorization.",
+    "empty": "No verified review maps are available for this checkpoint.",
+    "unavailable": "Review maps could not be verified.",
+    "coverage": "Coverage: {{value}}%",
+    "group": {
+      "CP01": "CP01 • Source improvement candidate",
+      "CP01-OLI": "CP01 • OLI-only additional-source candidate",
+      "CP03": "CP03 • Complete-summer reanalysis candidate",
+      "CP05": "CP05 • Sentinel-3 day/night review",
+      "CP01-RECOMPUTE": "Annual observed summer surface temperature"
+    },
+    "cp01_main": "Annual observed summer surface temperature",
+    "cp01_adopted_note": "Observed summers, equal valid-month weights; scientific review pending. Not a complete-summer or climate trend."
   },
   "atlas": {
     "title": "{{cp}} map atlas",

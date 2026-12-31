@@ -1,17 +1,19 @@
 import Cp03View from "./Cp03View";
 import Cp04Review from "./Cp04Review";
 import AtlasGallery from "./AtlasGallery";
+import ReviewAtlasGallery from "./ReviewAtlasGallery";
 import { atlasUrl, type AtlasListing } from "./atlasModel";
-import ReleaseArchive, { SingleFigure } from "./ReleaseArchive";
-import { mapLabel, type ReleaseCategory } from "./releaseModel";
-import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Flame, Lock, Map as MapIcon, PlayCircle, RefreshCw, XCircle } from "lucide-react";
+import ReleaseArchive from "./ReleaseArchive";
+import { primaryHeatAtlas } from "./reviewAtlasModel";
+import { type ReleaseCategory } from "./releaseModel";
+import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Flame, Lock, PlayCircle, RefreshCw, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { api, ApiError, errorKey } from "../api";
-import { EmptyState, StatusPill } from "../components/common";
+import { EmptyState } from "../components/common";
 import {
-  checkpointState, checkpointStale, codeKey, ENTRY_STATES, JOB_STATES, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, mergePreliminaryStatus, verifiedStatus, readVerifiedStatusSnapshot, saveVerifiedStatusSnapshot, statusRecheckDelay,
-  type HeatCheckpoint, type HeatJob, type HeatOverview, type HeatPlan, type HeatPresentation, type StaleReport,
+  checkpointState, checkpointStale, codeKey, ENTRY_STATES, JOB_STATES, progressFraction, STALE_CODES, staleProducts, splitLegacyPresentation, heatStatusScope, heatStatusAuditScope, pendingStatusCell, statusHeaderLabel, mergePreliminaryStatus, verifiedStatus, readVerifiedStatusSnapshot, saveVerifiedStatusSnapshot, statusRecheckDelay,
+  type HeatCheckpoint, type HeatJob, type HeatOverview, type HeatPlan, type StaleReport,
 } from "./heatModel";
 
 const CITY = "istanbul";
@@ -36,7 +38,6 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [onlineChecking, setOnlineChecking] = useState(true);
   const [onlineFailed, setOnlineFailed] = useState(false);
   const [verifiedAt, setVerifiedAt] = useState<number | null>(null);
-  const [restoredSnapshot, setRestoredSnapshot] = useState(false);
   const [jobs, setJobs] = useState<HeatJob[]>([]);
   const [plan, setPlan] = useState<HeatPlan | null>(null);
   const [execution, setExecution] = useState<(typeof EXECUTIONS)[number]>("initial");
@@ -44,14 +45,11 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const [canWrite, setCanWrite] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>("CP01");
-  const [presentation, setPresentation] = useState<HeatPresentation | null>(null);
-  const [presRun, setPresRun] = useState<string | null>(null);
-  const [atlasSel, setAtlasSel] = useState("");
-  const [atlasLocSel, setAtlasLocSel] = useState<"" | "tr" | "en">("");
   const [cp01Atlas, setCp01Atlas] = useState<AtlasListing | null | undefined>(undefined);
-  const [atlasReady, setAtlasReady] = useState(false);
   const [atlasAccepted, setAtlasAccepted] = useState(false);
-  const onAtlas = useCallback((ready: boolean, accepted: boolean) => { setAtlasReady(ready); setAtlasAccepted(accepted); }, []);
+  const onAtlas = useCallback((_ready: boolean, accepted: boolean) => { setAtlasAccepted(accepted); }, []);
+  const [workingReady, setWorkingReady] = useState(false);
+  const onWorking = useCallback((ready: boolean) => { setWorkingReady(ready); }, []);
 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
@@ -67,7 +65,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         setCp01Atlas(undefined);
         const snapshot = readVerifiedStatusSnapshot(window.sessionStorage, CITY, scope);
         setOnlineChecking(true); setOnlineFailed(false);
-        setVerifiedAt(snapshot?.checkedAt ?? null); setRestoredSnapshot(!!snapshot);
+        setVerifiedAt(snapshot?.checkedAt ?? null);
         setStale(snapshot?.report ?? null);
       }
       setOverview(o); setJobs(j.jobs); setCanWrite(sess.verification_allowed); setError(null);
@@ -75,12 +73,6 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       if (!sameScope) void api.heatStale(CITY, true).then(s => {
         if (lastScope.current === scope) setStale(previous => mergePreliminaryStatus(previous, s, true));
       }).catch(() => {});
-      const cp01 = o.checkpoints.find((c) => c.checkpoint === "CP01");
-      const prod = cp01?.entries.filter((e) => e.production_mode === "production") ?? [];
-      const run = prod.length ? prod[prod.length - 1].run_id : null;
-      setPresRun(run);
-      const pres = run ? await api.heatPresentation(CITY, run) : null;
-      if (sequence === loadSequence.current) setPresentation(pres);
     } catch (e) {
       if (sequence === loadSequence.current) setError(errorKey(e));
     }
@@ -89,6 +81,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   useEffect(() => { void load(); }, [load]);
   // Fetch online DATA-dependent state separately so a slow catalogue query never blocks the first render.
   const onlineScope = overview ? heatStatusScope(overview) : null;
+  const auditScope = overview ? heatStatusAuditScope(overview) : null;
   useEffect(() => {
     if (!onlineScope) return;
     let cancelled = false;
@@ -102,7 +95,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
           else {
             const checkedAt = Date.now();
             saveVerifiedStatusSnapshot(window.sessionStorage, CITY, onlineScope, s, checkedAt);
-            setStale(s); setVerifiedAt(checkedAt); setRestoredSnapshot(false);
+            setStale(s); setVerifiedAt(checkedAt);
           }
           setOnlineChecking(false);
         }
@@ -113,7 +106,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
       .then(r => { if (!r.ok) throw Error("atlas"); return r.json() as Promise<AtlasListing>; })
       .then(x => { if (!cancelled) setCp01Atlas(x); }).catch(() => { if (!cancelled) setCp01Atlas(null); });
     return () => { cancelled = true; window.clearTimeout(timer); ac.abort(); };
-  }, [onlineScope, onlineRefresh]);
+  }, [onlineScope, auditScope, onlineRefresh]);
   const active = overview?.active_job ?? null;
   useEffect(() => {
     if (!active) return undefined;
@@ -144,14 +137,11 @@ export function HeatWorkspace({ accent }: { accent: string }) {
   const cp = overview.checkpoints.find((c) => c.checkpoint === selected) ?? overview.checkpoints[0];
   const cpState = checkpointState(cp);
   const acceptedNoRunner = cp.status !== "implemented" && (cpState === "accepted" || cpState === "accepted_with_limitations");
-  const atlasMaps = (presentation?.maps ?? []).slice().sort((a, b) => (a.item ?? "").localeCompare(b.item ?? "") || a.map_id.localeCompare(b.map_id));
-  const atlasItems = Array.from(new Set(atlasMaps.map((m) => m.item ?? "—")));
-  const atlasMap = atlasMaps.find((m) => m.map_id === atlasSel) ?? null;
-  const atlasLoc = i18n.language?.toLowerCase().startsWith("tr") ? "tr" : "en";
   const currentStale = (c: HeatCheckpoint) => checkpointStale(c, verifiedStatus(stale));
   const cpPresentationStatus = (c: HeatCheckpoint) => splitLegacyPresentation(c, currentStale(c).current, cp01Atlas);
   const cpStale = (c: HeatCheckpoint) => cpPresentationStatus(c).active;
   const selectedStale = currentStale(cp);
+  const currencyHeader = statusHeaderLabel(stale, onlineChecking, onlineFailed);
   const archivedPresentation = cpPresentationStatus(cp).archived;
   const otherStale = selectedStale.other.filter((e) => staleProducts(e).length > 0);
   const fmtDate = (s: string | null | undefined) => (s ? new Date(s).toLocaleString(i18n.language === "tr" ? "tr-TR" : "en-GB") : "—");
@@ -168,7 +158,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         <div className="chip-row">
           <span className="chip">{t("heat.registry_version", { version: overview.registry_version })}</span>
           <span className="chip">{t("heat.publication_not_authorized")}</span>
-          <span className="chip">{t(onlineChecking ? (verifiedAt ? "heat.stale_rechecking" : "heat.stale_checking") : onlineFailed ? (verifiedStatus(stale) ? "heat.stale_last_verified" : "heat.stale_offline") : verifiedStatus(stale) ? "heat.stale_online" : "heat.stale_offline")}</span>
+          {currencyHeader && <span className="chip">{t(currencyHeader)}</span>}
           {verifiedAt && <span className="chip">{t("heat.stale_checked_at", { time: new Date(verifiedAt).toLocaleTimeString(i18n.language === "tr" ? "tr-TR" : "en-GB") })}</span>}
         </div>
       </div>
@@ -192,7 +182,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                         : cpPresentationStatus(c).pending.length > 0
                           ? <span className="muted">-</span>
                           : currentStale(c).supported && c.current_entry && (!currentStale(c).current || currentStale(c).current?.stale == null)
-                          ? <span className="muted">{t(onlineChecking ? "heat.stale_checking" : "heat.stale_unknown")}</span>
+                          ? <span className="muted">{pendingStatusCell(onlineChecking) ?? t("heat.stale_unknown")}</span>
                           : <span className="muted">-</span>}</td>
                     </tr>
                   );
@@ -206,7 +196,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
           <h3 className="panel-title">{cp.checkpoint} · {cp.title}</h3>
           {cp.checkpoint === "CP04" && cp.status !== "implemented" && !acceptedNoRunner ? (
             <p className="muted small">{t(atlasAccepted ? "heat.atlas_accepted_only" : "heat.review_only")}</p>
-          ) : cp.checkpoint === "CP06" && atlasReady && cp.status !== "implemented" && !acceptedNoRunner ? (
+          ) : cp.checkpoint === "CP06" && workingReady && cp.status !== "implemented" && !acceptedNoRunner ? (
             <p className="muted small">{t("heat.cp06_review_only")}</p>
           ) : cp.status !== "implemented" && !acceptedNoRunner ? (
             <EmptyState icon={Lock} accent={accent} title={t("heat.unimplemented_title")} body={t("heat.unimplemented_body", { prereq: cp.prerequisites.join(", ") || "—" })} />
@@ -235,8 +225,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                 </table>
               )}
               {ATLAS_CPS.includes(cp.checkpoint) && cp.checkpoint !== "CP06" && <p className="muted small">{t("heat.atlas_lifecycle_scope")}</p>}
-              {selectedStale.supported && cp.current_entry && (!selectedStale.current || selectedStale.current.stale == null) &&
-                <p className="muted small">{t(onlineChecking ? "heat.stale_checking" : "heat.stale_unknown")}</p>}
+              {!onlineChecking && selectedStale.supported && cp.current_entry && (!selectedStale.current || selectedStale.current.stale == null) &&
+                <p className="muted small">{t("heat.stale_unknown")}</p>}
               {cpStale(cp).length > 0 && (
                 <>
                   <h4 className="small muted" style={{ marginTop: 18 }}>{t("heat.stale_reasons")}</h4>
@@ -248,9 +238,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   <p className="muted small">{t("heat.stale_note")}</p>
                 </>
               )}
-              {onlineChecking && <p className="muted small" role="status">{t(verifiedAt || restoredSnapshot ? "heat.stale_rechecking" : "heat.stale_checking")}</p>}
               {onlineFailed && <p className="notice-warn">{t(verifiedStatus(stale) ? "heat.stale_last_verified" : "heat.stale_offline")}</p>}
-              {stale?.offline && (
+              {!onlineChecking && stale?.offline && (
                 <details style={{ marginTop: 18 }}>
                   <summary className="small">{t("heat.stale_preliminary")}</summary>
                   <p className="muted small">{t("heat.stale_offline")}</p>
@@ -290,11 +279,13 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         </div>
       </div>
 
-      {ATLAS_CPS.includes(cp.checkpoint) && <AtlasGallery key={cp.checkpoint} cp={cp.checkpoint} onState={onAtlas} />}
-      {cp.checkpoint === "CP03" && <Cp03View hideSheets={atlasReady} />}
+      {primaryHeatAtlas(cp.checkpoint) === "review" && <ReviewAtlasGallery key={"review-"+cp.checkpoint} checkpoint={cp.checkpoint} />}
+      {primaryHeatAtlas(cp.checkpoint) === "accepted" && <AtlasGallery key={"accepted-atlas-"+cp.checkpoint} cp={cp.checkpoint} onState={cp.checkpoint==="CP04" ? onAtlas : undefined} />}
+      {primaryHeatAtlas(cp.checkpoint) === "working" && <AtlasGallery key={"working-atlas-"+cp.checkpoint} cp={cp.checkpoint} onState={onWorking} />}
+      {cp.checkpoint === "CP03" && <Cp03View hideSheets={true} />}
       {cp.checkpoint === "CP03" && <ReleaseArchive cp="CP03" exclude={NO_SHEETS} />}
-      {cp.checkpoint === "CP02" && <ReleaseArchive cp="CP02" exclude={atlasReady ? NO_SHEETS : undefined} />}
-      {cp.checkpoint === "CP04" && <Cp04Review hideSheets={atlasReady} atlasAccepted={atlasAccepted} />}
+      {cp.checkpoint === "CP02" && <ReleaseArchive cp="CP02" exclude={NO_SHEETS} />}
+      {cp.checkpoint === "CP04" && <Cp04Review hideSheets={true} atlasAccepted={atlasAccepted} />}
 
       {cp.checkpoint === "CP01" && cp.status === "implemented" && (
         <div className="heat-grid">
@@ -363,56 +354,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
         </div>
       )}
 
-      {cp.checkpoint === "CP01" && cp.status === "implemented" && !atlasReady && (
-        <div className="panel">
-          <h3 className="panel-title"><MapIcon size={18} aria-hidden /> {t("heat.maps_title")}</h3>
-          {!presentation || presentation.state === "none" || !presRun ? (
-            <EmptyState icon={MapIcon} accent={accent} title={t("heat.maps_empty_title")} body={t("heat.maps_empty_body")} />
-          ) : (
-            <>
-              <div className="chip-row">
-                <StatusPill label={t("heat.normalization_status", { status: presentation.record?.normalization?.status ?? "—" })} />
-                <StatusPill label={t("heat.compositions", { count: presentation.record?.compositions?.principal_compositions ?? 0 })} />
-              </div>
-              <p className="muted small">{t("heat.maps_select_lead", { count: atlasMaps.length })}</p>
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                <label>
-                  {t("heatrelease.map")}{" "}
-                  <select value={atlasSel} onChange={(e) => setAtlasSel(e.target.value)}>
-                    <option value="">{t("heatrelease.choose")}</option>
-                    {atlasItems.map((it) => (
-                      <optgroup key={it} label={t(`heat.map_item.${it}`, { defaultValue: it })}>
-                        {atlasMaps.filter((m) => (m.item ?? "—") === it).map((m) => (
-                          <option key={m.map_id} value={m.map_id}>{mapLabel(m.map_id)}</option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
-                </label>
-                {atlasMap && (
-                  <label>
-                    {t("cp03view.map.language")}{" "}
-                    <select value={atlasLocSel || atlasLoc} onChange={(e) => setAtlasLocSel(e.target.value as "tr" | "en")}>
-                      {(["tr", "en"] as const).map((l) => <option key={l} value={l}>{t(`cp03view.map.${l}`)}</option>)}
-                    </select>
-                  </label>
-                )}
-              </div>
-              {atlasMap && (
-                <dl className="kv">
-                  <div className="kv-row"><dt>{t("heat.map_item_label")}</dt><dd>{t(`heat.map_item.${atlasMap.item}`, { defaultValue: atlasMap.item ?? "—" })} <code className="small">{atlasMap.item}</code></dd></div>
-                  <div className="kv-row"><dt>{t("heat.map_validation")}</dt><dd>{atlasMap.validation_status ?? "—"} · {atlasMap.qa_status ?? "—"}</dd></div>
-                  <div className="kv-row"><dt>{t("heat.map_id")}</dt><dd><code>{atlasMap.map_id}</code></dd></div>
-                </dl>
-              )}
-              <SingleFigure alt={atlasMap?.map_id ?? ""}
-                url={atlasMap ? api.heatPreviewUrl(CITY, presRun, presentation.presentation_id ?? "", atlasMap.map_id, atlasLocSel || atlasLoc) : null} />
-            </>
-          )}
-        </div>
-      )}
-
-      {cp.checkpoint === "CP01" && <ReleaseArchive cp="CP01" exclude={atlasReady ? NO_SHEETS : undefined} />}
+      {cp.checkpoint === "CP01" && <ReleaseArchive cp="CP01" exclude={NO_SHEETS} />}
     </div>
   );
 }

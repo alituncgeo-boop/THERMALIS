@@ -329,3 +329,31 @@ def test_concurrent_verifications_keep_the_chain_valid(data_root: Path) -> None:
     valid, integrity = semantics.read_log(data_root)
     assert integrity["status"] == "ok" and len(valid) == 40
     assert [e["seq"] for e in valid] == list(range(1, 41))
+
+
+def test_local_ui_session_cookie_port_scope_browser_restart_and_expiry(monkeypatch):
+    from fastapi.testclient import TestClient
+    from thermalis import app as mod
+    monkeypatch.setenv("THERMALIS_ALLOWED_HOSTS", "127.0.0.1")
+    with TestClient(mod.create_app(watch=False), base_url="http://127.0.0.1:8771") as a, TestClient(mod.create_app(watch=False), base_url="http://127.0.0.1:8765") as b:
+        assert not a.get("/api/session").json()["verification_allowed"]
+        claim=a.post("/api/session/claim",json={"code":mod.issue_ui_code()})
+        assert claim.status_code==200
+        name=mod.UI_COOKIE+"_8771"
+        assert name in claim.cookies
+        assert "Max-Age=86400" in claim.headers["set-cookie"]
+        assert "HttpOnly" in claim.headers["set-cookie"] and "SameSite=strict" in claim.headers["set-cookie"]
+        assert a.get("/api/session").json()["verification_allowed"]
+        credential=claim.cookies[name]
+        # Browser reopens and restores its bounded persistent cookie; no new authorization.
+        with TestClient(mod.create_app(watch=False), base_url="http://127.0.0.1:8771") as reopened:
+            reopened.cookies.set(name,credential,path="/api")
+            assert reopened.get("/api/session").json()["verification_allowed"]
+            # Neither accidental cross-port browser cookies nor renaming can authorize another port.
+            b.cookies.set(name,credential,path="/api")
+            b.cookies.set(mod.UI_COOKIE+"_8765",credential,path="/api")
+            assert not b.get("/api/session").json()["verification_allowed"]
+            # Expiry is server-side, not trusted to browser cookie age.
+            with mod._UI_LOCK:
+                mod._UI_SESSIONS[credential]=(name,0)
+            assert not reopened.get("/api/session").json()["verification_allowed"]

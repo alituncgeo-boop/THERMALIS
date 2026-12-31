@@ -453,6 +453,9 @@ export interface IntakeStatus {
     last_scan_finished: string | null;
     last_result: string | null;
     last_error: string | null;
+    /** disabled | starting | ingesting | idle | locked_active | blocked_stale_lock | unavailable */
+    state?: string;
+    lock?: { classification: string; reason: string | null; pid: number | null; started_at: string | null; age_seconds: number | null } | null;
   };
   packages: IntakePackage[];
   counts: Record<string, number>;

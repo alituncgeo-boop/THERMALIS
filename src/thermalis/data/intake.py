@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..settings import Settings, effective_data_root, load_settings
-from .ingest import IngestLocked, log_event, run_ingest
+from .ingest import IngestLocked, lock_status, log_event, run_ingest
 
 MIN_INTERVAL_SECONDS = 10
 
@@ -37,10 +37,12 @@ class WatcherStatus:
     settle_seconds: float | None = None
     last_scan_started: str | None = None
     last_scan_finished: str | None = None
-    last_result: str | None = None  # ok | busy | not_configured | incoming_missing | error
+    last_result: str | None = None  # ok | busy | stale_lock | not_configured | incoming_missing | error
     last_error: str | None = None
     scans: int = 0
     processed: int = 0
+    # Kilit sınıflaması (yalnız busy/stale_lock sonrası; yol içermez): classification, reason, pid, started_at, age_seconds
+    lock: dict | None = None
 
 
 @dataclass
@@ -55,6 +57,22 @@ class CloudStatus:
     discovered: int = 0
     last_outcomes: list = None  # type: ignore[assignment]
     scans: int = 0
+
+
+INTAKE_STATES = ("disabled", "starting", "ingesting", "idle", "locked_active", "blocked_stale_lock", "unavailable")
+
+
+def intake_state(s: WatcherStatus) -> str:
+    """Operatöre gösterilen tek durum (ham ``last_result`` ayrıca korunur):
+    kapalı/ayarsız → ``disabled``; tarama sürüyor → ``ingesting``; sahibi çalışan kilit → ``locked_active``;
+    bayat kilit → ``blocked_stale_lock`` (açık komut gerekir); klasör yok/hata → ``unavailable``; son tarama başarılı →
+    ``idle``; henüz tarama yok → ``starting``."""
+    if not s.enabled or s.last_result == "not_configured":
+        return "disabled"
+    if s.running:
+        return "ingesting"
+    return {"ok": "idle", "busy": "locked_active", "stale_lock": "blocked_stale_lock", "incoming_missing": "unavailable",
+            "error": "unavailable", None: "starting"}.get(s.last_result, "unavailable")
 
 
 class IntakeWatcher:
@@ -72,6 +90,7 @@ class IntakeWatcher:
         self._cloud_factory = cloud_factory
         self._next_cloud = 0.0
         self._last_logged_error: str | None = None
+        self._logged_stale_lock: str | None = None
 
     # -- yaşam döngüsü ---------------------------------------------------------------------------
     def start(self) -> None:
@@ -204,9 +223,20 @@ class IntakeWatcher:
             summary = run_ingest(incoming, data_root, settle_seconds=s.settle_seconds, require_stable=True,
                                  retry_failed=False, wait=False)
             s.processed += len(summary.results)
-            s.last_result, s.last_error = "ok", None
+            s.last_result, s.last_error, s.lock = "ok", None, None
         except IngestLocked:
-            s.last_result, s.last_error = "busy", None  # başka bir entegrasyon sürüyor; sonraki taramada denenir
+            # Kilit sahibi çalışıyorsa "busy"; sahibi yoksa/PID başka sürece geçmişse "stale_lock" — kilit OTOMATİK
+            # kaldırılmaz (açık komut gerekir), yalnız durum dürüstçe gösterilir; sınıflanamayan kilit "busy" kalır.
+            ls = lock_status(data_root)
+            s.lock = {k: ls[k] for k in ("classification", "reason", "pid", "started_at", "age_seconds")}
+            s.last_result, s.last_error = ("stale_lock" if ls["classification"] == "stale" else "busy"), None
+            if s.last_result == "stale_lock" and self._logged_stale_lock != ls["started_at"]:
+                self._logged_stale_lock = ls["started_at"]  # aynı bayat kilit her taramada yeniden yazılmaz
+                try:
+                    log_event(data_root, event="stale_lock_detected", pid=ls["pid"], started_at=ls["started_at"],
+                              reason=ls["reason"])
+                except OSError:
+                    pass
         except Exception as exc:  # izleyici asla çökmez; hata arayüzde görünür
             repeated = s.last_result == "error" and s.last_error == f"{type(exc).__name__}: {exc}"
             s.last_result, s.last_error = "error", f"{type(exc).__name__}: {exc}"
@@ -222,4 +252,4 @@ class IntakeWatcher:
         return interval
 
     def as_dict(self) -> dict:
-        return {**asdict(self.status), "cloud": asdict(self.cloud)}
+        return {**asdict(self.status), "state": intake_state(self.status), "cloud": asdict(self.cloud)}

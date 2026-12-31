@@ -50,7 +50,10 @@ def entries(record: dict[str, Any], profile: dict[str, Any] | None = None) -> li
     tc = src.get("temporal_coverage")
     if isinstance(tc, dict) and "semantics" in tc and not any(o["scope"] == "dataset" for o in out):
         kind = LEGACY.get(tc.get("semantics"), "source_reference_date")
-        cont = "continuous" if kind == "observation_period" and tc.get("start") else "unknown"
+        # Süreklilik ÇIKARILMAZ (PKG-11 / D1): başlangıç–bitiş sınırları aradaki kapsamı kanıtlamaz. Yalnız beyanda açıkça
+        # verilmişse kullanılır; aksi hâlde ``unknown`` (sürekli/süreksiz kararı doğrulanmış girdi veya düzeltme ister).
+        declared = tc.get("continuity")
+        cont = declared if declared in CONTINUITY else "unknown"
         status = "SOURCE_DATA" if str(tc.get("basis") or "").startswith("data:") else None
         out.append(_entry(kind, tc.get("start"), tc.get("end"), continuity=cont, status=status, basis=tc.get("basis"),
                           note=tc.get("note") or tc.get("time_reference")))

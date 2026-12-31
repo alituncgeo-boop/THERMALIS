@@ -1,10 +1,10 @@
-# HEAT CP01–CP04 atlas görünümü
+# HEAT CP01–CP04 ve CP06 atlas görünümü
 
 Her checkpoint sayfası, o checkpoint'in bütün paftalarını küçük önizleme olarak listeler; tıklanan pafta tam çözünürlükte açılır.
 
 | Uç nokta | İçerik |
 |---|---|
-| `GET /api/analysis/v1/heat/istanbul/atlas/{CP01..CP04}` | pafta listesi (başlık TR/EN, kapsama, QA durumu, kabul durumu) ve `qa.json` |
+| `GET /api/analysis/v1/heat/istanbul/atlas/{CP01..CP04, CP06}` | pafta listesi (başlık TR/EN, kapsama, QA durumu, kabul durumu) ve `qa.json` |
 | `GET …/{map_id}/thumb?locale=tr` veya `en` | 520 px önizleme (ilk istekte üretilir) |
 | `GET …/{map_id}/sheet?locale=tr` veya `en` | tam çözünürlüklü pafta |
 
@@ -33,3 +33,15 @@ Paftalarda kullanılan kaynak, sonuç rasterından ayrı katmanlarda tutulur. Me
   aile ayrı klasör (`scientific/cp03/complete_summer`, `scientific/cp03/descriptive_observed_summer`) ve ayrı kapı taşır; arayüzde
   ayrı başlık ve etiketle gösterilir. Kapsaması düşük iki Tam Yaz ürünü (2013–2026, 2015–2024) analiz girdisi olarak reddedilir.
 - CP01 ve CP02 dolgu kuralları 2026-12-30'da sahip tarafından kabul edildi; Landsat 8/9-yalnız rasterlar `cp02/l8only_*` olarak yanında durur.
+
+## CP06 çalışma paketi (meteorolojik sıcak olaylar)
+
+- Klasör `<analysis_root>/_reports/20261231_CP06/sheets/` (`heat_atlas_view.CP06_DIR`). CP01–CP04 sürümünden ayrıdır; onun kabulünü veya
+  sürümünü kullanmaz.
+- Durum, özel R2 paketinden okunur (`THERMALIS_DERIVED/HEAT_CP06/ISTANBUL`, `0.1.0-rc1`). Paket `pending_owner_acceptance` durumundadır:
+  defterde `historical`dır, analiz girdisi olarak reddedilir ve arayüzde “sahip bilimsel kabulü bekleniyor” etiketiyle gösterilir.
+  Kabul kaydına (`accepted_results.json`) girdi yazılmaz.
+- Paket yansısı varsa tam pafta yalnız SHA-256 değeri paketteki nesneyle aynıysa verilir; yansı bozuksa liste hata verir, “yayımlanmadı”
+  denmez.
+- Gruplar: dönem ortalamaları ve eşikler (CHELSA), yıllık paftalar (CHELSA 1995–2024), ERA5-Land, grafikler. Saatlik ERA5 noktalarından
+  harita üretilmez; yalnız grafik ve tablodur.

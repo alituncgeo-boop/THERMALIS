@@ -1,5 +1,6 @@
 export interface AtlasItem { id: string; slug: string; title_tr: string; title_en: string; qa_status: string | null; acceptance: string | null; family?: AtlasFamily | null; coverage_pct?: number | null }
-export type AtlasFamily = "complete_summer" | "descriptive";
+export type AtlasFamily = "complete_summer" | "descriptive" | "period" | "annual" | "land" | "chart";
+const FAMILIES: AtlasFamily[] = ["complete_summer", "descriptive", "period", "annual", "land", "chart"];
 export interface AtlasRelease { dataset_id: string; version: string; release_id: string; status: string; access_class: string; committed_at: string; acceptance: string }
 export interface AtlasListing { checkpoint: string; items: AtlasItem[]; release?: AtlasRelease | null; qa: Record<string, AtlasQa> | null }
 interface AtlasQa {
@@ -19,11 +20,13 @@ export function atlasAccepted(data: AtlasListing | null): boolean {
   return data?.release?.status === "authorized_current" && data.release.acceptance === "accepted_with_limitations";
 }
 
-/** Pafta grupları (CP03: tam yaz ve betimsel ayrı); sıra numarası tüm listedeki yeridir. */
+/** Pafta grupları (CP03: tam yaz ve betimsel; CP06: dönem, yıllık, ERA5-Land, grafik); sıra numarası tüm listedeki yeridir. */
 export function atlasGroups(items: AtlasItem[]): { family: AtlasFamily | null; rows: { item: AtlasItem; index: number }[] }[] {
   const rows = items.map((item, index) => ({ item, index }));
   if (!items.some((i) => i.family)) return [{ family: null, rows }];
-  return (["complete_summer", "descriptive"] as const).map((family) => ({ family, rows: rows.filter((r) => r.item.family === family) }));
+  const groups = FAMILIES.map((family) => ({ family: family as AtlasFamily | null, rows: rows.filter((r) => r.item.family === family) }));
+  const other = rows.filter((r) => !r.item.family);
+  return [...groups, { family: null, rows: other }].filter((g) => g.rows.length > 0);
 }
 
 /** QA kaydından ürün başına gerçek kapsama satırları (CP02'de indeks başına; P0 tamamlayıcı payı ayrı). */

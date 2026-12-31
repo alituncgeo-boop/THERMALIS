@@ -1551,6 +1551,7 @@
     },
     "accepted_no_runner": "This checkpoint has no in-app runner; it was produced and accepted outside the app. The current registry acceptance and the published release are shown read-only.",
     "review_only": "This checkpoint has no in-app runner and no acceptance record. The private review package below awaits scientific acceptance.",
+    "cp06_review_only": "There is no in-app runner for this checkpoint. The heat event sheets and charts below are a private working package; they await the owner's scientific acceptance and are not an analysis input.",
     "atlas_accepted_only": "This checkpoint has no in-app runner. The six atlas products below were accepted with limitations in the CP01–CP04 release."
   },
   "cp04review": {
@@ -1646,6 +1647,7 @@
     "title": "{{cp}} map atlas",
     "count": "{{count}} sheets",
     "pending": "Awaiting owner scientific acceptance and publication",
+    "pending_released": "Private working release; awaiting owner scientific acceptance",
     "accepted": "Accepted with limitations",
     "release": "Private release {{version}} · {{access}}",
     "family": {
@@ -1658,6 +1660,26 @@
         "label": "Descriptive",
         "title": "Observed Summer — descriptive",
         "note": "Descriptive median of the summers with observations. It does not replace the Complete Summer products."
+      },
+      "period": {
+        "label": "Period",
+        "title": "Period means and thresholds — CHELSA",
+        "note": "Historical supporting period 1995–2024 and reference period 2015–2024; full year and June–August kept separate. Both periods of a metric share one colour scale."
+      },
+      "annual": {
+        "label": "Annual",
+        "title": "Annual sheets — CHELSA, 1995–2024",
+        "note": "One common colour scale over the 30 years for each metric. Descriptive; not to be read as a trend."
+      },
+      "land": {
+        "label": "ERA5-Land",
+        "title": "ERA5-Land, native 0.1° cells",
+        "note": "Blank areas are cells without a land value in the model; they were not filled."
+      },
+      "chart": {
+        "label": "Chart",
+        "title": "Charts and support",
+        "note": "Hourly point series, station comparison, district-year values and area support. No map was made from the points."
       }
     },
     "lead": "Click a sheet: only that sheet opens at full resolution and can be zoomed.",
@@ -1676,13 +1698,15 @@
       "CP01": "For each summer (1 June–31 August), valid Q0 Landsat 8/9 surface temperature observations are combined per date, then the pixel median of the dates is taken. Three scenes (2014-08-02, 2018-06-01, 2018-08-29) are excluded with recorded reasons. Only cells left empty are completed with real observations that pass a stricter quality condition: first the Landsat 8/9 180/032 row and adjacent path, then Landsat 7 (2014, 2015, 2018). Existing valid pixels do not change; the source is kept in a separate mask.",
       "CP02": "Per-scene NDVI, NDMI and MNDWI; summer median. P1 is primary; where a pixel has no P1 observation in the summer, the P0 complement is used. In 2014, 2015 and 2018, cells with no Landsat 8 observation at all use Landsat 7 ETM+ indices with a separate quality class.",
       "CP03": "Two separate product families. “Complete-Summer”: the approved CP03 rule (monthly median, complete Jun–Jul–Aug summer, at least 4/5, 8/14, 6/10 complete summers). “Observed-Summer”: descriptive equal-year median of the annual observed summer medians.",
-      "CP04": "MODIS 8-day composites, error class ≤2 K. Within-summer median, then median of summers; at least 6/11 windows and 10/14 summers. Terra and Aqua kept separate."
+      "CP04": "MODIS 8-day composites, error class ≤2 K. Within-summer median, then median of summers; at least 6/11 windows and 10/14 summers. Terra and Aqua kept separate.",
+      "CP06": "Events from 2 m air temperature. TX35: Tmax > 35 °C; TR20: Tmin > 20 °C. The q90 threshold uses the fixed 2015–2024 reference and a 5-day calendar window, with bootstrap in the reference years. HWE3: at least 3, WSDI: at least 6 consecutive days with TX > q90. Severity is the sum of the threshold excess on event days (°C·day). A missing day ends an event, which is recorded as censored. District values are area-weighted means of the cells."
     },
     "limits": {
       "CP01": "This is surface temperature, not air temperature. The native Landsat thermal resolution is about 100 m (ETM+ 60 m). Month support differs between years (stated on the sheet); differences between years also reflect the observation dates. The Landsat 7 share is 1.30% in 2014, 1.70% in 2015 and 3.77% in 2018; the offset between sensors is not corrected. Not a trend or causal result.",
       "CP02": "Aerosol quality is more uncertain in P0 pixels. The Landsat 7 share is about 1.0% in 2014, 1.9% in 2015 and 3.1% in 2018; its band ranges differ from OLI and no adjustment is applied. Cells without a real observation stay empty. Outside-area and inland-water tones are darker on the index maps.",
       "CP03": "An observed-summer median is not a complete Jun–Aug representation. The historical and PROTECT complete-summer products have low coverage. No anomaly, trend or P90.",
-      "CP04": "About 1 km regional context; no building or neighbourhood detail or ranking. The day−night difference is not a daily temperature range or human exposure."
+      "CP04": "About 1 km regional context; no building or neighbourhood detail or ranking. The day−night difference is not a daily temperature range or human exposure.",
+      "CP06": "Modelled air temperature; not surface temperature, UTCI, health risk or a neighbourhood measurement. In summer the daily maximum is 2–3 °C below the station at two airports (LTBA, LTFJ), so TX35 counts are probably too low. The CHELSA day is 06–06 UTC. ERA5-Land supports less than 90% of the area in five districts. 2026 ends on 31 August. Not a trend or causal result."
     },
     "low_coverage": "Coverage below 95%"
   }

@@ -53,7 +53,7 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
       <h3 className="panel-title" id={`atlas-${cp}`}>{t("atlas.title", { cp })}</h3>
       <div className="chip-row">
         <span className="chip">{t("atlas.count", { count })}</span>
-        {accepted ? <span className="chip">{t("atlas.accepted")}</span> : <span className="badge badge-warn">{t("atlas.pending")}</span>}
+        {accepted ? <span className="chip">{t("atlas.accepted")}</span> : <span className="badge badge-warn">{t(data.release?.acceptance === "pending_owner_acceptance" ? "atlas.pending_released" : "atlas.pending")}</span>}
         {data.release && <span className="chip">{t("atlas.release", { version: data.release.version, access: data.release.access_class })}</span>}
         <label className="small">
           {t("cp03view.map.language")}{" "}

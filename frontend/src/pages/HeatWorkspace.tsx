@@ -17,7 +17,7 @@ import {
 const CITY = "istanbul";
 const EXECUTIONS = ["initial", "update", "full", "resume"] as const;
 const NO_SHEETS: ReleaseCategory[] = ["atlas_sheet"];   // eski paftalar: yeni atlas hazırsa aktif listede gösterilmez
-const ATLAS_CPS = ["CP01", "CP02", "CP03", "CP04"];
+const ATLAS_CPS = ["CP01", "CP02", "CP03", "CP04", "CP06"];
 
 function StateIcon({ state }: { state: ReturnType<typeof checkpointState> }) {
   if (state === "accepted" || state === "accepted_with_limitations") return <CheckCircle2 size={16} aria-hidden />;
@@ -206,6 +206,8 @@ export function HeatWorkspace({ accent }: { accent: string }) {
           <h3 className="panel-title">{cp.checkpoint} · {cp.title}</h3>
           {cp.checkpoint === "CP04" && cp.status !== "implemented" && !acceptedNoRunner ? (
             <p className="muted small">{t(atlasAccepted ? "heat.atlas_accepted_only" : "heat.review_only")}</p>
+          ) : cp.checkpoint === "CP06" && atlasReady && cp.status !== "implemented" && !acceptedNoRunner ? (
+            <p className="muted small">{t("heat.cp06_review_only")}</p>
           ) : cp.status !== "implemented" && !acceptedNoRunner ? (
             <EmptyState icon={Lock} accent={accent} title={t("heat.unimplemented_title")} body={t("heat.unimplemented_body", { prereq: cp.prerequisites.join(", ") || "—" })} />
           ) : (
@@ -232,7 +234,7 @@ export function HeatWorkspace({ accent }: { accent: string }) {
                   </tbody>
                 </table>
               )}
-              {ATLAS_CPS.includes(cp.checkpoint) && <p className="muted small">{t("heat.atlas_lifecycle_scope")}</p>}
+              {ATLAS_CPS.includes(cp.checkpoint) && cp.checkpoint !== "CP06" && <p className="muted small">{t("heat.atlas_lifecycle_scope")}</p>}
               {selectedStale.supported && cp.current_entry && (!selectedStale.current || selectedStale.current.stale == null) &&
                 <p className="muted small">{t(onlineChecking ? "heat.stale_checking" : "heat.stale_unknown")}</p>}
               {cpStale(cp).length > 0 && (

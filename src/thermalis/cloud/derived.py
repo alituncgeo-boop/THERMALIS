@@ -41,7 +41,8 @@ from ..objectstore.base import ObjectStore
 from ..objectstore.errors import AlreadyExists, NotFound, PublicationError, PublicationNotAuthorized, StorageError
 from ..objectstore.keys import validate_key
 from ..objectstore.publication import (ACCESS_RANK, COMMIT_NAME, DERIVED_ID_PATTERN, DERIVED_ROOT, PublicationPolicy,
-                                       ReleaseFile, ReleaseReference, _validate_commit, committed_releases, is_derived,
+                                       ReleaseFile, ReleaseReference, _validate_commit, commit_bytes_for_mirror,
+                                       committed_releases, is_derived,
                                        publish_release, read_commit, release_id, release_prefix)
 from ..storage import read_json, write_json_atomic
 from . import ledger
@@ -474,9 +475,11 @@ def mirror_release(store: ObjectStore, data_root: Path, prefix: str, commit: dic
             dest = staging.joinpath(*name.split("/"))
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
-        (staging / COMMIT_NAME).write_bytes((json.dumps(commit, ensure_ascii=False, sort_keys=True, indent=1) + "\n").encode("utf-8"))
+        raw = commit_bytes_for_mirror(store, prefix, commit)  # R2 baytları aynen (yeniden serileştirme yok)
+        (staging / COMMIT_NAME).write_bytes(raw)
         write_json_atomic(staging / LOCATION_NAME, {
             "schema": LOCATION_SCHEMA, "provider": provider, "bucket": bucket, "namespace": namespace, "release_prefix": prefix,
+            "commit_sha256": _sha(raw),
             "release_id": release_id(commit), "operation_id": commit["operation_id"], "access_class": commit["access_class"],
             "object_count": len(commit["objects"]), "reference_count": len(commit.get("references") or []),
             "total_bytes": sum(o["size"] for o in commit["objects"]),
@@ -648,7 +651,7 @@ def sync(store: ObjectStore, data_root: Path, *, provider: str, bucket: str, nam
                 prefix = entry["release_prefix"]
                 folder = mirror_folder(data_root, entry["dataset_id"], entry["version"])
                 loc = read_json(folder / LOCATION_NAME) if (folder / LOCATION_NAME).is_file() else {}
-                if loc.get("release_id") == entry.get("release_id"):
+                if loc.get("release_id") == entry.get("release_id") and isinstance(loc.get("commit_sha256"), str):
                     out["unchanged"] += 1
                     continue
                 commit = read_commit(store, prefix)
@@ -674,11 +677,15 @@ def _mirror_state(data_root: Path, dataset_id: str, version: str) -> tuple[Path,
     folder = mirror_folder(data_root, dataset_id, version)
     try:
         loc = read_json(folder / LOCATION_NAME)
-        commit = _validate_commit(loc["release_prefix"], json.loads((folder / COMMIT_NAME).read_text(encoding="utf-8")))
+        raw = (folder / COMMIT_NAME).read_bytes()
+        commit = _validate_commit(loc["release_prefix"], json.loads(raw.decode("utf-8")))
     except (OSError, ValueError, KeyError, PublicationError):
         raise DerivedError("derived_release_not_synced", f"{dataset_id}@{version}") from None
     if release_id(commit) != loc.get("release_id") or (commit["dataset_id"], commit["version"]) != (dataset_id, version):
         raise DerivedError("derived_mirror_tampered", f"{dataset_id}@{version}")
+    # Bayt-birebir yansılarda (PKG-07 sonrası) işaret baytları da bağlıdır; eski yansılarda alan yoktur (uyumlu).
+    if loc.get("commit_sha256") is not None and _sha(raw) != loc["commit_sha256"]:
+        raise DerivedError("derived_mirror_tampered", f"{dataset_id}@{version}:{COMMIT_NAME}")
     prefix = loc["release_prefix"]
     for obj in commit["objects"]:
         name = obj["key"][len(prefix):]

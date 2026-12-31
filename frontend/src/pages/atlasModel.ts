@@ -29,6 +29,12 @@ export function atlasGroups(items: AtlasItem[]): { family: AtlasFamily | null; r
   return [...groups, { family: null, rows: other }].filter((g) => g.rows.length > 0);
 }
 
+/** İlçe-yıl grafiklerinin tüm yıl ve yaz sürümleri aynı başlığı taşır; dönem kimliğin son ekinden okunur. */
+export function atlasSeason(item: AtlasItem): "year" | "jja" | null {
+  const m = item.family === "chart" ? /-(year|jja)$/.exec(item.slug) : null;
+  return m ? (m[1] as "year" | "jja") : null;
+}
+
 /** QA kaydından ürün başına gerçek kapsama satırları (CP02'de indeks başına; P0 tamamlayıcı payı ayrı). */
 export function atlasRows(data: AtlasListing): AtlasRow[] {
   return Object.entries(data.qa ?? {}).flatMap(([key, v]): AtlasRow[] => {

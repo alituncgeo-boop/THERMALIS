@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { atlasAccepted, atlasGroups, atlasRows, atlasUrl, type AtlasListing } from "./atlasModel";
+import { atlasAccepted, atlasGroups, atlasSeason, atlasRows, atlasUrl, type AtlasListing } from "./atlasModel";
 
 const ZOOMS = [1, 1.5, 2, 3];
 
@@ -74,6 +74,7 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
               <img src={atlasUrl(cp, m.id, "thumb", locale)} alt="" loading="lazy" decoding="async" width={520} height={266} />
               <span>{title(i)}</span>
               {m.family && <span className="chip">{t(`atlas.family.${m.family}.label`)}</span>}
+              {atlasSeason(m) && <span className="chip">{t(`atlas.season.${atlasSeason(m)}`)}</span>}
               {m.qa_status === "FAIL" && <span className="badge badge-warn">{t("atlas.qa_flag")}</span>}
               {typeof m.coverage_pct === "number" && m.coverage_pct < 95 && <span className="badge badge-warn">{t("atlas.low_coverage")}</span>}
             </button>
@@ -108,6 +109,7 @@ export default function AtlasGallery({ cp, onState }: { cp: string; onState?: (r
           <div className="atlas-toolbar">
             <strong>{title(open)}</strong>
             {item.family && <span className="chip">{t(`atlas.family.${item.family}.label`)}</span>}
+            {atlasSeason(item) && <span className="chip">{t(`atlas.season.${atlasSeason(item)}`)}</span>}
             <span>{open + 1} / {count}</span>
             <button type="button" className="ghost-button" onClick={() => { setOpen((open + count - 1) % count); setZoom(1); }}>{t("atlas.prev")}</button>
             <button type="button" className="ghost-button" onClick={() => { setOpen((open + 1) % count); setZoom(1); }}>{t("atlas.next")}</button>

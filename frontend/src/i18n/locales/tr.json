@@ -1650,6 +1650,10 @@
     "pending_released": "Özel çalışma sürümü; sahip bilimsel kabulü bekleniyor",
     "accepted": "Sınırlılıklarla kabul edildi",
     "release": "Özel sürüm {{version}} · {{access}}",
+    "season": {
+      "year": "Tüm yıl",
+      "jja": "Haziran–Ağustos"
+    },
     "family": {
       "complete_summer": {
         "label": "Tam Yaz",

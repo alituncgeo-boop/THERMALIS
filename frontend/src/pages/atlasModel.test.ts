@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atlasAccepted, atlasGroups, atlasRows, atlasUrl, type AtlasItem, type AtlasRelease } from "./atlasModel";
+import { atlasAccepted, atlasGroups, atlasSeason, atlasRows, atlasUrl, type AtlasItem, type AtlasRelease } from "./atlasModel";
 
 describe("atlas model", () => {
   it("builds per-product coverage rows", () => {
@@ -21,6 +21,11 @@ describe("atlas model", () => {
     const item = (slug: string, family?: AtlasItem["family"]): AtlasItem => ({ id: slug, slug, title_tr: "", title_en: "", qa_status: null, acceptance: null, family });
     const groups = atlasGroups([item("p", "period"), item("a", "annual"), item("c", "chart"), item("x")]);
     expect(groups.map((g) => [g.family, g.rows.map((r) => r.index)])).toEqual([["period", [0]], ["annual", [1]], ["chart", [2]], [null, [3]]]);
+  });
+
+  it("tells the full-year and summer versions of a chart apart", () => {
+    const item = (slug: string, family: AtlasItem["family"]): AtlasItem => ({ id: slug, slug, title_tr: "", title_en: "", qa_status: null, acceptance: null, family });
+    expect([item("x-days-year", "chart"), item("x-days-jja", "chart"), item("station-comparison", "chart"), item("x-jja", "period")].map(atlasSeason)).toEqual(["year", "jja", null, null]);
   });
 
   it("never treats a working package as accepted", () => {

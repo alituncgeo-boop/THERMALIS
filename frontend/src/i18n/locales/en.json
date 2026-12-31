@@ -1650,6 +1650,10 @@
     "pending_released": "Private working release; awaiting owner scientific acceptance",
     "accepted": "Accepted with limitations",
     "release": "Private release {{version}} · {{access}}",
+    "season": {
+      "year": "Full year",
+      "jja": "June–August"
+    },
     "family": {
       "complete_summer": {
         "label": "Complete Summer",
